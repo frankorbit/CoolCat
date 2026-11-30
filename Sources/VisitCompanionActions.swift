@@ -232,7 +232,8 @@ extension VisitCompanion {
     func recallUrgently() {
         guard let current = trip else { return }
         if current.isLeashed(at: CACurrentMediaTime()) {
-            onNotice?("🪢 家里有急事，挣断绳子从「\(current.hostName)」家跑回来了")
+            // 写进小报告（回家时冒的气泡会被小报告收掉，写在纸条上才看得到为什么提前回来）
+            logTrip { $0.breakFree(at: Date()) }
         }
         recall(force: true)
     }

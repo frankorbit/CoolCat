@@ -359,7 +359,7 @@ enum CatRenderer {
             switch toast.style {
             case .track: accent = settings.eyeTheme.primaryColor
             case .meeting: accent = NSColor(calibratedRed: 0.96, green: 0.36, blue: 0.36, alpha: 1)
-            case .camera, .habit: accent = NSColor(calibratedRed: 1.0, green: 0.82, blue: 0.35, alpha: 1)
+            case .camera, .habit, .visit: accent = NSColor(calibratedRed: 1.0, green: 0.82, blue: 0.35, alpha: 1)
             case .bond: accent = NSColor(calibratedRed: 0.96, green: 0.48, blue: 0.65, alpha: 1)
             }
             drawToastBubble(in: ctx, text: toast.text, age: toast.age, headCenter: headCenter,

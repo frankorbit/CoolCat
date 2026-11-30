@@ -261,8 +261,10 @@ extension VisitCompanion {
         current.fightResult = won
         trip = current
         if won {
-            logTrip { $0.recordFight(won: true, injuries: []) }
-            onNotice?("🏆 你家猫在「\(current.hostName)」家打架打赢了！")
+            // 之前吃过亏、纸条正贴着：纸条上会写打赢了，不再冒一样的气泡
+            if !logTrip({ $0.recordFight(won: true, injuries: []) }) {
+                onNotice?("🏆 你家猫在「\(current.hostName)」家打架打赢了！")
+            }
             return
         }
         let injuries = Array(Set(raw.compactMap(FightInjury.init(rawValue:)))).sorted { $0.rawValue < $1.rawValue }

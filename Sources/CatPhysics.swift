@@ -368,7 +368,7 @@ struct ScriptedFrameInput {
 }
 
 struct Toast {
-    enum Style { case track, meeting, camera, habit, bond }
+    enum Style { case track, meeting, camera, habit, bond, visit }
     static let duration: CGFloat = 4.5
     let text: String
     let style: Style
@@ -1232,9 +1232,14 @@ final class CatPhysics {
         toast = Toast(text: text, style: .habit)
     }
 
-    /// 收掉正冒着的提示气泡（串门小纸条贴出来时，别和它叠在一起；歌名、开会提醒不动）
-    func clearNotice() {
-        if case .habit = toast?.style { toast = nil }
+    /// 串门的提示（样式和普通提示一样，单独标出来，小纸条贴出来时只收它）
+    func showVisitNotice(_ text: String) {
+        toast = Toast(text: text, style: .visit)
+    }
+
+    /// 收掉正冒着的串门提示（串门小纸条贴出来时，别和它叠在一起；电量、喝水这些别的提醒不动）
+    func clearVisitNotice() {
+        if case .visit = toast?.style { toast = nil }
     }
 
     /// 舞步相位提前量（秒），抵消跳舞时弹簧的跟随延迟；由端到端测量标定

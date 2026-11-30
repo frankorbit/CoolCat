@@ -93,6 +93,9 @@ extension VisitCompanion {
         }
         let seat = HomeBubbleAnchor(point: CGPoint(x: homeRect.midX, y: homeRect.minY + homeRect.height * 0.86),
                                     bounds: homeScreen.visibleFrame, edgeAlpha: 1)
+        // 小纸条一贴就是几分钟：贴在桌面画布顶上，猫头顶冒的提示气泡（画布顶往下一截）留在它下面，不会被压住
+        let noteSeat = HomeBubbleAnchor(point: CGPoint(x: homeRect.midX, y: homeRect.maxY + 2),
+                                        bounds: homeScreen.visibleFrame, edgeAlpha: 1)
         let anchor: HomeBubbleAnchor
         if !roam.isHome && !roam.isAwayVisiting, let rw = roamWindow {
             let unit = scale * CatRenderer.walkerArtScale
@@ -108,7 +111,8 @@ extension VisitCompanion {
             anchor = HomeBubbleAnchor(point: CGPoint(x: homeRect.midX, y: homeRect.midY),
                                       bounds: homeScreen.visibleFrame, edgeAlpha: 0)
         }
-        stepTripNote(elapsed: dt, anchor: anchor, seat: seat, catIsHome: roam.isHome, yieldToReply: homeReply != nil)
+        stepTripNote(elapsed: dt, anchor: roam.isHome ? noteSeat : anchor, seat: noteSeat, catIsHome: roam.isHome,
+                     yieldToReply: homeReply != nil)
         guard var current = homeReply else { return }
         guard anchor.edgeAlpha >= 0.95 || roam.isHome || current.age > 0 else {
             if current.bubble.isVisible { current.bubble.orderOut(nil) }

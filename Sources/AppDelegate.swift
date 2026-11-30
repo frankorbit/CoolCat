@@ -884,7 +884,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             screenBounds: homeScreen.visibleFrame
         )
         visits.stepVisitors(dt: dt, host: hostWorld, home: homeCat, time: physics.time, coop: coop) { profile, note in
-            physics.showNotice(note != nil ? "💌 「\(profile.displayName)」来带话啦" : "👋 「\(profile.displayName)」来串门啦")
+            physics.showVisitNotice(note != nil ? "💌 「\(profile.displayName)」来带话啦" : "👋 「\(profile.displayName)」来串门啦")
         }
         updateDesk(dt: dt, screen: screen, isHomeScreen: screen == homeScreen)
         // 在同事那边串门时，这边不画
@@ -998,14 +998,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 print("[notice] \(text)")
                 fflush(stdout)
             }
-            self?.overlayWindow.catView.physics.showNotice(text)
+            self?.overlayWindow.catView.physics.showVisitNotice(text)
         }
         visits.onTripNote = { [weak self] text in
             if logNotices {
                 print("[trip-note] \(text)")
                 fflush(stdout)
             }
-            self?.overlayWindow.catView.physics.clearNotice()
+            self?.overlayWindow.catView.physics.clearVisitNotice()
         }
         visits.onRequestReply = { [weak self] info in self?.presentVisitReply(for: info) }
         visits.onVisitorLanded = { [weak self] pos, surfID in

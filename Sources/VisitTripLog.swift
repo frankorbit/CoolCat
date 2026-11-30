@@ -11,6 +11,8 @@ struct VisitTripLog: Equatable {
     private(set) var leashedAt: Date?
     private(set) var leashSpan: TimeInterval = 0
     private(set) var leashHeld: TimeInterval?
+    /// 家里有急事，挣断绳子跑回来的
+    private(set) var brokeFree = false
     /// 打了一架：赢了没有、输了落下哪些伤
     private(set) var fightWon: Bool?
     private(set) var injuries: [FightInjury] = []
@@ -39,7 +41,14 @@ struct VisitTripLog: Equatable {
         self.injuries = won ? [] : injuries
     }
 
-    /// 回家了：还拴着就按拴到现在算（急事挣断绳子跑回来的）
+    /// 家里有急事（开会、agent 等你……）：还拴着就挣断绳子跑回来
+    mutating func breakFree(at date: Date) {
+        guard leashedAt != nil, leashHeld == nil else { return }
+        brokeFree = true
+        record(.unleash, seconds: nil, at: date)
+    }
+
+    /// 回家了：还拴着就按拴到现在算（断线、叫回来了）
     mutating func finish(at date: Date) {
         record(.unleash, seconds: nil, at: date)
     }
@@ -58,7 +67,8 @@ struct VisitTripLog: Equatable {
         if bullies > 0 { lines.append(bullies == 1 ? "😈 被揪了尾巴" : "😈 被揪了 \(bullies) 次尾巴") }
         if leashedAt != nil {
             if let held = leashHeld {
-                lines.append(held < 60 ? "🪢 被拴了一会儿" : "🪢 被拴了 \(Int(held / 60)) 分钟")
+                let base = held < 60 ? "🪢 被拴了一会儿" : "🪢 被拴了 \(Int(held / 60)) 分钟"
+                lines.append(brokeFree ? base + "，家里有急事，挣断绳子跑回来了" : base)
             } else {
                 let span = leashSpan < 60 ? "\(max(1, Int(leashSpan.rounded()))) 秒"
                     : "\(Int((leashSpan / 60).rounded(.up))) 分钟"
