@@ -64,10 +64,15 @@ struct Snowpack {
     private(set) var clumps: [Clump] = []
     /// 0…1：爪子上沾了多少雪（在雪里走就沾上，抖一抖就掉）
     private(set) var pawSnow: CGFloat = 0
+    /// 每只猫各自的步态记录，避免多猫同场互相清零或重复踩脚印
+    private struct StepMark {
+        var step: Int
+        var surface: Int
+    }
+    static let homeWalkerID = "home"
     /// 结构变了（窗口、段落、脚印增减）：画面要重建路径
     private(set) var revision = 0
-    private var lastStep: Int?
-    private var lastStepSurface: Int?
+    private var lastSteps: [String: StepMark] = [:]
     private let random: () -> Double
 
     init(random: @escaping () -> Double = { Double.random(in: 0..<1) }) {
@@ -188,29 +193,37 @@ struct Snowpack {
         var facing: CGFloat
     }
 
+    /// 客人猫离开时清除步态缓存
+    mutating func forgetWalker(_ id: String) {
+        lastSteps.removeValue(forKey: id)
+    }
+
     /// 小猫在窗口顶上走：每落一步踩一个脚印，跑起来往后踢雪沫
-    /// - Parameter k: 小猫的体型缩放
-    mutating func track(_ cat: Walker, k: CGFloat) {
+    /// - Parameters:
+    ///   - id: 小猫标识，默认主猫；客人猫用各自 ID，避免多猫同场互清步态
+    ///   - k: 小猫的体型缩放
+    mutating func track(_ cat: Walker, id: String = homeWalkerID, k: CGFloat) {
         let pos = cat.pos, facing = cat.facing, running = cat.running
         guard cat.moving, let surface = cat.surfaceID, let window = Self.windowID(of: surface),
               let cap = caps[window], cap.depth >= Self.snowyDepth * 0.6,
               let seg = cap.segments.first(where: { $0.id == surface }), seg.contains(x: pos.x, margin: 2) else {
-            lastStep = nil
+            lastSteps.removeValue(forKey: id)
             return
         }
         let step = Int(floor(cat.gaitPhase / .pi))
         defer {
-            lastStep = step
-            lastStepSurface = surface
+            lastSteps[id] = StepMark(step: step, surface: surface)
         }
-        guard let last = lastStep, lastStepSurface == surface, step != last else { return }
+        guard let last = lastSteps[id], last.surface == surface, step != last.step else { return }
         // 前后脚交替落在身体前后两侧
         let spread: CGFloat = (step % 2 == 0 ? 14 : -14) * k
         let x = min(max(pos.x + spread * facing, seg.minX + 2), seg.maxX - 2)
         prints.append(Print(windowID: window, dx: x - cap.frame.minX, age: 0,
                             size: (running ? 1.15 : 1) * (0.85 + CGFloat(random()) * 0.3)))
         if prints.count > Self.maxPrints { prints.removeFirst(prints.count - Self.maxPrints) }
-        pawSnow = min(1, pawSnow + 0.06 * cap.depth)
+        if id == Self.homeWalkerID {
+            pawSnow = min(1, pawSnow + 0.06 * cap.depth)
+        }
         revision += 1
         if running {
             // 往后踢起一两块雪沫
@@ -223,7 +236,7 @@ struct Snowpack {
     }
 
     /// 落在积雪的窗口顶上：溅起一圈雪沫
-    mutating func puff(at pos: CGPoint, surfaceID: Int?) {
+    mutating func puff(at pos: CGPoint, surfaceID: Int?, affectHomePaw: Bool = true) {
         guard let surface = surfaceID, depth(onSurface: surface) >= Self.snowyDepth * 0.6 else { return }
         let top = pos.y + Self.capHeight(depth: depth(onSurface: surface))
         for i in 0..<10 {
@@ -232,20 +245,23 @@ struct Snowpack {
                   vx: side * CGFloat(50 + random() * 110), vy: CGFloat(90 + random() * 140),
                   size: CGFloat(1.3 + random() * 1.8), life: 1.1)
         }
-        pawSnow = min(1, pawSnow + 0.15)
+        if affectHomePaw {
+            pawSnow = min(1, pawSnow + 0.15)
+        }
     }
 
     /// 抖爪子：爪子前面甩出几粒雪；甩身子：全身往四周飞雪
-    mutating func shakeOff(_ kind: Shake, at pos: CGPoint, facing: CGFloat, k: CGFloat) {
+    mutating func shakeOff(_ kind: Shake, at pos: CGPoint, facing: CGFloat, k: CGFloat, pawSnowLevel: CGFloat? = nil) {
         switch kind {
         case .paw:
             let paw = CGPoint(x: pos.x + facing * 24 * k, y: pos.y + 14 * k)
-            let amount = 3 + Int(pawSnow * 6)
+            let level = pawSnowLevel ?? pawSnow
+            let amount = 3 + Int(level * 6)
             for _ in 0..<amount {
                 spawn(at: paw, vx: facing * CGFloat(40 + random() * 100) + CGFloat(random() - 0.5) * 60,
                       vy: CGFloat(40 + random() * 110), size: CGFloat(1.1 + random() * 1.2), life: 1)
             }
-            pawSnow *= 0.3
+            if pawSnowLevel == nil { pawSnow *= 0.3 }
         case .body:
             let center = CGPoint(x: pos.x, y: pos.y + 45 * k)
             for i in 0..<22 {
@@ -255,7 +271,7 @@ struct Snowpack {
                       vx: cos(angle) * speed, vy: max(20, sin(angle) * speed + 90),
                       size: CGFloat(1.2 + random() * 1.6), life: 1.2)
             }
-            pawSnow = 0
+            if pawSnowLevel == nil { pawSnow = 0 }
         }
     }
 

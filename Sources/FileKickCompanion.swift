@@ -30,10 +30,12 @@ final class FileKickCompanion: NSObject {
     }
 
     private var items: [Kickable] = []
-    /// 小猫正在去踢的那个（编号）：选定了就不换，免得半路改主意来回跑
-    private var target: Int?
+    /// 每只猫正在去踢的那个（猫标识 → 文件编号）：选定了就不换，免得半路改主意来回跑，也不会两只猫抢同一个
+    private var targetsByCat: [String: Int] = [:]
     /// 这一批里已经踢出去的
     private var kickedNames: [String] = []
+    /// 这一批是否有客人猫帮忙一起踢
+    private var assistedByVisitor = false
     /// 文件在哪块屏幕上（你右键的地方）：小猫这一趟去那块屏幕；nil = 小猫自己那块（菜单里选的文件）
     private(set) var targetScreen: NSScreen?
     /// 正在取图标、移进废纸篓（后台）
@@ -117,7 +119,9 @@ final class FileKickCompanion: NSObject {
         }
         targetScreen = point.flatMap { spot in NSScreen.screens.first { $0.frame.contains(spot) } }
         trashing = true
+        targetsByCat.removeAll()
         kickedNames = []
+        assistedByVisitor = false
         size = Self.iconUnits * CatSettings.shared.scale * CatRenderer.walkerArtScale
         // 先照 Finder 的样子拿图标（文件还在原处才拿得到），再移进废纸篓
         FinderBridge.thumbnails(for: targets, size: size) { [weak self] icons in
@@ -211,30 +215,43 @@ final class FileKickCompanion: NSObject {
             cancelled.file = file
             return cancelled
         }
-        target = nil
+        targetsByCat.removeAll()
+        assistedByVisitor = false
         onNotice?(failed.isEmpty ? "好吧，不踢了，放回去啦" : "「\(failed[0])」没放回去，去废纸篓里「放回原处」吧")
     }
 
     // MARK: Roam Hooks
 
     /// 小猫一脚踢中：正在踢的那个往那个角度飞出去；全踢完了冒个气泡
-    func kicked(angle: CGFloat, dir: CGFloat) {
-        guard let id = target, let index = items.firstIndex(where: { $0.id == id }),
+    func kicked(by catID: String = "home", angle: CGFloat, dir: CGFloat) {
+        guard let id = targetsByCat.removeValue(forKey: catID),
+              let index = items.firstIndex(where: { $0.id == id }),
               var file = items[index].file, file.canCancel else { return }
+        if catID != "home" { assistedByVisitor = true }
         file.kick(angle: angle, dir: dir, speed: CGFloat.random(in: 1500...1900), spin: CGFloat.random(in: 9...14))
         items[index].file = file
         items[index].launched = true
         kickedNames.append(items[index].original.lastPathComponent)
-        target = nil
         guard !items.contains(where: { !$0.launched && ($0.file?.canCancel ?? true) }) else { return }
         let count = kickedNames.count
-        onNotice?(count == 1 ? "🗑️ 把「\(kickedNames[0])」踢进废纸篓啦" : "🗑️ 把 \(count) 个文件踢进废纸篓啦")
+        if count == 1 {
+            onNotice?("🗑️ 把「\(kickedNames[0])」踢进废纸篓啦")
+        } else if assistedByVisitor {
+            onNotice?("🗑️ 小猫们一起把 \(count) 个文件踢进废纸篓啦")
+        } else {
+            onNotice?("🗑️ 把 \(count) 个文件踢进废纸篓啦")
+        }
     }
 
     /// 正在踢的那个落在小猫上不去的窗口顶上：让它掉到屏幕底
-    func targetUnreachable() {
-        guard let id = target, let index = items.firstIndex(where: { $0.id == id }) else { return }
+    func targetUnreachable(for catID: String = "home") {
+        guard let id = targetsByCat[catID], let index = items.firstIndex(where: { $0.id == id }) else { return }
         items[index].file?.dropToFloor()
+    }
+
+    /// 客人猫要走了或消失了：释放它占住的那个文件，让别的猫去踢
+    func releaseClaim(for catID: String) {
+        targetsByCat.removeValue(forKey: catID)
     }
 
     // MARK: Per Frame
@@ -260,13 +277,15 @@ final class FileKickCompanion: NSObject {
         items.removeAll { $0.file?.isGone ?? false }
         if items.isEmpty && !trashing {
             targetScreen = nil
-            target = nil
+            targetsByCat.removeAll()
+            assistedByVisitor = false
         }
     }
 
-    /// 小猫下一个去踢哪个：选定了就一直是它；踢完了挑剩下里离小猫最近的（还在掉的按它会落到的地方算）
+    /// 这只猫下一个去踢哪个：选定了就一直是它；踢完了挑剩下里没被别的猫认领、且离它最近的（还在掉的按它会落到的地方算）
     /// - Parameter cat: 小猫现在在哪（在座位上就是座位）
-    func kickTarget(surfaces: [RoamSurface], floor: RoamSurface, scale: CGFloat, from cat: CGPoint) -> RoamKickTarget? {
+    func kickTarget(for catID: String = "home", surfaces: [RoamSurface], floor: RoamSurface,
+                    scale: CGFloat, from cat: CGPoint) -> RoamKickTarget? {
         // 还有没蹦出来的：等全都出来了再挑（不然先蹦出来的那个总被挑中，不一定是最近的）
         guard !items.contains(where: { $0.file == nil }) else { return nil }
         let minWidth = Self.landingWidth(size: size, scale: scale)
@@ -276,18 +295,22 @@ final class FileKickCompanion: NSObject {
                                                                           minWidth: minWidth) else { continue }
             targets[item.id] = kickTarget
         }
-        if let id = target, let locked = targets[id] { return locked }
+        targetsByCat = targetsByCat.filter { targets[$0.value] != nil }
+        if let id = targetsByCat[catID], let locked = targets[id] { return locked }
+        let claimed = Set(targetsByCat.values)
         let surfaceY = { (id: Int) in ([floor] + surfaces).first { $0.id == id }?.y ?? floor.y }
-        let candidates = targets.map { (id: $0.key, spot: CGPoint(x: $0.value.x, y: surfaceY($0.value.surfaceID))) }
-        target = FileKickOrder.nearest(candidates, to: cat)
-        return target.flatMap { targets[$0] }
+        let candidates = targets.filter { !claimed.contains($0.key) }
+            .map { (id: $0.key, spot: CGPoint(x: $0.value.x, y: surfaceY($0.value.surfaceID))) }
+        guard let picked = FileKickOrder.nearest(candidates, to: cat) else { return nil }
+        targetsByCat[catID] = picked
+        return targets[picked]
     }
 
-    /// 覆盖层上画的图标；小猫靠近时瑟瑟发抖
-    func sprites(catX: CGFloat?, scale: CGFloat) -> [FileKickSprite] {
+    /// 覆盖层上画的图标；任意一只小猫靠近时瑟瑟发抖
+    func sprites(catXs: [CGFloat], scale: CGFloat) -> [FileKickSprite] {
         items.compactMap { item in
             guard let file = item.file else { return nil }
-            let nervous = catX.map { abs($0 - file.pos.x) < 150 * scale } ?? false
+            let nervous = catXs.contains { abs($0 - file.pos.x) < 150 * scale }
             return FileKickSprite(center: file.center, angle: file.displayAngle(nervous: nervous, time: time),
                                   scale: file.scale, opacity: file.opacity, size: file.size,
                                   trail: file.isFlying ? file.trail : [], icon: item.icon)

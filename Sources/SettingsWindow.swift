@@ -20,6 +20,7 @@ protocol SettingsHost: AnyObject {
     func install(_ agent: CodingAgent)
     func uninstall(_ agent: CodingAgent)
     func runDemo(_ demo: SettingsDemo)
+    func feedPet()
     /// 窗口跳台现在的情况：几处能跳，或者为什么一处都没有
     var roamPlatformStatus: String { get }
     /// 串门开关、小猫名字变了
@@ -873,13 +874,15 @@ private struct InteractionPane: View {
                         InfoRow(title: "局域网里的同事", value: "还没找到装了 CoolCat 的同事")
                     }
                     ForEach(peers, id: \.id) { peer in
-                        ActionRow(title: "「\(peer.name)」", subtitle: "同事的猫", button: "去串门") {
+                        ActionRow(title: "「\(peer.name)」", subtitle: "同事的猫", button: "去串门…") {
                             store.host.visit(peerID: peer.id)
                         }
                     }
+                    RowDivider()
+                    VisitNotesSection(store: store)
                 }
                 RowDivider()
-                ActionRow(title: "客人预览", subtitle: "预览用：假装同事的猫「阿橘」来串门（不走网络）", button: "请进") {
+                ActionRow(title: "客人预览", subtitle: "预览用：假装同事的猫「阿橘」带话来串门（不走网络，可试着点气泡回话）", button: "请进") {
                     store.host.runDemo(.visit)
                 }
             }
@@ -958,7 +961,7 @@ private struct BondPane: View {
             }
             SettingsCard(title: "喂食", footer: "摸摸、逗猫、喂鱼、一起听歌、陪 Claude Code 干完活都会加亲密度；每种每天有上限，不理它也不会掉分。") {
                 SettingsRow(title: "🐟 喂一条小鱼干", subtitle: "今天 \(physics.feedLog.count) / \(FeedLog.dailyLimit) 条，吃饱了会摇头") {
-                    Button("喂") { physics.feed(); store.refresh() }
+                    Button("喂") { store.host.feedPet(); store.refresh() }
                 }
             }
             SettingsCard(title: "随等级解锁的互动") {
@@ -1110,6 +1113,78 @@ private struct MusicPane: View {
                 InfoRow(title: "当前", value: SettingsStatus.nowPlaying())
             }
         }
+    }
+}
+
+private struct VisitNotesSection: View {
+    @ObservedObject var store: SettingsStore
+    @State private var draft = ""
+
+    private var notes: [String] { CatSettings.shared.visitNotes }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("常用带话").font(.system(size: 13))
+                Text("手动串门或回话时可一键选用或随机抽一句")
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary)
+            }
+
+            if !notes.isEmpty {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 6)], alignment: .leading, spacing: 6) {
+                    ForEach(notes, id: \.self) { phrase in
+                        HStack(spacing: 6) {
+                            Text(phrase)
+                                .font(.system(size: 11.5))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                            Spacer(minLength: 2)
+                            Button(action: { removeNote(phrase) }) {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 11))
+                                    .foregroundColor(.secondary)
+                            }
+                            .buttonStyle(PlainButtonStyle())
+                            .help("删掉这句")
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(Color.primary.opacity(0.06))
+                        )
+                    }
+                }
+            }
+
+            HStack(spacing: 8) {
+                TextField("添加一句常用带话…", text: $draft, onCommit: addNote)
+                    .textFieldStyle(RoundedBorderTextFieldStyle())
+                Button("添加", action: addNote)
+                    .disabled(VisitLetter.cleanNonEmpty(draft) == nil)
+            }
+
+            ToggleRow(
+                title: "小猫自己串门时随机带一句",
+                subtitle: "闲着自己溜达去同事家时，随机从常用带话里挑一句带过去",
+                isOn: store.binding(\.autoVisitRandomNote)
+            )
+        }
+    }
+
+    private func addNote() {
+        guard let cleaned = VisitLetter.cleanNonEmpty(draft) else { return }
+        if !CatSettings.shared.visitNotes.contains(cleaned) {
+            CatSettings.shared.visitNotes.append(cleaned)
+            store.refresh()
+        }
+        draft = ""
+    }
+
+    private func removeNote(_ phrase: String) {
+        CatSettings.shared.visitNotes.removeAll { $0 == phrase }
+        store.refresh()
     }
 }
 

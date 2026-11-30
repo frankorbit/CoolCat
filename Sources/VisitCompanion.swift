@@ -1,6 +1,26 @@
 import AppKit
 import QuartzCore
 
+// MARK: - Coop Context
+
+/// 每帧从主猫同步给客人猫的环境与互动状态（陪番茄、举牌、踢文件、听歌、圣诞帽、撸猫）
+struct VisitCoopContext {
+    var focusSpot: RoamSignTarget? = nil
+    var signTarget: RoamSignTarget? = nil
+    var signLines: [String] = []
+    var isFocusSign = false
+    var santaHat = false
+    var musicBeat: CGFloat? = nil
+    var musicNotes = false
+    var headphones = false
+    var petEnabled = true
+    var canKickOnHomeScreen = false
+    var fileKick: FileKickCompanion? = nil
+    var surfaces: [RoamSurface] = []
+    var floor = RoamSurface(id: 0, minX: 0, maxX: 1440, y: 0)
+    var screenBounds: CGRect? = nil
+}
+
 // MARK: - Visit Companion
 
 /// 串门的 App 这一侧，两头都管。小猫自己决定去谁家，主人家不用点同意（「敲门 / 来吧」是两台电脑自动完成的）：
@@ -11,11 +31,29 @@ import QuartzCore
 ///
 /// 任何一步断了、超时了，都当作结束：自家猫回家、客人猫走掉
 final class VisitCompanion {
+    /// 正在家里的一只客人猫（方便菜单与回话弹窗读取）
+    struct ActiveVisitorInfo: Equatable {
+        let id: UUID
+        let name: String
+        let note: String?
+        let hasReplied: Bool
+    }
+
     let network = VisitNetwork()
     /// 提示气泡
     var onNotice: ((String) -> Void)?
     /// 同事列表、网络状态变了（刷新菜单、设置）
     var onPeersChanged: (() -> Void)?
+    /// 客人猫被点「回话」
+    var onRequestReply: ((ActiveVisitorInfo) -> Void)?
+    /// 客人猫落地：触发积雪扬尘
+    var onVisitorLanded: ((CGPoint, Int?) -> Void)?
+    /// 客人猫把小东西推下桌 / 掉下来：交给桌面物理接着落
+    var onVisitorReleasedTrinket: ((Int, CGPoint, CGFloat) -> Void)?
+    /// 客人猫离开：释放它占住的踢飞文件与积雪步态
+    var onVisitorGone: ((String) -> Void)?
+    /// 正在给这只客人猫写回话：暂停它的离开倒计时，免得写一半走掉
+    var replyingToVisitorID: UUID?
     /// 现在不方便接待客人的原因（开会：可能在共享屏幕；小猫藏起来了：客人猫根本画不出来）；nil = 方便
     var busyReason: (() -> VisitBusyReason?)?
 
@@ -74,6 +112,7 @@ final class VisitCompanion {
 
     /// 正在家里的一只客人猫（每只一个窗口）
     struct Visitor {
+        let id = UUID()
         /// 演示（不走网络）时是 nil
         let link: VisitLink?
         let profile: CatProfile
@@ -92,6 +131,18 @@ final class VisitCompanion {
         var letter: String?
         var heldSince: CFTimeInterval?
         var delivered = false
+        /// 主人写的回话（非空时会一直举着直到离开带回去）
+        var reply: String? = nil
+        var bubble: VisitBubbleWindow? = nil
+        var bubbleDismissed = false
+        var bubbleAge: CFTimeInterval = 0
+        /// 爪子上沾的雪 0...1，踩雪累加上去、抖爪子甩掉
+        var pawSnow: CGFloat = 0
+        var snowShakeSpawned = false
+        /// 悬停撸客猫：开心剩余时间、上一帧光标与抚摸累计距离
+        var petHappyTimer: CGFloat = 0
+        var lastPetCursor: CGPoint? = nil
+        var petStrokeAccum: CGFloat = 0
         /// 对方的协议版本：够新才告诉它被揍了、才能拴（演示猫当最新）
         var version = VisitService.protocolVersion
         /// 正在演的反应；猫在半空时点的先排着，落地再演
@@ -104,7 +155,16 @@ final class VisitCompanion {
         var isCourier: Bool { letter != nil && !delivered }
     }
 
+    struct HomeReply {
+        let hostName: String
+        let text: String
+        let bubble: VisitBubbleWindow
+        var age: CFTimeInterval = 0
+    }
+
     var visitors: [Visitor] = []
+    /// 自家猫从同事那儿带回来的回话气泡（不管回家坐下还是还在漫游都继续展示一会儿）
+    var homeReply: HomeReply?
     /// 收到的信
     var mailbox = VisitMailbox()
     /// 自家猫记仇记恩（在谁家挨过揍、吃过鱼）
@@ -121,6 +181,13 @@ final class VisitCompanion {
     private var ticker: Timer?
     var hasVisitors: Bool { !visitors.isEmpty }
     var visitorCount: Int { visitors.count }
+    var activeVisitors: [ActiveVisitorInfo] {
+        visitors.compactMap {
+            guard !$0.leaving, !$0.roam.isHome else { return nil }
+            return ActiveVisitorInfo(id: $0.id, name: $0.profile.displayName,
+                                     note: $0.letter, hasReplied: $0.reply != nil)
+        }
+    }
 
     init() {
         network.onPeersChanged = { [weak self] _ in self?.onPeersChanged?() }
@@ -174,6 +241,13 @@ extension VisitCompanion {
     func visitSomeone() {
         guard let id = memory.pick(from: peers.map(\.id), at: Date(), roll: Double.random(in: 0..<1)),
               let peer = peers.first(where: { $0.id == id }) else { return }
+        if CatSettings.shared.autoVisitRandomNote && peer.acceptsLetters {
+            let candidates = CatSettings.shared.visitNotes.compactMap(VisitLetter.cleanNonEmpty)
+            if let note = candidates.randomElement() {
+                visit(peer, letter: note)
+                return
+            }
+        }
         visit(peer)
     }
 
@@ -226,7 +300,13 @@ extension VisitCompanion {
             current.letterRead = true
             trip = current
             onNotice?("✉️ 「\(current.hostName)」看到你的信啦")
-        case .bye:
+        case .bye(let rawReply):
+            if let reply = rawReply.flatMap(VisitLetter.cleanNonEmpty) {
+                showHomeReply(from: current.hostName, text: reply)
+                mailbox.receive(from: "\(current.hostName)（回话）", text: reply, at: Date(), read: true)
+                tripEnded(notice: "💬 「\(current.hostName)」托它带回话：\(reply)")
+                return
+            }
             let notice: String
             if let event = current.lastEvent, current.letter == nil {
                 notice = VisitEvent.homecoming(after: event, host: current.hostName)
@@ -331,6 +411,74 @@ extension VisitCompanion {
         }
     }
 
+    /// 给来串门的客人猫写回话：立即展示「收到回话，正在送回去」并请它离开，走出去后带回给对方
+    @discardableResult
+    func reply(to visitorID: UUID, text: String) -> Bool {
+        guard let cleaned = VisitLetter.cleanNonEmpty(text),
+              let index = visitors.firstIndex(where: { $0.id == visitorID && !$0.leaving && $0.reply == nil }) else {
+            return false
+        }
+        if visitors[index].isCourier, let letter = visitors[index].letter {
+            visitors[index].delivered = true
+            mailbox.receive(from: visitors[index].profile.displayName, text: letter, at: Date(), read: true)
+            visitors[index].link?.send(.read)
+        }
+        if visitors[index].leash != nil {
+            visitors[index].leash = nil
+            if visitors[index].version >= VisitService.eventsSince {
+                visitors[index].link?.send(.happened(event: VisitEvent.unleash.rawValue))
+            }
+        }
+        visitors[index].reply = cleaned
+        visitors[index].leaving = true
+        visitors[index].bubbleDismissed = false
+        let content = VisitBubbleContent(header: "收到回话，正在送回去", text: cleaned,
+                                         showReplyButton: false, showDismissButton: false)
+        if let bubble = visitors[index].bubble {
+            bubble.update(content: content)
+        } else {
+            visitors[index].bubble = makeVisitorBubble(for: visitorID, content: content)
+        }
+        if replyingToVisitorID == visitorID { replyingToVisitorID = nil }
+        return true
+    }
+
+    private func makeVisitorBubble(for visitorID: UUID, content: VisitBubbleContent) -> VisitBubbleWindow {
+        let bubble = VisitBubbleWindow()
+        bubble.update(content: content)
+        bubble.onReply = { [weak self] in self?.requestReply(visitorID: visitorID) }
+        bubble.onDismiss = { [weak self] in self?.dismissVisitorBubble(visitorID: visitorID) }
+        return bubble
+    }
+
+    func requestReply(visitorID: UUID) {
+        guard let visitor = visitors.first(where: { $0.id == visitorID && !$0.leaving && $0.reply == nil }) else {
+            return
+        }
+        onRequestReply?(ActiveVisitorInfo(id: visitor.id, name: visitor.profile.displayName,
+                                          note: visitor.letter, hasReplied: false))
+    }
+
+    private func dismissVisitorBubble(visitorID: UUID) {
+        guard let index = visitors.firstIndex(where: { $0.id == visitorID }) else { return }
+        visitors[index].bubbleDismissed = true
+        visitors[index].bubble?.orderOut(nil)
+    }
+
+    private func showHomeReply(from hostName: String, text: String) {
+        homeReply?.bubble.orderOut(nil)
+        let bubble = VisitBubbleWindow()
+        bubble.update(content: VisitBubbleContent(header: "「\(hostName)」回话", text: text,
+                                                  showReplyButton: false, showDismissButton: true))
+        bubble.onDismiss = { [weak self] in self?.dismissHomeReply() }
+        homeReply = HomeReply(hostName: hostName, text: text, bubble: bubble)
+    }
+
+    func dismissHomeReply() {
+        homeReply?.bubble.orderOut(nil)
+        homeReply = nil
+    }
+
     /// 小猫藏起来了：每帧的循环停了，客人猫画不出来也走不动。自家猫叫回来，客人当场送走（告诉对方它走了）
     func sendEveryoneHome() {
         recall(force: true)
@@ -342,10 +490,14 @@ extension VisitCompanion {
                 mailbox.receive(from: gone.profile.displayName, text: letter, at: Date(), read: false)
             }
             gone.link?.onClose = nil
-            gone.link?.send(.bye, thenClose: true)
+            gone.link?.send(.bye(reply: gone.reply), thenClose: true)
+            gone.bubble?.orderOut(nil)
             gone.window.orderOut(nil)
+            onVisitorGone?(gone.id.uuidString)
         }
         visitors.removeAll()
+        replyingToVisitorID = nil
+        dismissHomeReply()
     }
 
     /// 关了串门：客人都请回去
@@ -353,6 +505,70 @@ extension VisitCompanion {
         pendingGuests.values.forEach { $0.link.close() }
         pendingGuests.removeAll()
         for index in visitors.indices { visitors[index].leaving = true }
+    }
+
+    /// 全屏置顶开关变化时同步更新客人窗口和所有带话气泡
+    func applyWindowBehavior() {
+        for visitor in visitors {
+            visitor.window.applyWindowLevelAndBehavior()
+            visitor.bubble?.applyWindowLevelAndBehavior()
+        }
+        homeReply?.bubble.applyWindowLevelAndBehavior()
+    }
+
+    /// 给在场且没在离开的客人猫也喂一条小鱼干（不额外扣主猫今天的 6 条上限）
+    @discardableResult
+    func feedVisitors() -> [String] {
+        var fedNames: [String] = []
+        for index in visitors.indices {
+            let v = visitors[index]
+            guard !v.leaving, !v.roam.isHome, !v.isCourier, v.reaction == nil, v.queued == nil else { continue }
+            visitors[index].queued = .feed
+            fedNames.append(v.profile.displayName)
+        }
+        return fedNames
+    }
+
+    var placedTrinkets: [(kind: Int, at: CGPoint)] {
+        visitors.compactMap { $0.roam.placedTrinket }
+    }
+
+    var visitorXs: [CGFloat] {
+        visitors.filter { !$0.roam.isHome }.map { $0.roam.pos.x }
+    }
+
+    /// 让客人猫也踩雪留脚印、爪子沾雪、抖落雪块
+    func trackSnow(into snowpack: inout Snowpack, k: CGFloat) {
+        for index in visitors.indices where !visitors[index].roam.isHome {
+            let pose = visitors[index].roam.pose
+            let walker = Snowpack.Walker(
+                pos: visitors[index].roam.pos,
+                surfaceID: visitors[index].roam.surfaceID,
+                moving: [.walk, .run, .stalk].contains(pose),
+                running: pose == .run,
+                gaitPhase: visitors[index].roam.gaitPhase,
+                facing: visitors[index].roam.facing
+            )
+            snowpack.track(walker, id: visitors[index].id.uuidString, k: k)
+            if walker.moving, let sid = walker.surfaceID, snowpack.snowySurfaces.contains(sid) {
+                visitors[index].pawSnow = min(1, visitors[index].pawSnow + 0.015)
+            } else if pose != .pawShake && pose != .bodyShake {
+                visitors[index].pawSnow = max(0, visitors[index].pawSnow - 0.004)
+            }
+            if pose == .pawShake || pose == .bodyShake {
+                if !visitors[index].snowShakeSpawned && visitors[index].roam.shakeProgress > 0.3 {
+                    visitors[index].snowShakeSpawned = true
+                    snowpack.shakeOff(pose == .pawShake ? .paw : .body,
+                                      at: visitors[index].roam.pos,
+                                      facing: visitors[index].roam.facing,
+                                      k: k,
+                                      pawSnowLevel: visitors[index].pawSnow)
+                    visitors[index].pawSnow = pose == .pawShake ? visitors[index].pawSnow * 0.3 : 0
+                }
+            } else {
+                visitors[index].snowShakeSpawned = false
+            }
+        }
     }
 
     /// 演示（`--letter-demo`）：不走网络，假装「阿橘」叼着信来了
@@ -396,4 +612,8 @@ extension VisitCompanion {
     static let knockWait: CFTimeInterval = 10
     /// 最多同时开着几条连进来的连接
     static let maxIncoming = 16
+    /// 客人猫气泡停留时间
+    static let visitorBubbleDuration: CFTimeInterval = 16
+    /// 自家猫带回来回话的气泡停留时间
+    static let homeReplyDuration: CFTimeInterval = 12
 }

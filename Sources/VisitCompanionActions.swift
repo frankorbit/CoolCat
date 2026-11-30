@@ -4,15 +4,28 @@ import QuartzCore
 // MARK: - Host: Actions Menu
 
 extension VisitCompanion {
-    /// 点了一只客人猫：揍一拳、揪尾巴、喂小鱼干、拴起来 / 解开
+    /// 点了一只客人猫：揍一拳、揪尾巴、喂小鱼干、拴起来 / 解开、让它带回话
     func showActions(forVisitorIn window: RoamWindow, event: NSEvent) {
         guard let visitor = visitors.first(where: { $0.window === window }) else { return }
+        let visitorID = visitor.id
         let menu = NSMenu()
         menu.autoenablesItems = false
         menu.addItem(VisitActionItem(title: "「\(visitor.profile.displayName)」", enabled: false) {})
         menu.addItem(.separator())
-        if let reason = visitor.isCourier ? "✉️ 正在送信，别打扰它" : (visitor.leaving ? "🏠 正要回家了" : nil) {
-            menu.addItem(VisitActionItem(title: reason, enabled: false) {})
+        if visitor.leaving {
+            menu.addItem(VisitActionItem(title: "🏠 正要回家了", enabled: false) {})
+        } else if visitor.isCourier {
+            if let letter = visitor.letter {
+                menu.addItem(VisitActionItem(title: "✉️ \(letter)", enabled: false) {})
+            }
+            menu.addItem(VisitActionItem(title: "✉️ 正在送信，别打扰它", enabled: false) {})
+            menu.addItem(.separator())
+            menu.addItem(VisitActionItem(
+                title: visitor.reply == nil ? "💬 给它回句话…" : "💬 已经回过话啦",
+                enabled: visitor.reply == nil
+            ) { [weak self] in
+                self?.requestReply(visitorID: visitorID)
+            })
         } else {
             let free = visitor.reaction == nil && visitor.queued == nil
             for action in [VisitEvent.hit, .bully, .feed] {
@@ -22,6 +35,13 @@ extension VisitCompanion {
             }
             menu.addItem(.separator())
             menu.addItem(leashItem(for: visitor, window: window, free: free))
+            menu.addItem(.separator())
+            menu.addItem(VisitActionItem(
+                title: visitor.reply == nil ? "💬 让它带句话回去…" : "💬 已经回过话啦",
+                enabled: visitor.reply == nil
+            ) { [weak self] in
+                self?.requestReply(visitorID: visitorID)
+            })
         }
         NSMenu.popUpContextMenu(menu, with: event, for: window.walkerView)
     }

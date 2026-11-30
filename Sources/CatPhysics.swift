@@ -151,6 +151,14 @@ final class CatSettings {
     var visits: Bool {
         didSet { UserDefaults.standard.set(visits, forKey: "CoolCat.Visits") }
     }
+    /// 串门常用带话（手动串门或回话时可选 / 随机抽一句）
+    var visitNotes: [String] {
+        didSet { UserDefaults.standard.set(visitNotes, forKey: "CoolCat.VisitNotes") }
+    }
+    /// 小猫自己溜达出门串门时，随机从常用带话里挑一句带过去
+    var autoVisitRandomNote: Bool {
+        didSet { UserDefaults.standard.set(autoVisitRandomNote, forKey: "CoolCat.AutoVisitRandomNote") }
+    }
     /// 亲密度解锁的装扮
     var accessory: CatAccessory {
         didSet { if persistChanges { UserDefaults.standard.set(accessory.rawValue, forKey: "CoolCat.Accessory") } }
@@ -255,6 +263,8 @@ final class CatSettings {
         customPetID = d.string(forKey: "CoolCat.CustomPetID")
         catName = d.string(forKey: "CoolCat.CatName") ?? ""
         visits = d.object(forKey: "CoolCat.Visits") as? Bool ?? true
+        visitNotes = d.stringArray(forKey: "CoolCat.VisitNotes") ?? VisitLetter.defaultPresets
+        autoVisitRandomNote = d.object(forKey: "CoolCat.AutoVisitRandomNote") as? Bool ?? false
         roaming = d.object(forKey: "CoolCat.Roaming") as? Bool ?? true
         lifeMorning = d.object(forKey: "CoolCat.LifeMorning") as? Bool ?? true
         lifeBattery = d.object(forKey: "CoolCat.LifeBattery") as? Bool ?? true

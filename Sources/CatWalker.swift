@@ -54,6 +54,14 @@ extension CatRenderer {
         /// 踢文件：开始了多久（秒）、往多高踢（弧度）
         var kickTime: CGFloat = 0
         var kickAngle: CGFloat = 0
+        /// 被摸头时的开心程度 0...1
+        var petting: CGFloat = 0
+        /// 听歌跟拍摇摆的相位（nil = 没在跳）
+        var musicBeat: CGFloat? = nil
+        /// 飘出音符 ♪ / ♫
+        var musicNotes = false
+        /// 戴小耳机
+        var headphones = false
     }
 
     /// 侧身小猫的配色：从主画面的取色工具里推出来，保证和坐着时是同一只猫
@@ -156,13 +164,14 @@ extension CatRenderer {
         }
         switch pose.pose {
         case .sit:
-            if pose.facing < 0 {
-                ctx.translateBy(x: walkerCanvas.width, y: 0)
-                ctx.scaleBy(x: -1, y: 1)
-            }
+            let turn = turnMetrics(for: pose)
+            let isTurning = abs(pose.turnScale ?? pose.facing) < 0.99
+            ctx.translateBy(x: walkerFeet.x, y: 0)
+            ctx.scaleBy(x: isTurning ? turn.bodyDir : (pose.facing < 0 ? -1 : 1), y: 1)
+            ctx.translateBy(x: -walkerFeet.x, y: 0)
             drawGroundShadow(in: ctx, centerX: walkerFeet.x - 6, feetY: walkerFeet.y, width: 68, airLift: 0,
                              alpha: 0.14 * max(0, 1 - pose.sink))
-            drawSittingWalker(in: ctx, pose: pose, pal: pal)
+            drawSittingWalker(in: ctx, pose: pose, pal: pal, headYaw: isTurning ? turn.localHeadYaw : 1)
         case .sign:
             if pose.facing < 0 {
                 ctx.translateBy(x: walkerCanvas.width, y: 0)
@@ -180,14 +189,12 @@ extension CatRenderer {
                              alpha: 0.14 * max(0, 1 - pose.sink))
             drawCurledWalker(in: ctx, pose: pose, pal: pal)
         default:
-            // 平滑转身：绕脚底中心水平缩放过渡，永不为 0
-            let rawTurn = pose.turnScale ?? pose.facing
-            let sign: CGFloat = rawTurn >= 0 ? 1 : -1
-            let mag = max(0.22, min(1, abs(rawTurn)))
-            ctx.translateBy(x: walkerFeet.x, y: -(1 - mag) * 4)
-            ctx.scaleBy(x: sign * mag, y: 1)
+            // 2.5D 立体转身：脑袋先转过正面、身子在透视缩短中保持圆润饱满，不再像纸片一样压扁
+            let turn = turnMetrics(for: pose)
+            ctx.translateBy(x: walkerFeet.x, y: 0)
+            ctx.scaleBy(x: turn.bodyDir, y: 1)
             ctx.translateBy(x: -walkerFeet.x, y: 0)
-            drawMovingWalker(in: ctx, pose: pose, pal: pal)
+            drawMovingWalker(in: ctx, pose: pose, pal: pal, profile: turn.bodyProfile, headYaw: turn.localHeadYaw)
         }
         ctx.restoreGState()
         // 牌子上的字不跟着朝向翻转
@@ -206,6 +213,13 @@ extension CatRenderer {
             // 从头顶前上方飘出来，躲开耳朵
             drawSleepZs(in: ctx, from: CGPoint(x: x + pose.facing * 18, y: head.y - 44), facing: pose.facing, time: pose.time)
         }
+        // 被摸爱心、听歌音符都不跟着朝向翻转
+        if pose.petting > 0.05, pose.pose != .climb, pose.pose != .peek {
+            drawVisitorPetHearts(in: ctx, pose: pose)
+        }
+        if pose.musicBeat != nil, pose.musicNotes, pose.pose == .stand || pose.pose == .sit {
+            drawVisitorMusicNotes(in: ctx, pose: pose, color: pal.eye)
+        }
     }
 
     /// 地面接触影：腾空时变窄变淡，增加跃动纵深感
@@ -221,7 +235,22 @@ extension CatRenderer {
         ctx.restoreGState()
     }
 
-    private static func drawMovingWalker(in ctx: CGContext, pose: WalkerPose, pal: WalkerPalette) {
+    /// 算转身朝向：身体以缓动曲线过正面，脑袋比身子先领半步转过去
+    private static func turnMetrics(for pose: WalkerPose) -> (bodyDir: CGFloat, bodyProfile: CGFloat, localHeadYaw: CGFloat) {
+        let rawTurn = max(-1, min(1, pose.turnScale ?? pose.facing))
+        let u = (rawTurn + 1) * 0.5
+        let bodyYaw = (u * u * (3 - 2 * u)) * 2 - 1
+        let lead = (pose.facing >= 0 ? 0.12 : -0.12) * sin(.pi * u)
+        let hu = max(0, min(1, u + lead))
+        let headYaw = (hu * hu * (3 - 2 * hu)) * 2 - 1
+        let bodyDir: CGFloat = bodyYaw >= 0 ? 1 : -1
+        return (bodyDir, abs(bodyYaw), headYaw * bodyDir)
+    }
+
+    private static func drawMovingWalker(in ctx: CGContext, pose: WalkerPose, pal: WalkerPalette,
+                                         profile: CGFloat = 1, headYaw: CGFloat = 1) {
+        let pTurn = max(0, min(1, profile))
+        let front = 1 - pTurn
         let feet = walkerFeet
         let ground = feet.y
         let widthK = CGFloat(pet?.shape.bodyWidth ?? 1).squareRoot()
@@ -331,7 +360,8 @@ extension CatRenderer {
             earPin = 0.15 * body.drop / 3
         }
         if pose.pose != .air && pose.pose != .climb {
-            drawGroundShadow(in: ctx, centerX: feet.x - 4, feetY: ground, width: 64 * widthK * scaleX,
+            drawGroundShadow(in: ctx, centerX: feet.x - 4 * pTurn, feetY: ground,
+                             width: (42 + 22 * pTurn) * widthK * scaleX,
                              airLift: airLift, alpha: 0.15 * max(0, 1 - pose.sink))
         }
         drawRunEffects(in: ctx, feet: feet, centerY: ground - lift, u: u, runBlend: rBlend,
@@ -339,43 +369,48 @@ extension CatRenderer {
 
         let bodyH = baseH * scaleY
         let halfLen = bodyLen * scaleX
-        let center = CGPoint(x: feet.x - 4, y: ground - lift)
+        let torsoHalf = halfLen * pTurn + bodyH * 0.86 * widthK * front
+        let center = CGPoint(x: feet.x - 4 * pTurn, y: ground - lift)
 
         ctx.saveGState()
         ctx.translateBy(x: center.x, y: center.y)
-        ctx.rotate(by: tilt)
+        ctx.rotate(by: tilt * pTurn)
 
-        // 圆润饱满 Q 版豆豆躯干：软曲线脊柱 + 圆胸 + 圆屁股
+        // 圆润饱满 Q 版豆豆躯干：转身时沿纵轴缩短并保留胸腔宽度，绝不压扁
         let torso: CGPath
         if arch > 0.1 {
             let spine = CGMutablePath()
-            spine.move(to: CGPoint(x: -halfLen, y: 0))
-            spine.addCurve(to: CGPoint(x: halfLen, y: 0),
-                           control1: CGPoint(x: -halfLen, y: -bodyH * 1.32 - arch),
-                           control2: CGPoint(x: halfLen, y: -bodyH * 1.32 - arch))
-            spine.addCurve(to: CGPoint(x: -halfLen, y: 0),
-                           control1: CGPoint(x: halfLen, y: bodyH * 1.28 - arch * 0.65),
-                           control2: CGPoint(x: -halfLen, y: bodyH * 1.28 - arch * 0.65))
+            spine.move(to: CGPoint(x: -torsoHalf, y: 0))
+            spine.addCurve(to: CGPoint(x: torsoHalf, y: 0),
+                           control1: CGPoint(x: -torsoHalf, y: -bodyH * 1.32 - arch),
+                           control2: CGPoint(x: torsoHalf, y: -bodyH * 1.32 - arch))
+            spine.addCurve(to: CGPoint(x: -torsoHalf, y: 0),
+                           control1: CGPoint(x: torsoHalf, y: bodyH * 1.28 - arch * 0.65),
+                           control2: CGPoint(x: -torsoHalf, y: bodyH * 1.28 - arch * 0.65))
             spine.closeSubpath()
             torso = spine
         } else {
-            torso = CGPath(roundedRect: CGRect(x: -halfLen, y: -bodyH, width: halfLen * 2, height: bodyH * 2),
-                           cornerWidth: bodyH, cornerHeight: bodyH, transform: nil)
+            torso = CGPath(roundedRect: CGRect(x: -torsoHalf, y: -bodyH, width: torsoHalf * 2, height: bodyH * 2),
+                           cornerWidth: min(bodyH, torsoHalf), cornerHeight: min(bodyH, torsoHalf), transform: nil)
         }
         let spread = rBlend * stretchWave * 2.5
-        let chestRect = CGRect(x: halfLen * 0.24 + spread, y: -bodyH * 0.94, width: halfLen * 0.92, height: bodyH * 1.88)
+        let chestW = halfLen * 0.92 * pTurn + bodyH * 1.72 * widthK * front
+        let chestMidX = (halfLen * 0.70 + spread) * pTurn
+        let chestRect = CGRect(x: chestMidX - chestW / 2, y: -bodyH * 0.94, width: chestW, height: bodyH * 1.88)
         let chest = CGPath(ellipseIn: chestRect, transform: nil)
         let wiggleX = pose.pose == .wiggle ? sin(t * 16) * 3.5 : 0
         let wiggleUp: CGFloat = pose.pose == .wiggle ? 6.5 : 0
-        let haunchRect = CGRect(x: -halfLen * 1.06 - spread + wiggleX, y: -bodyH * 0.90 - arch * 0.4 - wiggleUp,
-                                width: halfLen * 1.02, height: bodyH * 1.94)
+        let haunchW = halfLen * 1.02 * pTurn + bodyH * 1.82 * widthK * front
+        let haunchMidX = (-halfLen * 0.55 - spread + wiggleX) * pTurn
+        let haunchRect = CGRect(x: haunchMidX - haunchW / 2, y: -bodyH * 0.90 - arch * 0.4 - wiggleUp,
+                                width: haunchW, height: bodyH * 1.94)
         let haunch = CGPath(ellipseIn: haunchRect, transform: nil)
         let bodyParts = [torso, chest, haunch]
 
-        // 关节藏在身体内部，保证接缝自然融合
-        let shoulder = CGPoint(x: chestRect.midX + 1.5, y: chestRect.midY + 3)
-        let hip = CGPoint(x: haunchRect.midX + 1.5, y: haunchRect.midY + 2)
-        let groundY = lift / max(0.6, cos(tilt))
+        // 关节藏在身体内部，保证接缝自然融合（转身过正面时左右对称撑开）
+        let shoulder = CGPoint(x: chestRect.midX + 1.5 * pTurn, y: chestRect.midY + 3)
+        let hip = CGPoint(x: haunchRect.midX + 1.5 * pTurn, y: haunchRect.midY + 2)
+        let groundY = lift / max(0.6, cos(tilt * pTurn))
         let limb = CGFloat(pet?.shape.limbWidth ?? 1).squareRoot()
 
         /// 4 拍不滑步步态：支撑期脚掌贴地从 +amp 线性后推到 -amp，摆动期自然抬起前摆
@@ -494,20 +529,20 @@ extension CatRenderer {
         }
 
         /// Q 版圆润小短腿 + 无接缝小面包爪
-        func leg(_ joint: CGPoint, _ end: CGPoint, front: Bool, fold: CGFloat = 0) -> (limb: CGPath, paw: CGPath) {
+        func leg(_ joint: CGPoint, _ end: CGPoint, front isFront: Bool, fold: CGFloat = 0) -> (limb: CGPath, paw: CGPath) {
             let mid = CGPoint(x: (joint.x + end.x) / 2, y: (joint.y + end.y) / 2)
-            let bend: CGFloat = front ? 2.5 + 8 * fold : -6 - 7 * fold
+            let bend: CGFloat = (isFront ? 2.5 + 8 * fold : -6 - 7 * fold) * pTurn
             let control = CGPoint(x: mid.x + bend, y: mid.y)
-            let w0 = (front ? 14.5 : 16.5) * limb, w1 = 10.2 * limb
+            let w0 = (isFront ? 14.5 : 16.5) * limb, w1 = 10.2 * limb
             let path = taperedLimb(from: joint, control: control, to: CGPoint(x: end.x, y: end.y - 3.2),
                                    startWidth: w0, endWidth: w1)
             let pw = 13.0 * limb
-            let paw = CGPath(ellipseIn: CGRect(x: end.x - pw * 0.40, y: end.y - 7.5, width: pw, height: 8.2), transform: nil)
+            let paw = CGPath(ellipseIn: CGRect(x: end.x - pw * (0.50 - 0.10 * pTurn), y: end.y - 7.5,
+                                               width: pw, height: 8.2), transform: nil)
             return (path, paw)
         }
 
-        func fillLeg(_ l: (limb: CGPath, paw: CGPath), far: Bool) {
-            let shade: CGFloat = far ? 0.16 : 0
+        func fillLeg(_ l: (limb: CGPath, paw: CGPath), shade: CGFloat) {
             ctx.setFillColor(HexColor.mix(pal.legs, .black, shade).cgColor)
             ctx.addPath(l.limb); ctx.fillPath()
             let paws = pose.pawSnow > 0.01 ? HexColor.mix(pal.paws, .white, pose.pawSnow * 0.75) : pal.paws
@@ -515,34 +550,42 @@ extension CatRenderer {
             ctx.addPath(l.paw); ctx.fillPath()
         }
 
-        func makeLeg(_ joint: CGPoint, top: CGPoint, offset: CGFloat, front: Bool, near: Bool) -> (limb: CGPath, paw: CGPath) {
-            let target = legEndAndFold(joint, offset: offset, front: front, near: near)
-            return leg(top, target.end, front: front, fold: target.fold)
+        func makeLeg(_ joint: CGPoint, top: CGPoint, offset: CGFloat, isFront: Bool, near: Bool,
+                     depthLift: CGFloat = 0) -> (limb: CGPath, paw: CGPath) {
+            let target = legEndAndFold(joint, offset: offset, front: isFront, near: near)
+            let endX = joint.x + (target.end.x - joint.x) * pTurn
+            return leg(top, CGPoint(x: endX, y: target.end.y - depthLift), front: isFront, fold: target.fold)
         }
-        let farFront = makeLeg(CGPoint(x: shoulder.x - 4, y: shoulder.y), top: CGPoint(x: shoulder.x - 4, y: shoulder.y - 2),
-                               offset: .pi, front: true, near: false)
-        let farHind = makeLeg(CGPoint(x: hip.x + 4, y: hip.y), top: CGPoint(x: hip.x + 4, y: hip.y - 2),
-                              offset: 0, front: false, near: false)
-        for l in [farFront, farHind] {
-            fillLeg(l, far: true)
-            strokeOuterOutline(in: ctx, [l.limb, l.paw], color: pal.outline, width: 1.4, alsoOutside: bodyParts)
-        }
+        let nearFrontJoint = CGPoint(x: shoulder.x * pTurn + 9.5 * widthK * front, y: shoulder.y)
+        let farFrontJoint = CGPoint(x: (shoulder.x - 4) * pTurn - 9.5 * widthK * front, y: shoulder.y)
+        let nearHindJoint = CGPoint(x: hip.x * pTurn + 14.0 * widthK * front, y: hip.y)
+        let farHindJoint = CGPoint(x: (hip.x + 4) * pTurn - 14.0 * widthK * front, y: hip.y)
 
-        // 流动 S 形小尾巴：走路翘起轻摆，跑步往后拉出柔和波浪，俯身狩猎时尾尖抽动
+        let farFront = makeLeg(farFrontJoint, top: CGPoint(x: farFrontJoint.x, y: farFrontJoint.y - 2 * pTurn),
+                               offset: .pi, isFront: true, near: false)
+        let farHind = makeLeg(farHindJoint, top: CGPoint(x: farHindJoint.x, y: farHindJoint.y - 2 * pTurn),
+                              offset: 0, isFront: false, near: false, depthLift: 2.5 * front)
+        fillLeg(farHind, shade: 0.16 * pTurn + 0.12 * front)
+        strokeOuterOutline(in: ctx, [farHind.limb, farHind.paw], color: pal.outline, width: 1.4, alsoOutside: bodyParts)
+        fillLeg(farFront, shade: 0.16 * pTurn)
+        strokeOuterOutline(in: ctx, [farFront.limb, farFront.paw], color: pal.outline, width: 1.4, alsoOutside: bodyParts)
+
+        // 流动 S 形小尾巴：走路翘起轻摆，跑步往后拉出柔和波浪，转身过正面时对称躲在身后
         let hunting = pose.pose == .stalk || pose.pose == .wiggle
         let shakeEnv = pose.pose == .bodyShake ? sin(.pi * pose.shake) : 0
         let sway = hunting ? sin(t * 18) * 6.5
             : sin(t * 3.0 + p * 0.45) * 5.5 + sin(t * 34 - 1.2) * 8.5 * shakeEnv
-        let tailRoot = CGPoint(x: -halfLen * 0.90 + wiggleX, y: -bodyH * 0.28 - wiggleUp)
+        let tailRoot = CGPoint(x: (-halfLen * 0.90 + wiggleX) * pTurn, y: -bodyH * 0.28 - wiggleUp)
         let tailUp: CGFloat = pose.pose == .air ? 0.45 : (hunting ? 0.25 : (pose.pose == .climb ? 0.1 : 1))
         let w1 = sin(p - 0.5) * 6.0
         let w2 = sin(p - 1.6) * 8.0
-        let standTip = CGPoint(x: -halfLen - 17 + sway * 0.35, y: -bodyH - 27 * tailUp + sway * 0.3)
-        let standC1 = CGPoint(x: tailRoot.x - 16, y: tailRoot.y + 4)
-        let standC2 = CGPoint(x: standTip.x - 9 + sway, y: standTip.y + 14)
-        let runTip = CGPoint(x: -halfLen - 34, y: -bodyH * 0.72 + w2)
-        let runC1 = CGPoint(x: tailRoot.x - 13, y: tailRoot.y - 5 - w1 * 0.5)
-        let runC2 = CGPoint(x: runTip.x + 15, y: runTip.y - w2 * 0.65)
+        let standTip = CGPoint(x: (-halfLen - 17) * pTurn + sway * (0.18 + 0.17 * pTurn),
+                               y: -bodyH - (27 + 4 * front) * tailUp + sway * 0.3)
+        let standC1 = CGPoint(x: tailRoot.x - 16 * pTurn, y: tailRoot.y + 4)
+        let standC2 = CGPoint(x: standTip.x - 9 * pTurn + sway * pTurn, y: standTip.y + 14)
+        let runTip = CGPoint(x: (-halfLen - 34) * pTurn, y: -bodyH * (0.72 + 0.55 * front) + w2)
+        let runC1 = CGPoint(x: tailRoot.x - 13 * pTurn, y: tailRoot.y - 5 - w1 * 0.5)
+        let runC2 = CGPoint(x: runTip.x + 15 * pTurn, y: runTip.y - w2 * 0.65)
         func lerpPt(_ a: CGPoint, _ b: CGPoint, _ k: CGFloat) -> CGPoint {
             CGPoint(x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k)
         }
@@ -561,10 +604,12 @@ extension CatRenderer {
             drawKickSwoosh(in: ctx, shoulder: shoulder, groundY: groundY, time: pose.kickTime,
                            angle: pose.kickAngle)
         }
-        let nearHind = makeLeg(hip, top: hip, offset: .pi, front: false, near: true)
-        let nearFront = makeLeg(shoulder, top: shoulder, offset: 0, front: true, near: true)
-        fillLeg(nearHind, far: false)
-        fillLeg(nearFront, far: false)
+        let nearHind = makeLeg(nearHindJoint, top: nearHindJoint, offset: .pi, isFront: false, near: true,
+                               depthLift: 2.5 * front)
+        let nearFront = makeLeg(nearFrontJoint, top: nearFrontJoint, offset: 0, isFront: true, near: true,
+                                depthLift: 3.0 * front)
+        fillLeg(nearHind, shade: 0.12 * front)
+        fillLeg(nearFront, shade: 0)
 
         // 身体（三块合起来填色，花纹裁在里面）
         let body = CGMutablePath()
@@ -576,24 +621,33 @@ extension CatRenderer {
         if let back = pal.back {
             // 双色：背上一大块，胸口和肚皮留白
             ctx.setFillColor(back.cgColor)
-            ctx.fillEllipse(in: CGRect(x: -halfLen * 1.25, y: -bodyH * 1.6, width: halfLen * 2.0, height: bodyH * 2.15))
+            let backW = halfLen * 2.0 * pTurn + torsoHalf * 2.1 * front
+            let backMidX = -halfLen * 0.25 * pTurn
+            ctx.fillEllipse(in: CGRect(x: backMidX - backW / 2, y: -bodyH * 1.6, width: backW, height: bodyH * 2.15))
         }
         if let calico = pal.calico {
             ctx.setFillColor(calico.cgColor)
-            ctx.fillEllipse(in: CGRect(x: -halfLen * 0.2, y: -bodyH * 1.3, width: halfLen * 0.8, height: bodyH * 1.2))
+            let calW = halfLen * 0.8 * pTurn + torsoHalf * 0.72 * front
+            let calMidX = halfLen * 0.2 * pTurn
+            ctx.fillEllipse(in: CGRect(x: calMidX - calW / 2, y: -bodyH * 1.3, width: calW, height: bodyH * 1.2))
         }
         if let belly = pal.belly {
             ctx.setFillColor(belly.cgColor)
-            ctx.fillEllipse(in: CGRect(x: -halfLen * 0.75, y: bodyH * 0.15, width: halfLen * 1.9, height: bodyH * 1.4))
+            let belW = halfLen * 1.9 * pTurn + torsoHalf * 1.55 * front
+            let belMidX = halfLen * 0.20 * pTurn
+            ctx.fillEllipse(in: CGRect(x: belMidX - belW / 2, y: bodyH * 0.15, width: belW, height: bodyH * 1.4))
         }
         if let stripe = pal.stripe {
             ctx.setStrokeColor(stripe.cgColor)
             ctx.setLineWidth(3)
             ctx.setLineCap(.round)
             for i in 0..<4 {
-                let x = -halfLen * 0.55 + CGFloat(i) * halfLen * 0.36
-                ctx.move(to: CGPoint(x: x - 2, y: -bodyH - 1))
-                ctx.addQuadCurve(to: CGPoint(x: x + 3, y: -bodyH * 0.15), control: CGPoint(x: x + 4, y: -bodyH * 0.7))
+                let sideX = -halfLen * 0.55 + CGFloat(i) * halfLen * 0.36
+                let frontX = (-0.60 + CGFloat(i) * 0.40) * torsoHalf
+                let x = sideX * pTurn + frontX * front
+                ctx.move(to: CGPoint(x: x - 2 * pTurn, y: -bodyH - 1))
+                ctx.addQuadCurve(to: CGPoint(x: x + 3 * pTurn, y: -bodyH * 0.15),
+                                 control: CGPoint(x: x + 4 * pTurn, y: -bodyH * 0.7))
             }
             ctx.strokePath()
         }
@@ -601,7 +655,7 @@ extension CatRenderer {
             ctx.setStrokeColor(pal.outline.withAlphaComponent(0.3).cgColor)
             ctx.setLineWidth(1.1)
             for (x, y) in [(-0.5, -0.3), (-0.1, 0.1), (0.3, -0.4), (0.45, 0.25), (-0.4, 0.35)] as [(CGFloat, CGFloat)] {
-                let c = CGPoint(x: x * halfLen, y: y * bodyH)
+                let c = CGPoint(x: x * torsoHalf, y: y * bodyH)
                 ctx.move(to: CGPoint(x: c.x - 5, y: c.y))
                 ctx.addQuadCurve(to: c, control: CGPoint(x: c.x - 2.5, y: c.y - 2.6))
                 ctx.addQuadCurve(to: CGPoint(x: c.x + 5, y: c.y), control: CGPoint(x: c.x + 2.5, y: c.y + 2.6))
@@ -617,47 +671,58 @@ extension CatRenderer {
         ctx.setLineWidth(0.9)
         for l in [nearHind, nearFront] {
             let r = l.paw.boundingBox
-            for dx: CGFloat in [0.38, 0.62] {
-                ctx.move(to: CGPoint(x: r.minX + r.width * dx + 1, y: r.maxY - 0.5))
-                ctx.addLine(to: CGPoint(x: r.minX + r.width * dx + 1, y: r.maxY - 3.5))
+            for dx: CGFloat in [0.38 + 0.02 * front, 0.62 - 0.02 * front] {
+                ctx.move(to: CGPoint(x: r.minX + r.width * dx + 1 * pTurn, y: r.maxY - 0.5))
+                ctx.addLine(to: CGPoint(x: r.minX + r.width * dx + 1 * pTurn, y: r.maxY - 3.5))
             }
         }
         ctx.strokePath()
 
-        // 头：Q 版 3/4 大头，跑步时稳稳平视、略微压低并伴随微弱弹性滞后
+        // 头：Q 版 3/4 大头，转身时头领着身子先转过正面
         let nod = (pose.pose == .walk ? -sin(p * 2) * 1.1 * mBlend : 0) + rBlend * (-sin(2 * .pi * u) * 1.8)
-        let headCenter: CGPoint
+        let baseHeadCenter: CGPoint
         if hunting || pose.pose == .climb {
-            headCenter = CGPoint(x: halfLen * 0.72 + 12, y: -bodyH - 8)
+            baseHeadCenter = CGPoint(x: halfLen * 0.72 + 12, y: -bodyH - 8)
         } else {
             let baseHead = CGPoint(x: halfLen * 0.68 + 8, y: -bodyH - 16 + nod)
             let runHead = CGPoint(x: halfLen * 0.74 + 10, y: -bodyH - 13 - arch * 0.25 + nod)
-            headCenter = lerpPt(baseHead, runHead, rBlend)
+            baseHeadCenter = lerpPt(baseHead, runHead, rBlend)
         }
+        let headCenter = CGPoint(x: baseHeadCenter.x * pTurn, y: baseHeadCenter.y - 1.5 * front)
         let r = walkerHeadRadius()
         let chinY = headCenter.y + r * 0.94 + (pose.pose == .crouch ? 2.0 : 0)
         let frontY = min(chestRect.maxY - 9.0, chinY + 3.5)
         let ny = max(-0.92, min(0.92, (frontY - chestRect.midY) / (chestRect.height * 0.5)))
-        let frontX = chestRect.midX + (chestRect.width * 0.5) * sqrt(1 - ny * ny) - 0.5
-        let backY = max(chestRect.minY + 2.5, frontY - 12.5)
-        let neckBack = CGPoint(x: chestRect.minX - 0.5, y: backY)
+        let frontX = chestRect.midX + (chestRect.width * 0.5) * sqrt(1 - ny * ny) - 0.5 * pTurn
+        let backY = frontY - (frontY - max(chestRect.minY + 2.5, frontY - 12.5)) * pTurn
+        let neckBack = CGPoint(x: chestRect.minX - 0.5 * pTurn, y: backY)
         let neckFront = CGPoint(x: frontX, y: frontY)
-        let neckControl = CGPoint(x: neckBack.x * 0.42 + neckFront.x * 0.58, y: neckFront.y + 4.5)
+        let neckControl = CGPoint(x: neckBack.x * (0.5 - 0.08 * pTurn) + neckFront.x * (0.5 + 0.08 * pTurn),
+                                  y: neckFront.y + 4.5 + 2.5 * front)
         let flutter = sin(t * (5 + rBlend * 8)) * (2 + rBlend * 4)
-        let scarfTailEnd = CGPoint(x: neckBack.x - 12 - rBlend * 14, y: neckBack.y + 14 - rBlend * 7 + flutter)
-        let scarfTailControl = CGPoint(x: neckBack.x - 6 - rBlend * 5, y: neckBack.y + 9)
+        let tailXOffset = (-12 - rBlend * 14) * pTurn
+        let tailCtrlXOffset = (-6 - rBlend * 5) * pTurn
+        let tailAnchorX = neckBack.x * pTurn
+        let scarfTailEnd = CGPoint(x: tailAnchorX + tailXOffset, y: neckBack.y + 14 - rBlend * 7 + flutter)
+        let scarfTailControl = CGPoint(x: tailAnchorX + tailCtrlXOffset, y: neckBack.y + 9)
         drawWalkerNeckAccessory(in: ctx, back: neckBack, front: neckFront, control: neckControl,
-                                bellT: 0.84, tailEnd: scarfTailEnd, tailControl: scarfTailControl,
+                                bellT: 0.50 + 0.34 * pTurn, tailT: 0.50 - 0.28 * pTurn,
+                                tailEnd: scarfTailEnd, tailControl: scarfTailControl,
                                 pose: pose, rBlend: rBlend, mBlend: mBlend,
                                 bellAngleBias: pose.pose == .climb ? 0.55 : 0)
         let bodyCTM = ctx.ctm
+        let isStanding = pose.pose == .stand
+        let danceBob = isStanding ? (pose.musicBeat.map { abs(sin($0)) * 2.2 } ?? 0) : 0
+        let danceTilt = isStanding ? (pose.musicBeat.map { sin($0) * 0.13 } ?? 0) : 0
+        let petTilt = isStanding && pose.petting > 0.05 ? sin(pose.time * 7) * 0.08 * pose.petting : 0
         ctx.saveGState()
-        ctx.translateBy(x: headCenter.x, y: headCenter.y)
-        let headCounter = (rBlend > 0.05 || hunting || pose.skidding) ? -tilt * 0.72 : 0
-        ctx.rotate(by: headCounter + sin(t * 34 + 0.7) * 0.28 * shakeEnv)
+        ctx.translateBy(x: headCenter.x, y: headCenter.y - danceBob)
+        let headCounter = (rBlend > 0.05 || hunting || pose.skidding) ? -tilt * 0.72 * pTurn : 0
+        ctx.rotate(by: headCounter + sin(t * 34 + 0.7) * 0.28 * shakeEnv + danceTilt + petTilt)
         drawWalkerHead(in: ctx, center: .zero, pose: pose, pal: pal, lookDown: pose.pose == .crouch,
                        earPin: earPin,
-                       squint: pose.skidding || (pose.pose == .kick && kickFocused(pose.kickTime)),
+                       squint: pose.skidding || (pose.pose == .kick && kickFocused(pose.kickTime)) || pose.petting > 0.1,
+                       yaw: headYaw,
                        fuse: bodyParts, fuseCTM: bodyCTM)
         ctx.restoreGState()
         if shakeEnv > 0.05 {
@@ -749,7 +814,8 @@ extension CatRenderer {
 
     /// 漫游小猫脖子上的项圈 / 围巾：在身体坐标系下绕过脖子与上胸，画在头之前让圆脸自然压住上沿，铃铛垂在胸前
     private static func drawWalkerNeckAccessory(in ctx: CGContext, back: CGPoint, front: CGPoint, control: CGPoint,
-                                                bellT: CGFloat, tailEnd: CGPoint, tailControl: CGPoint,
+                                                bellT: CGFloat, tailT: CGFloat = 0.22,
+                                                tailEnd: CGPoint, tailControl: CGPoint,
                                                 pose: WalkerPose, rBlend: CGFloat, mBlend: CGFloat,
                                                 bellAngleBias: CGFloat = 0) {
         let accessory = walkerLook.accessory
@@ -766,7 +832,7 @@ extension CatRenderer {
         ctx.setLineCap(.round)
 
         if accessory == .scarf {
-            let tailStart = quadPt(0.22)
+            let tailStart = quadPt(tailT)
             ctx.setStrokeColor(rgb(0xA83232).cgColor)
             ctx.setLineWidth(7.4 * scale)
             ctx.move(to: tailStart)
@@ -870,10 +936,12 @@ extension CatRenderer {
     /// - Parameters:
     ///   - fuse: 头要和哪些身体部件融为一体（在 fuseCTM 那个坐标系下）：头的轮廓线不画在它们上面
     private static func drawWalkerHead(in ctx: CGContext, center: CGPoint, pose: WalkerPose, pal: WalkerPalette, lookDown: Bool,
-                                       earPin: CGFloat = 0, squint: Bool = false,
+                                       earPin: CGFloat = 0, squint: Bool = false, yaw: CGFloat = 1,
                                        fuse: [CGPath] = [], fuseCTM: CGAffineTransform = .identity) {
+        let s = max(-1, min(1, yaw))
+        let a = abs(s)
         let r = walkerHeadRadius()
-        let faceX = r * 0.28
+        let faceX = r * 0.28 * s
         let earSize = CGFloat(pet?.shape.earSize ?? 1)
         let flare = CGFloat(pet?.shape.earFlare ?? 0)
         let earStyle = pet?.shape.earStyle ?? .pointed
@@ -884,50 +952,77 @@ extension CatRenderer {
         var toLocal = fuseCTM.concatenating(ctx.ctm.inverted())
         let fuseLocal = fuse.compactMap { $0.copy(using: &toLocal) }
 
-        /// 3/4 视角两只耳朵：远侧在前右微透视、近侧在后左，跑步时顺势向后压低 (earPin)
-        func ear(far: Bool) -> CGPath {
-            let len = r * 0.88 * earSize * (folded ? 0.48 : (earStyle == .round ? 0.78 : 1))
-            let baseAng: CGFloat = far ? (0.28 + flare * 0.55) : (-0.28 - flare * 0.65)
-            let ang = baseAng - earPin * (far ? 0.85 : 0.95) + (folded ? (far ? 0.55 : -0.55) : 0)
-            let sw = earSize.squareRoot() * (far ? 0.86 : 1.0)
-            let b1 = far ? CGPoint(x: r * 0.06, y: -r * 0.76) : CGPoint(x: -r * 0.80, y: -r * 0.42)
-            let b2 = far ? CGPoint(x: b1.x + r * 0.62 * sw, y: -r * 0.54) : CGPoint(x: b1.x + r * 0.66 * sw, y: -r * 0.82)
+        /// 连续 2.5D 耳朵：从正脸对称双耳平滑过渡到 3/4 近大远小双耳
+        func ear(side: CGFloat) -> CGPath {
+            let tFar = max(0, side * s)
+            let tNear = max(0, -side * s)
+            let frontWeight = 1 - a
+            let frontLen = r * 0.85 * earSize * (folded ? 0.45 : (earStyle == .round ? 0.78 : 1))
+            let sideLen = r * 0.88 * earSize * (folded ? 0.48 : (earStyle == .round ? 0.78 : 1))
+            let len = frontLen * frontWeight + sideLen * a
+
+            let frontAng = side * (0.40 + flare * 0.80) + (folded ? side * 0.75 : 0)
+            let farAng = side * (0.28 + flare * 0.55) - s * earPin * 0.85 + (folded ? side * 0.55 : 0)
+            let nearAng = side * (0.28 + flare * 0.65) - s * earPin * 0.95 + (folded ? side * 0.55 : 0)
+            let ang = frontAng * frontWeight + farAng * tFar + nearAng * tNear
+
+            let swFar = earSize.squareRoot() * 0.86
+            let swNear = earSize.squareRoot()
+            let fb1 = CGPoint(x: side * r * 0.82, y: -r * 0.38)
+            let fb2 = CGPoint(x: side * r * 0.18, y: -r * 0.86)
+            let farB2 = CGPoint(x: side * r * 0.06, y: -r * 0.76)
+            let farB1 = CGPoint(x: farB2.x + side * r * 0.62 * swFar, y: -r * 0.54)
+            let nearB1 = CGPoint(x: side * r * 0.80, y: -r * 0.42)
+            let nearB2 = CGPoint(x: nearB1.x - side * r * 0.66 * swNear, y: -r * 0.82)
+
+            let b1 = CGPoint(x: fb1.x * frontWeight + farB1.x * tFar + nearB1.x * tNear,
+                             y: fb1.y * frontWeight + farB1.y * tFar + nearB1.y * tNear)
+            let b2 = CGPoint(x: fb2.x * frontWeight + farB2.x * tFar + nearB2.x * tNear,
+                             y: fb2.y * frontWeight + farB2.y * tFar + nearB2.y * tNear)
             let mid = CGPoint(x: (b1.x + b2.x) / 2, y: (b1.y + b2.y) / 2)
             let tip = CGPoint(x: mid.x + sin(ang) * len, y: mid.y - cos(ang) * len)
             let path = CGMutablePath()
             path.move(to: b1)
             let roundness: CGFloat = earStyle == .round ? 5 : 2
-            path.addQuadCurve(to: tip, control: CGPoint(x: (b1.x + tip.x) / 2 - roundness, y: (b1.y + tip.y) / 2))
-            path.addQuadCurve(to: b2, control: CGPoint(x: (b2.x + tip.x) / 2 + roundness + 1, y: (b2.y + tip.y) / 2))
+            path.addQuadCurve(to: tip, control: CGPoint(x: (b1.x + tip.x) / 2 + roundness * side,
+                                                        y: (b1.y + tip.y) / 2))
+            path.addQuadCurve(to: b2, control: CGPoint(x: (b2.x + tip.x) / 2 - (roundness + 1) * side,
+                                                        y: (b2.y + tip.y) / 2))
             path.closeSubpath()
-            let color = far ? HexColor.mix(pal.ears, .black, 0.14) : pal.ears
+            let shade = 0.14 * tFar
+            let color = shade > 0.005 ? HexColor.mix(pal.ears, .black, shade) : pal.ears
             ctx.setFillColor(color.cgColor)
             ctx.addPath(path); ctx.fillPath()
             if let inner = pal.earInner, !folded {
-                let i1 = CGPoint(x: b1.x + (tip.x - b1.x) * 0.22 + 2, y: b1.y + (tip.y - b1.y) * 0.22)
-                let i2 = CGPoint(x: b2.x + (tip.x - b2.x) * 0.22 - 2, y: b2.y + (tip.y - b2.y) * 0.22)
+                let i1 = CGPoint(x: b1.x + (tip.x - b1.x) * 0.22 - 2 * side, y: b1.y + (tip.y - b1.y) * 0.22)
+                let i2 = CGPoint(x: b2.x + (tip.x - b2.x) * 0.22 + 2 * side, y: b2.y + (tip.y - b2.y) * 0.22)
                 let it = CGPoint(x: mid.x + (tip.x - mid.x) * 0.78, y: mid.y + (tip.y - mid.y) * 0.78)
-                ctx.setFillColor((far ? HexColor.mix(inner, .black, 0.10) : inner).cgColor)
+                let innerShade = 0.10 * tFar
+                ctx.setFillColor((innerShade > 0.005 ? HexColor.mix(inner, .black, innerShade) : inner).cgColor)
                 ctx.move(to: i1); ctx.addLine(to: it); ctx.addLine(to: i2); ctx.closePath(); ctx.fillPath()
             }
             return path
         }
-        let farEar = ear(far: true)
-        let nearEar = ear(far: false)
+        let farEar = ear(side: s >= 0 ? 1 : -1)
+        let nearEar = ear(side: s >= 0 ? -1 : 1)
 
         // 脑袋：圆润饱满微扁椭圆（德文微楔形下巴），去掉突兀侧脸嘴筒
         let skull: CGPath
         if pet?.shape.headShape == .wedge {
             let p = CGMutablePath()
+            let rightX = r * (1.05 + 0.01 * s)
+            let leftX = -r * (1.05 - 0.01 * s)
             p.move(to: CGPoint(x: 0, y: -r * 0.90))
-            p.addCurve(to: CGPoint(x: r * 1.06, y: -r * 0.08),
-                       control1: CGPoint(x: r * 0.62, y: -r * 0.90), control2: CGPoint(x: r * 1.06, y: -r * 0.56))
+            p.addCurve(to: CGPoint(x: rightX, y: -r * 0.08),
+                       control1: CGPoint(x: r * 0.62, y: -r * 0.90), control2: CGPoint(x: rightX, y: -r * 0.56))
             p.addCurve(to: CGPoint(x: faceX * 0.25, y: r * 0.94),
-                       control1: CGPoint(x: r * 1.04, y: r * 0.45), control2: CGPoint(x: r * 0.56, y: r * 0.94))
-            p.addCurve(to: CGPoint(x: -r * 1.04, y: -r * 0.08),
-                       control1: CGPoint(x: -r * 0.52, y: r * 0.94), control2: CGPoint(x: -r * 1.04, y: r * 0.45))
+                       control1: CGPoint(x: rightX - r * 0.01, y: r * 0.45),
+                       control2: CGPoint(x: r * (0.54 + 0.02 * s), y: r * 0.94))
+            p.addCurve(to: CGPoint(x: leftX, y: -r * 0.08),
+                       control1: CGPoint(x: -r * (0.54 - 0.02 * s), y: r * 0.94),
+                       control2: CGPoint(x: leftX, y: r * 0.45))
             p.addCurve(to: CGPoint(x: 0, y: -r * 0.90),
-                       control1: CGPoint(x: -r * 1.04, y: -r * 0.56), control2: CGPoint(x: -r * 0.62, y: -r * 0.90))
+                       control1: CGPoint(x: leftX, y: -r * 0.56), control2: CGPoint(x: -r * 0.62, y: -r * 0.90))
             p.closeSubpath()
             skull = p
         } else {
@@ -945,10 +1040,12 @@ extension CatRenderer {
                 let m = CGMutablePath()
                 m.move(to: CGPoint(x: faceX, y: -r * 0.92))
                 m.addLine(to: CGPoint(x: faceX + r * 0.14, y: -r * 0.30))
-                m.addQuadCurve(to: CGPoint(x: r * 1.15, y: r * 0.46), control: CGPoint(x: faceX + r * 0.52, y: -r * 0.04))
+                m.addQuadCurve(to: CGPoint(x: r * 1.15, y: r * 0.46),
+                               control: CGPoint(x: faceX + r * (0.55 - 0.03 * s), y: -r * 0.04))
                 m.addLine(to: CGPoint(x: r * 1.15, y: r * 1.15)); m.addLine(to: CGPoint(x: -r * 1.15, y: r * 1.15))
                 m.addLine(to: CGPoint(x: -r * 1.15, y: r * 0.46))
-                m.addQuadCurve(to: CGPoint(x: faceX - r * 0.14, y: -r * 0.30), control: CGPoint(x: faceX - r * 0.58, y: -r * 0.04))
+                m.addQuadCurve(to: CGPoint(x: faceX - r * 0.14, y: -r * 0.30),
+                               control: CGPoint(x: faceX - r * (0.55 + 0.03 * s), y: -r * 0.04))
                 m.closeSubpath()
                 ctx.addPath(m); ctx.fillPath()
             } else {
@@ -958,7 +1055,7 @@ extension CatRenderer {
         }
         if let calico = pal.calico {
             ctx.setFillColor(calico.cgColor)
-            ctx.fillEllipse(in: CGRect(x: -r * 1.15, y: -r * 1.1, width: r * 1.05, height: r * 1.1))
+            ctx.fillEllipse(in: CGRect(x: -r * 0.62 * s - r * 0.525, y: -r * 1.1, width: r * 1.05, height: r * 1.1))
         }
         if let mask = pal.mask {
             let cols = [mask.cgColor, mask.withAlphaComponent(0.78).cgColor, mask.withAlphaComponent(0).cgColor] as CFArray
@@ -973,11 +1070,16 @@ extension CatRenderer {
                 let x = faceX + dx * r
                 ctx.move(to: CGPoint(x: x, y: -r * 0.90)); ctx.addLine(to: CGPoint(x: x - dx * 0.12 * r, y: -r * 0.56))
             }
-            for dy in [0.10, 0.24] as [CGFloat] {
-                ctx.move(to: CGPoint(x: -r * 0.86, y: r * dy))
-                ctx.addLine(to: CGPoint(x: -r * 0.52, y: r * (dy + 0.04)))
-            }
             ctx.strokePath()
+            if a > 0.15 {
+                ctx.setStrokeColor(stripe.withAlphaComponent(a).cgColor)
+                let cheekSign: CGFloat = s >= 0 ? -1 : 1
+                for dy in [0.10, 0.24] as [CGFloat] {
+                    ctx.move(to: CGPoint(x: cheekSign * r * 0.86, y: r * dy))
+                    ctx.addLine(to: CGPoint(x: cheekSign * r * 0.52, y: r * (dy + 0.04)))
+                }
+                ctx.strokePath()
+            }
         }
         if let belly = pal.belly {
             ctx.setFillColor(belly.cgColor)
@@ -987,12 +1089,14 @@ extension CatRenderer {
         strokeOuterOutline(in: ctx, [skull, nearEar], color: pal.outline, width: 1.45, alsoOutside: fuseLocal)
         strokeOuterOutline(in: ctx, [farEar], color: pal.outline, width: 1.35, alsoOutside: [skull, nearEar] + fuseLocal)
 
-        // 两只眼睛（3/4 视角）：近侧大圆眼 + 远侧微透视，支持鸳鸯眼、眨眼、急刹眯眼 ^ ^
+        // 两只眼睛：在正脸对称和 3/4 微透视之间连续插值，支持鸳鸯眼、眨眼、急刹眯眼 ^ ^
         let es = CGFloat(pet?.shape.eyeScale ?? 1)
         let f = r / 20
         let eyes: [(c: CGPoint, rx: CGFloat, ry: CGFloat, near: Bool)] = [
-            (CGPoint(x: faceX - r * 0.37, y: -r * 0.02), r * 0.215 * es, r * 0.245 * es, true),
-            (CGPoint(x: faceX + r * 0.31, y: -r * 0.03), r * 0.182 * es, r * 0.232 * es, false)
+            (CGPoint(x: faceX - r * (0.34 + 0.03 * s), y: -r * (0.025 - 0.005 * s)),
+             r * (0.1985 + 0.0165 * s) * es, r * (0.2385 + 0.0065 * s) * es, s >= 0),
+            (CGPoint(x: faceX + r * (0.34 - 0.03 * s), y: -r * (0.025 + 0.005 * s)),
+             r * (0.1985 - 0.0165 * s) * es, r * (0.2385 - 0.0065 * s) * es, s < 0)
         ]
         let closedEye = pose.blink || pose.pose == .land || (pose.pose == .curl && (pose.asleep || pose.curl > 0.35))
         let dilated = pose.hunting || pose.pose == .stalk || pose.pose == .wiggle
@@ -1021,7 +1125,7 @@ extension CatRenderer {
             ctx.setFillColor(catBlack.cgColor)
             let pw = dilated ? e.rx * 1.32 : (pal.cute ? e.rx * 1.18 : e.rx * 0.62)
             let ph = dilated ? e.ry * 1.48 : (pal.cute ? e.ry * 1.36 : e.ry * 1.56)
-            let px = e.c.x + e.rx * 0.14
+            let px = e.c.x + e.rx * 0.14 * s
             ctx.fillEllipse(in: CGRect(x: px - pw * 0.5, y: e.c.y - ph * 0.5, width: pw, height: ph))
             ctx.setFillColor(NSColor(calibratedWhite: 1, alpha: 0.95).cgColor)
             ctx.fillEllipse(in: CGRect(x: px - e.rx * 0.42, y: e.c.y - e.ry * 0.55, width: e.rx * 0.55, height: e.rx * 0.55))
@@ -1032,8 +1136,8 @@ extension CatRenderer {
         // 小粉鼻 + ω 微笑嘴 + 双颊腮红 + 左右胡须
         let nose = CGPoint(x: faceX, y: r * 0.23)
         ctx.setFillColor(rgb(pal.cute || pal.mask != nil ? 0xE9808F : 0x3A2A2C).cgColor)
-        ctx.move(to: CGPoint(x: nose.x - r * 0.085, y: nose.y - r * 0.045))
-        ctx.addLine(to: CGPoint(x: nose.x + r * 0.075, y: nose.y - r * 0.045))
+        ctx.move(to: CGPoint(x: nose.x - r * (0.08 + 0.005 * s), y: nose.y - r * 0.045))
+        ctx.addLine(to: CGPoint(x: nose.x + r * (0.08 - 0.005 * s), y: nose.y - r * 0.045))
         ctx.addLine(to: CGPoint(x: nose.x, y: nose.y + r * 0.06))
         ctx.closePath(); ctx.fillPath()
         let muzzleBase = pal.belly ?? pal.body
@@ -1041,42 +1145,56 @@ extension CatRenderer {
             ? HexColor.mix(pal.body, .white, 0.52)
             : pal.outline.withAlphaComponent(0.85)
         ctx.setStrokeColor(lineColor.cgColor); ctx.setLineWidth(1.1); ctx.setLineCap(.round)
-        ctx.move(to: CGPoint(x: nose.x - r * 0.15, y: r * 0.36))
-        ctx.addQuadCurve(to: CGPoint(x: nose.x, y: r * 0.29), control: CGPoint(x: nose.x - r * 0.075, y: r * 0.42))
-        ctx.addQuadCurve(to: CGPoint(x: nose.x + r * 0.11, y: r * 0.36), control: CGPoint(x: nose.x + r * 0.055, y: r * 0.42))
+        let mouthL = r * (0.13 + 0.02 * s)
+        let mouthR = r * (0.13 - 0.02 * s)
+        ctx.move(to: CGPoint(x: nose.x - mouthL, y: r * 0.36))
+        ctx.addQuadCurve(to: CGPoint(x: nose.x, y: r * 0.29), control: CGPoint(x: nose.x - mouthL * 0.5, y: r * 0.42))
+        ctx.addQuadCurve(to: CGPoint(x: nose.x + mouthR, y: r * 0.36), control: CGPoint(x: nose.x + mouthR * 0.5, y: r * 0.42))
         ctx.strokePath()
         if pal.cute {
             ctx.setFillColor(rgb(0xF58C9E, 0.32).cgColor)
-            ctx.fillEllipse(in: CGRect(x: faceX - r * 0.58, y: r * 0.19, width: 7.2 * f, height: 4.0 * f))
-            ctx.fillEllipse(in: CGRect(x: faceX + r * 0.30, y: r * 0.19, width: 5.5 * f, height: 3.6 * f))
+            let lw = (6.35 + 0.85 * s) * f
+            let lh = (3.8 + 0.2 * s) * f
+            let rw = (6.35 - 0.85 * s) * f
+            let rh = (3.8 - 0.2 * s) * f
+            ctx.fillEllipse(in: CGRect(x: faceX - r * (0.44 + 0.14 * s), y: r * 0.19, width: lw, height: lh))
+            ctx.fillEllipse(in: CGRect(x: faceX + r * (0.44 + 0.14 * s) - rw, y: r * 0.19, width: rw, height: rh))
         }
         ctx.setStrokeColor(pal.outline.withAlphaComponent(0.7).cgColor); ctx.setLineWidth(0.9)
         let curly = pet?.shape.curlyWhiskers == true
-        let sweep = earPin * 3.5
+        let sweep = earPin * 3.5 * s
         for dy: CGFloat in [0.24, 0.36] {
-            let l0 = CGPoint(x: faceX - r * 0.32, y: r * dy)
-            let l1 = CGPoint(x: faceX - r * 1.08 - sweep, y: r * (dy + (dy - 0.30) * 0.8))
+            let l0 = CGPoint(x: faceX - r * (0.30 + 0.02 * s), y: r * dy)
+            let l1 = CGPoint(x: faceX - r * (1.00 + 0.08 * s) - sweep, y: r * (dy + (dy - 0.30) * 0.8))
             ctx.move(to: l0); ctx.addQuadCurve(to: l1, control: CGPoint(x: (l0.x + l1.x) / 2, y: l0.y + (curly ? -3.5 : -1)))
-            let r0 = CGPoint(x: faceX + r * 0.28, y: r * dy)
-            let r1 = CGPoint(x: faceX + r * 0.92 - sweep, y: r * (dy + (dy - 0.30) * 0.8))
+            let r0 = CGPoint(x: faceX + r * (0.30 - 0.02 * s), y: r * dy)
+            let r1 = CGPoint(x: faceX + r * (1.00 - 0.08 * s) - sweep, y: r * (dy + (dy - 0.30) * 0.8))
             ctx.move(to: r0); ctx.addQuadCurve(to: r1, control: CGPoint(x: (r0.x + r1.x) / 2, y: r0.y + (curly ? -3.5 : -1)))
         }
         ctx.strokePath()
 
-        // 装扮：蝴蝶结在近侧耳根、墨镜盖住 3/4 双眼（项圈/围巾画在脖子上）
+        // 装扮：蝴蝶结在近侧耳根、墨镜盖住双眼（项圈/围巾画在脖子上）
         switch walkerLook.accessory {
         case .bow:
             ctx.setFillColor(rgb(0xF27BA5).cgColor)
-            let b = CGPoint(x: -r * 0.42, y: -r * 0.68)
+            let b = CGPoint(x: -r * 0.42 * s, y: -r * 0.68)
             ctx.fillEllipse(in: CGRect(x: b.x - 7, y: b.y - 3.5, width: 7, height: 7))
             ctx.fillEllipse(in: CGRect(x: b.x, y: b.y - 3.5, width: 7, height: 7))
             ctx.setFillColor(rgb(0xC94C7C).cgColor)
             ctx.fillEllipse(in: CGRect(x: b.x - 2, y: b.y - 2, width: 4, height: 4))
         case .shades:
-            ctx.setStrokeColor(rgb(0x15161A).cgColor); ctx.setLineWidth(1.6)
-            ctx.move(to: CGPoint(x: eyes[0].c.x - eyes[0].rx, y: eyes[0].c.y - eyes[0].ry * 0.3))
-            ctx.addLine(to: CGPoint(x: -r * 0.75, y: -r * 0.18))
-            ctx.strokePath()
+            if a > 0.3 {
+                ctx.setStrokeColor(rgb(0x15161A).withAlphaComponent((a - 0.3) / 0.7).cgColor)
+                ctx.setLineWidth(1.6)
+                if s >= 0 {
+                    ctx.move(to: CGPoint(x: eyes[0].c.x - eyes[0].rx, y: eyes[0].c.y - eyes[0].ry * 0.3))
+                    ctx.addLine(to: CGPoint(x: -r * 0.75, y: -r * 0.18))
+                } else {
+                    ctx.move(to: CGPoint(x: eyes[1].c.x + eyes[1].rx, y: eyes[1].c.y - eyes[1].ry * 0.3))
+                    ctx.addLine(to: CGPoint(x: r * 0.75, y: -r * 0.18))
+                }
+                ctx.strokePath()
+            }
             for e in eyes {
                 let w = e.rx * 2.55, h = e.ry * 1.95
                 let rect = CGRect(x: e.c.x - w * 0.5, y: e.c.y - h * 0.45, width: w, height: h)
@@ -1105,18 +1223,20 @@ extension CatRenderer {
         case .none, .bell, .scarf:
             break
         }
-        // 圣诞季：斜扣一顶圣诞帽（跑步时微向后仰）
+        // 圣诞季：斜扣一顶圣诞帽（跑步时微向后仰）；平时听歌戴小耳机
         if pose.santaHat {
             ctx.saveGState()
-            ctx.rotate(by: -earPin * 0.35)
+            ctx.rotate(by: -earPin * 0.35 * s)
             drawSideSantaHat(in: ctx, r: r, time: pose.time)
             ctx.restoreGState()
+        } else if pose.headphones {
+            drawSideHeadphones(in: ctx, r: r, accent: pal.eye, yaw: s)
         }
-        // 叼着的东西：横咬在 3/4 嘴边
+        // 叼着的东西：横咬在嘴边
         if let trinket = pose.trinket {
             ctx.saveGState()
-            ctx.translateBy(x: faceX + r * 0.24, y: r * 0.46)
-            ctx.rotate(by: 0.08)
+            ctx.translateBy(x: faceX + r * 0.24 * s, y: r * 0.46)
+            ctx.rotate(by: 0.08 * s)
             drawTrinket(trinket, in: ctx)
             ctx.restoreGState()
         }
@@ -1407,7 +1527,8 @@ extension CatRenderer {
     }
 
     /// 侧身优雅坐姿：流畅水滴形猫背与圆屁股、优雅上扬 S 形尾巴、双前爪并排撑地（举牌时仅留远侧支撑腿）
-    private static func drawSittingWalker(in ctx: CGContext, pose: WalkerPose, pal: WalkerPalette) {
+    private static func drawSittingWalker(in ctx: CGContext, pose: WalkerPose, pal: WalkerPalette,
+                                          headYaw: CGFloat = 1) {
         let feet = walkerFeet
         let breathe = sin(pose.time * 2.1) * 0.7
         let wk = CGFloat(pet?.shape.bodyWidth ?? 1).squareRoot()
@@ -1603,9 +1724,13 @@ extension CatRenderer {
             drawToeLines(for: nearLeg.paw)
         }
 
-        // 5. 项圈 / 围巾 + 头：在胸口上方，偶尔歪一下
-        let tilt = sin(pose.time * 0.7) * 0.055
-        let headY = feet.y - 80 + breathe
+        // 5. 项圈 / 围巾 + 头：在胸口上方，偶尔歪一下（听歌、被摸时跟着动）
+        let danceBob = pose.pose == .sit ? (pose.musicBeat.map { abs(sin($0)) * 2.4 } ?? 0) : 0
+        let danceTilt = pose.pose == .sit ? (pose.musicBeat.map { sin($0) * 0.14 } ?? 0) : 0
+        let petTilt = pose.petting > 0.05 ? sin(pose.time * 7) * 0.08 * pose.petting : 0
+        let happySquint = pose.petting > 0.1
+        let tilt = sin(pose.time * 0.7) * 0.055 + danceTilt + petTilt
+        let headY = feet.y - 80 + breathe - danceBob
         let headR = walkerHeadRadius()
         let chinY = headY + headR * 0.94
         let neckBack = CGPoint(x: feet.x - 15 * wk, y: chinY - 2.5)
@@ -1621,7 +1746,7 @@ extension CatRenderer {
         ctx.translateBy(x: feet.x + 2, y: headY)
         ctx.rotate(by: tilt)
         drawWalkerHead(in: ctx, center: .zero, pose: pose, pal: pal, lookDown: false,
-                       fuse: [bodyPath], fuseCTM: bodyCTM)
+                       squint: happySquint, yaw: headYaw, fuse: [bodyPath], fuseCTM: bodyCTM)
         ctx.restoreGState()
     }
 
@@ -1977,6 +2102,123 @@ extension CatRenderer {
             y += size.height
         }
         NSGraphicsContext.restoreGraphicsState()
+        ctx.restoreGState()
+    }
+
+    // MARK: Visitor Co-op Overlays
+
+    /// 侧身小猫的迷你耳机（随转身朝向连续过渡：正脸时双耳罩，3/4 时弯梁 + 近侧耳罩）
+    private static func drawSideHeadphones(in ctx: CGContext, r: CGFloat, accent: NSColor, yaw: CGFloat = 1) {
+        let a = abs(yaw)
+        let dir: CGFloat = yaw >= 0 ? 1 : -1
+        ctx.saveGState()
+        if a < 0.65 {
+            // 正脸对称双耳罩 + 头顶弧线
+            let frontAlpha = 1 - a / 0.65
+            ctx.setAlpha(frontAlpha)
+            let band = CGMutablePath()
+            band.move(to: CGPoint(x: -r * 0.94, y: -r * 0.06))
+            band.addQuadCurve(to: CGPoint(x: r * 0.94, y: -r * 0.06),
+                              control: CGPoint(x: 0, y: -r * 1.24))
+            ctx.setStrokeColor(rgb(0x23252C).cgColor)
+            ctx.setLineWidth(3.0)
+            ctx.setLineCap(.round)
+            ctx.addPath(band)
+            ctx.strokePath()
+            for side: CGFloat in [-1, 1] {
+                let cupRect = CGRect(x: side * r * 0.96 - r * 0.17, y: -r * 0.24, width: r * 0.34, height: r * 0.52)
+                let cup = CGPath(roundedRect: cupRect, cornerWidth: r * 0.16, cornerHeight: r * 0.16, transform: nil)
+                ctx.setFillColor(rgb(0x23252C).cgColor)
+                ctx.addPath(cup); ctx.fillPath()
+                ctx.setStrokeColor(accent.withAlphaComponent(0.9).cgColor)
+                ctx.setLineWidth(1.2)
+                ctx.addPath(cup); ctx.strokePath()
+            }
+        }
+        if a > 0.2 {
+            ctx.setAlpha(min(1, (a - 0.2) / 0.5))
+            let cupX = -r * 0.68 * dir
+            let band = CGMutablePath()
+            band.move(to: CGPoint(x: cupX, y: -r * 0.05))
+            band.addQuadCurve(to: CGPoint(x: r * 0.20 * dir, y: -r * 0.94),
+                              control: CGPoint(x: -r * 0.42 * dir, y: -r * 1.12))
+            ctx.setStrokeColor(rgb(0x23252C).cgColor)
+            ctx.setLineWidth(3.2)
+            ctx.setLineCap(.round)
+            ctx.addPath(band)
+            ctx.strokePath()
+
+            let cupRect = CGRect(x: cupX - r * 0.21, y: -r * 0.24, width: r * 0.42, height: r * 0.56)
+            let cup = CGPath(roundedRect: cupRect, cornerWidth: r * 0.21, cornerHeight: r * 0.21, transform: nil)
+            ctx.setFillColor(rgb(0x23252C).cgColor)
+            ctx.addPath(cup); ctx.fillPath()
+            ctx.setStrokeColor(accent.withAlphaComponent(0.9).cgColor)
+            ctx.setLineWidth(1.3)
+            ctx.addPath(cup); ctx.strokePath()
+            ctx.setFillColor(rgb(0x3A3F4B).cgColor)
+            ctx.fillEllipse(in: cupRect.insetBy(dx: r * 0.09, dy: r * 0.11))
+        }
+        ctx.restoreGState()
+    }
+
+    /// 悬停撸客猫时从头顶飘起的爱心
+    private static func drawVisitorPetHearts(in ctx: CGContext, pose: WalkerPose) {
+        let headX = walkerFeet.x + pose.facing * 12
+        let baseY: CGFloat = pose.pose == .curl ? 112 : 66
+        for i in 0..<2 {
+            let phase = (pose.time * 0.75 + CGFloat(i) * 0.5).truncatingRemainder(dividingBy: 1)
+            let x = headX + (i == 0 ? -12 : 12) + sin(phase * .pi * 2) * 3
+            let y = baseY - phase * 24
+            let alpha = sin(phase * .pi) * min(1, pose.petting)
+            drawSmallHeart(in: ctx, at: CGPoint(x: x, y: y), size: 7.5 + phase * 2, alpha: alpha)
+        }
+    }
+
+    /// 听歌时从头顶飘起的小音符
+    private static func drawVisitorMusicNotes(in ctx: CGContext, pose: WalkerPose, color: NSColor) {
+        let headX = walkerFeet.x + pose.facing * 10
+        let glyphs = ["♪", "♫"]
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+        for i in 0..<2 {
+            let phase = (pose.time * 0.52 + CGFloat(i) * 0.5).truncatingRemainder(dividingBy: 1)
+            let alpha = sin(phase * .pi) * 0.9
+            guard alpha > 0.04 else { continue }
+            let x = headX + (i == 0 ? -16 : 16) + sin(phase * .pi * 2) * 4
+            let y = 62 - phase * 24
+            let str = NSAttributedString(
+                string: glyphs[i],
+                attributes: [
+                    .font: NSFont.systemFont(ofSize: 11 + phase * 2, weight: .bold),
+                    .foregroundColor: color.withAlphaComponent(alpha)
+                ]
+            )
+            str.draw(at: CGPoint(x: x, y: y))
+        }
+        NSGraphicsContext.restoreGraphicsState()
+    }
+
+    private static func drawSmallHeart(in ctx: CGContext, at center: CGPoint, size: CGFloat, alpha: CGFloat) {
+        guard alpha > 0.02 else { return }
+        ctx.saveGState()
+        ctx.translateBy(x: center.x, y: center.y)
+        let s = size / 10
+        let p = CGMutablePath()
+        p.move(to: CGPoint(x: 0, y: 3.5 * s))
+        p.addCurve(to: CGPoint(x: -5 * s, y: -1.5 * s),
+                   control1: CGPoint(x: -3.5 * s, y: 1.5 * s),
+                   control2: CGPoint(x: -5 * s, y: -0.2 * s))
+        p.addArc(center: CGPoint(x: -2.5 * s, y: -2 * s), radius: 2.5 * s,
+                 startAngle: .pi, endAngle: 0, clockwise: false)
+        p.addArc(center: CGPoint(x: 2.5 * s, y: -2 * s), radius: 2.5 * s,
+                 startAngle: .pi, endAngle: 0, clockwise: false)
+        p.addCurve(to: CGPoint(x: 0, y: 3.5 * s),
+                   control1: CGPoint(x: 5 * s, y: -0.2 * s),
+                   control2: CGPoint(x: 3.5 * s, y: 1.5 * s))
+        p.closeSubpath()
+        ctx.setFillColor(rgb(0xFF6B9E, alpha).cgColor)
+        ctx.addPath(p)
+        ctx.fillPath()
         ctx.restoreGState()
     }
 }

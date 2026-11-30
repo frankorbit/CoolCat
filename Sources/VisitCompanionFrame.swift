@@ -35,24 +35,84 @@ extension VisitCompanion {
     /// - Parameters:
     ///   - host: 自家座位那块屏幕的漫游世界（地面、窗口顶、窗框、光标……客人猫和自家猫踩同一套）
     ///   - home: 自家猫在哪（客人进门先跑去它旁边打招呼）、是不是正在陪客人玩（客人们也把它当玩伴）
+    ///   - coop: 同步给客人猫的互动/环境状态
     ///   - onGreet: 打招呼的那一刻（让自家猫冒个气泡）
     func stepVisitors(dt: CGFloat, host: RoamWorld, home: VisitHostCat, time: CGFloat,
+                      coop: VisitCoopContext = VisitCoopContext(),
                       onGreet: (CatProfile) -> Void) {
         // 你不在时收到的信：回来一打字就提醒；开会时（可能在共享屏幕）不冒，信的内容别给别人看到
         if home.keyIdle < 0.4, busyReason?() == nil, let notice = mailbox.takeUnreadNotice() { onNotice?(notice) }
         var left: [Visitor] = []
         for index in visitors.indices {
-            let events = stepVisitor(index, dt: dt, host: host, home: home, time: time)
+            let events = stepVisitor(index, dt: dt, host: host, home: home, time: time, coop: coop)
             if events.contains(.greeted) { onGreet(visitors[index].profile) }
+            for event in events {
+                switch event {
+                case .landed:
+                    onVisitorLanded?(visitors[index].roam.pos, visitors[index].roam.surfaceID)
+                case .releasedTrinket(let kind, let at, let vx):
+                    onVisitorReleasedTrinket?(kind, at, vx)
+                case .kickedFile(let angle, let dir):
+                    coop.fileKick?.kicked(by: visitors[index].id.uuidString, angle: angle, dir: dir)
+                case .kickTargetUnreachable:
+                    coop.fileKick?.targetUnreachable(for: visitors[index].id.uuidString)
+                default:
+                    break
+                }
+            }
             if events.contains(.arrivedHome) { left.append(visitors[index]) }
         }
         for gone in left {
-            // 跳出屏幕了：告诉对方，它那边的猫可以回家了
+            // 跳出屏幕了：告诉对方，它那边的猫可以回家了（有回话一并带回去）
+            coop.fileKick?.releaseClaim(for: gone.id.uuidString)
+            onVisitorGone?(gone.id.uuidString)
             gone.link?.onClose = nil
-            gone.link?.send(.bye, thenClose: true)
+            gone.link?.send(.bye(reply: gone.reply), thenClose: true)
+            gone.bubble?.orderOut(nil)
             gone.window.orderOut(nil)
+            if replyingToVisitorID == gone.id { replyingToVisitorID = nil }
         }
         visitors.removeAll { visitor in left.contains { $0.window === visitor.window } }
+    }
+
+    /// 推自家猫带回来的「回话」气泡（不管自家猫当前在漫游还是已经坐回键盘前）
+    func stepHomeReply(dt: CGFloat, roam: RoamDirector, roamWindow: RoamWindow?, roamScreen: NSScreen,
+                       homeRect: CGRect, homeScreen: NSScreen, scale: CGFloat, isPetVisible: Bool) {
+        guard isPetVisible else {
+            dismissHomeReply()
+            return
+        }
+        guard var current = homeReply else { return }
+        if !current.bubble.isHovered {
+            current.age += Double(dt)
+        }
+        if current.age >= Self.homeReplyDuration {
+            current.bubble.orderOut(nil)
+            homeReply = nil
+            return
+        }
+        let headPoint: CGPoint
+        let bounds: CGRect
+        let edgeAlpha: CGFloat
+        if !roam.isHome && !roam.isAwayVisiting, let rw = roamWindow {
+            let unit = scale * CatRenderer.walkerArtScale
+            let headX = rw.frame.minX + (CatRenderer.walkerFeet.x + roam.facing * 12) * unit
+            let headTopY = rw.frame.maxY - (roam.pose == .curl ? 92 : 34) * unit + 4
+            headPoint = CGPoint(x: headX, y: headTopY)
+            bounds = roamScreen.visibleFrame
+            edgeAlpha = Self.edgeFadeAlpha(x: roam.pos.x, minX: bounds.minX, maxX: bounds.maxX, unit: unit)
+        } else if roam.isHome {
+            headPoint = CGPoint(x: homeRect.midX, y: homeRect.minY + homeRect.height * 0.86)
+            bounds = homeScreen.visibleFrame
+            edgeAlpha = 1
+        } else {
+            headPoint = CGPoint(x: homeRect.midX, y: homeRect.midY)
+            bounds = homeScreen.visibleFrame
+            edgeAlpha = 0
+        }
+        let timeAlpha = Self.timedBubbleAlpha(age: current.age, duration: Self.homeReplyDuration)
+        current.bubble.place(aboveHead: headPoint, in: bounds, alpha: edgeAlpha * timeAlpha)
+        homeReply = current
     }
 
     /// 现在要不要让自家猫去陪客人玩（每帧问一次）
@@ -77,7 +137,7 @@ extension VisitCompanion {
 
     /// 推一只客人猫走一帧，交出这一帧的事件（打了招呼、跳出屏幕了）
     private func stepVisitor(_ index: Int, dt: CGFloat, host: RoamWorld, home: VisitHostCat,
-                             time: CGFloat) -> [RoamEvent] {
+                             time: CGFloat, coop: VisitCoopContext) -> [RoamEvent] {
         var current = visitors[index]
         let before = current.roam.pos
         let unit = host.scale
@@ -89,43 +149,184 @@ extension VisitCompanion {
             current.greetSpot = VisitGreeting.spot(host: host, hostCat: home.cat, from: current.edge, queue: queue)
         }
         let now = CACurrentMediaTime()
-        // 拴着的不到点不走（绳子松了才走）
-        if now - current.arrived > Self.maxStay && current.leash == nil { current.leaving = true }
+        // 拴着的、或者主人正在给它写回话时不催着离开
+        if now - current.arrived > Self.maxStay, current.leash == nil, replyingToVisitorID != current.id {
+            current.leaving = true
+        }
+        // 被揍、吃鱼、拴着：漫游先停，画面由互动接管
+        let look = stepActions(&current, host: host, now: now, time: time)
+        let finishingKick = current.roam.pose == .kick
+        if current.leaving && !finishingKick {
+            coop.fileKick?.releaseClaim(for: current.id.uuidString)
+        }
+        updateVisitorPetting(&current, dt: dt, enabled: coop.petEnabled && !current.isCourier && look == nil)
+
         var world = host
         world.seat = CGPoint(x: seatX, y: floor.y)
         world.homeRect = CGRect(x: seatX, y: floor.y, width: 1, height: 1)
         world.keyIdle = 1000
         world.userActive = false
-        world.mustStayHome = current.leaving
+        world.mustStayHome = current.leaving && !finishingKick
         world.wanderAllowed = true
         world.needsAttention = false
+        world.returnAfterTask = false
+        world.visitExit = nil
+        world.knockAllowed = !current.leaving && !current.isCourier && current.leash == nil && look == nil && host.knockAllowed
+        world.snowySurfaces = host.snowySurfaces
+        world.greetSpot = current.isCourier ? nil : current.greetSpot
         world.signTarget = nil
         world.focusSpot = nil
         world.kickTarget = nil
-        world.visitExit = nil
-        world.knockAllowed = false
-        world.snowySurfaces = []
-        world.greetSpot = current.isCourier ? nil : current.greetSpot
-        // 自家猫在陪客人玩：客人也把它当玩伴（正要走的、正在送信的不玩）
-        world.playmate = current.leaving || current.isCourier ? nil : home.playmate
-        // 送信：去你最前面那扇窗口顶上举牌
-        world.signTarget = current.isCourier && !current.leaving ? home.letterSpot : nil
-        // 被揍、吃鱼、拴着：漫游先停，画面由互动接管
-        let look = stepActions(&current, host: host, now: now, time: time)
+        world.playmate = nil
+        world.holdStill = false
+
+        var visitorSignLines: [String] = []
+        if current.isCourier && !current.leaving {
+            // 送信：去你最前面那扇窗口顶上举牌
+            world.signTarget = home.letterSpot
+        } else if !current.leaving && current.leash == nil && look == nil {
+            if coop.canKickOnHomeScreen,
+               let target = coop.fileKick?.kickTarget(for: current.id.uuidString, surfaces: coop.surfaces,
+                                                      floor: coop.floor, scale: unit, from: current.roam.pos) {
+                world.kickTarget = target
+            } else if let sign = coop.signTarget {
+                world.signTarget = Self.companionSpot(beside: sign, in: host, index: index, spacing: 96 * unit)
+                visitorSignLines = coop.isFocusSign
+                    ? ["一起休息一下～", "\(current.profile.displayName) 也提醒你"]
+                    : ["快去看看！", "\(current.profile.displayName) 一起催你"]
+            } else if let focus = coop.focusSpot {
+                world.focusSpot = Self.companionSpot(beside: focus, in: host, index: index, spacing: 82 * unit)
+            } else if current.petHappyTimer > 0.3 && current.roam.pose != .curl {
+                world.holdStill = true
+            } else {
+                world.playmate = home.playmate
+            }
+        }
+
         let events = look == nil ? current.roam.update(dt: dt, world: world) : []
         current.speed = dt > 0 && look == nil ? (current.roam.pos.x - before.x) / dt : 0
         checkLetter(&current, keyIdle: home.keyIdle, now: now)
-        visitors[index] = current
-        let sign = current.isCourier && current.roam.isHoldingSign
+        let courierSign = current.isCourier && current.roam.isHoldingSign
             ? VisitLetter.signLines(from: current.profile.displayName, text: current.letter ?? "") : []
-        // 叼着信进门；举起来了就不叼了
-        let carrying: Trinket? = current.isCourier && !current.roam.isHoldingSign ? .letter : nil
+        let finalSign = courierSign.isEmpty ? visitorSignLines : courierSign
+        let courierCarrying: Trinket? = current.isCourier && !current.roam.isHoldingSign ? .letter : nil
+        let carriedTrinket = courierCarrying ?? current.roam.carriedTrinket.flatMap(Trinket.init(rawValue:))
         let tag = current.leash.map { " · 拴着 " + VisitorLeash.countdown($0.remaining(at: now)) } ?? ""
-        let decor = VisitorDecor(signLines: sign, trinket: carrying, look: look, base: current.leash?.stake,
-                                 tagSuffix: tag, clickable: !current.isCourier && !current.leaving)
+        let decor = VisitorDecor(
+            signLines: finalSign,
+            trinket: carriedTrinket,
+            look: look,
+            base: current.leash?.stake,
+            tagSuffix: tag,
+            clickable: !current.leaving,
+            santaHat: coop.santaHat,
+            pawSnow: current.pawSnow,
+            kickTime: current.roam.kickPose?.t ?? 0,
+            kickAngle: current.roam.kickPose?.angle ?? 0,
+            petting: min(1, current.petHappyTimer / 0.6),
+            musicBeat: (!current.roam.isNapping && look == nil && !current.isCourier) ? coop.musicBeat : nil,
+            musicNotes: coop.musicNotes,
+            headphones: coop.headphones
+        )
         current.window.show(current.roam, as: current.profile, petScale: CatSettings.shared.scale, time: time,
                             decor: decor)
+        updateVisitorBubble(&current, dt: dt, host: host, screenBounds: coop.screenBounds)
+        visitors[index] = current
         return events
+    }
+
+    /// 悬停在客人猫头顶来回揉搓即可撸它（保持窗口完全点击穿透）
+    private func updateVisitorPetting(_ current: inout Visitor, dt: CGFloat, enabled: Bool) {
+        current.petHappyTimer = max(0, current.petHappyTimer - dt)
+        guard enabled, !current.leaving, !current.roam.kicking,
+              !current.roam.isHome, current.window.isVisible else {
+            current.lastPetCursor = nil
+            current.petStrokeAccum = 0
+            return
+        }
+        let unit = CatSettings.shared.scale * CatRenderer.walkerArtScale
+        let canvasHeadX = CatRenderer.walkerFeet.x + current.roam.facing * 16
+        let canvasHeadY: CGFloat
+        switch current.roam.pose {
+        case .curl: canvasHeadY = 138
+        case .sit, .sign: canvasHeadY = 100
+        default: canvasHeadY = 108
+        }
+        let frame = current.window.frame
+        let headCenter = CGPoint(x: frame.minX + canvasHeadX * unit, y: frame.maxY - canvasHeadY * unit)
+        let mouse = NSEvent.mouseLocation
+        guard hypot(mouse.x - headCenter.x, mouse.y - headCenter.y) <= 32 * unit else {
+            current.lastPetCursor = nil
+            current.petStrokeAccum = max(0, current.petStrokeAccum - 20 * dt)
+            return
+        }
+        if let prev = current.lastPetCursor {
+            let delta = hypot(mouse.x - prev.x, mouse.y - prev.y)
+            if delta > 1.2 && delta < 80 {
+                current.petStrokeAccum += delta
+                if current.petStrokeAccum >= 22 {
+                    current.petHappyTimer = 1.8
+                    current.petStrokeAccum = 0
+                }
+            }
+        }
+        current.lastPetCursor = mouse
+    }
+
+    /// 并排站位：在目标旁边错开一个身位，不遮挡主猫
+    private static func companionSpot(beside target: RoamSignTarget, in world: RoamWorld,
+                                      index: Int, spacing: CGFloat) -> RoamSignTarget {
+        let surface = world.surface(id: target.surfaceID) ?? world.floor
+        let minX = surface.minX + 30 * world.scale
+        let maxX = max(minX, surface.maxX - 30 * world.scale)
+        let step = CGFloat(index / 2 + 1) * spacing
+        let dir: CGFloat = index % 2 == 0 ? 1 : -1
+        var x = target.x + dir * step
+        if x < minX || x > maxX { x = target.x - dir * step }
+        return RoamSignTarget(surfaceID: target.surfaceID, x: min(max(x, minX), maxX))
+    }
+
+    private func updateVisitorBubble(_ current: inout Visitor, dt: CGFloat, host: RoamWorld,
+                                     screenBounds customScreenBounds: CGRect?) {
+        guard let bubble = current.bubble else { return }
+        if current.bubbleDismissed || current.roam.isHome {
+            if bubble.isVisible { bubble.orderOut(nil) }
+            return
+        }
+        if current.reply == nil && !bubble.isHovered && replyingToVisitorID != current.id {
+            current.bubbleAge += Double(dt)
+        }
+        if current.reply == nil && current.bubbleAge >= Self.visitorBubbleDuration {
+            current.bubbleDismissed = true
+            bubble.orderOut(nil)
+            return
+        }
+        let unit = CatSettings.shared.scale * CatRenderer.walkerArtScale
+        let headX = current.window.frame.minX + (CatRenderer.walkerFeet.x + current.roam.facing * 12) * unit
+        let tagTopCanvasY: CGFloat = (current.roam.pose == .curl ? 104 : 46) - 12
+        let headTopY = current.window.frame.maxY - tagTopCanvasY * unit + 4
+        let screenBounds = customScreenBounds
+            ?? (current.window.screen ?? NSScreen.main)?.visibleFrame
+            ?? CGRect(x: host.floor.minX, y: host.floor.y,
+                      width: host.floor.width, height: max(400, host.screenTop - host.floor.y))
+        let edgeAlpha = Self.edgeFadeAlpha(x: current.roam.pos.x, minX: host.floor.minX, maxX: host.floor.maxX, unit: unit)
+        let timeAlpha: CGFloat = current.reply != nil
+            ? 1
+            : Self.timedBubbleAlpha(age: current.bubbleAge, duration: Self.visitorBubbleDuration)
+        bubble.place(aboveHead: CGPoint(x: headX, y: headTopY), in: screenBounds, alpha: edgeAlpha * timeAlpha)
+    }
+
+    private static func edgeFadeAlpha(x: CGFloat, minX: CGFloat, maxX: CGFloat, unit: CGFloat) -> CGFloat {
+        let margin = 40 * unit
+        guard margin > 0 else { return 1 }
+        let dist = min(x - minX, maxX - x)
+        return min(1, max(0, (dist + margin) / (margin * 1.5)))
+    }
+
+    private static func timedBubbleAlpha(age: CFTimeInterval, duration: CFTimeInterval) -> CGFloat {
+        let fadeIn = min(1, age / 0.25)
+        let fadeOut = max(0, min(1, (duration - age) / 0.6))
+        return CGFloat(fadeIn * fadeOut)
     }
 
     /// 送信的猫举着牌：你看到了（举起来几秒后你一打字）就告诉对方；举太久没人看、或者你开会了，信收进信箱。送完就回去

@@ -1081,9 +1081,16 @@ func renderWalkPreviewSheet(to path: String) {
         ("收腿", kickPose(1.35)),
         ("朝左踢", kickPose(0.8, angle: 0.9, facing: -1))
     ]
+    // COOLCAT_WALK_SET=turn：立体转身从朝右到朝左的连续帧
+    let turnScales: [CGFloat] = [1.0, 0.72, 0.40, 0.12, 0.0, -0.12, -0.40, -0.72, -1.0]
+    let turnPoses: [(String, CatRenderer.WalkerPose)] = turnScales.map { s in
+        let label = String(format: "转 %.2f", s)
+        return (label, .init(pose: .walk, phase: .pi / 2, facing: -1, air: 0, time: 0.3,
+                             blink: false, moveBlend: 0.5, turnScale: s))
+    }
     let set = ProcessInfo.processInfo.environment["COOLCAT_WALK_SET"]
     let named = ["nap": napPoses, "walk": walkCyclePoses, "run": runPoses, "play": playPoses, "holiday": holidayPoses,
-                 "sign": signPoses, "snow": snowPoses, "knock": knockPoses, "kick": kickPoses]
+                 "sign": signPoses, "snow": snowPoses, "knock": knockPoses, "kick": kickPoses, "turn": turnPoses]
     let poses = set.flatMap { named[$0] } ?? walkPoses
     let cw = Int(CatRenderer.walkerCanvas.width), ch = Int(CatRenderer.walkerCanvas.height), scale = 2
     let labelW = 70
@@ -1256,6 +1263,7 @@ private final class PreviewSettingsHost: SettingsHost {
     func install(_ agent: CodingAgent) {}
     func uninstall(_ agent: CodingAgent) {}
     func runDemo(_ demo: SettingsDemo) {}
+    func feedPet() { physics.feed() }
     var roamPlatformStatus: String { "现在有 2 处能跳" }
     func visitSettingsChanged() {}
     var visitPeers: [(id: String, name: String)] { [("demo", "小黑")] }

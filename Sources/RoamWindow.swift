@@ -58,6 +58,15 @@ struct VisitorDecor {
     var tagSuffix = ""
     /// 能点（右键出菜单）：只有鼠标在猫身上时窗口才接鼠标，别的地方照样点穿
     var clickable = false
+    /// 节日圣诞帽、爪雪、踢文件姿势、悬停撸猫与听歌同步视觉
+    var santaHat = false
+    var pawSnow: CGFloat = 0
+    var kickTime: CGFloat = 0
+    var kickAngle: CGFloat = 0
+    var petting: CGFloat = 0
+    var musicBeat: CGFloat? = nil
+    var musicNotes = false
+    var headphones = false
 }
 
 extension RoamWindow {
@@ -85,10 +94,14 @@ extension RoamWindow {
             blink: time.truncatingRemainder(dividingBy: 3.7) < 0.13, peekEdge: roam.peekEdge,
             peekReveal: roam.peekReveal,
             sink: roam.sinkDepth, curl: roam.napCurl, asleep: roam.napAsleep, hunting: roam.isPlaying,
-            signLines: signLines, shake: roam.shakeProgress, tap: roam.tapProgress, trinket: decor.trinket,
+            santaHat: decor.santaHat, signLines: signLines, shake: roam.shakeProgress, pawSnow: decor.pawSnow,
+            tap: roam.tapProgress, trinket: decor.trinket,
             runBlend: roam.runBlend, moveBlend: roam.moveBlend,
             crouchProgress: roam.crouchProgress, landProgress: roam.landProgress, skidding: roam.isSkidding,
-            turnScale: roam.turnScale
+            turnScale: roam.turnScale,
+            kickTime: decor.kickTime, kickAngle: decor.kickAngle,
+            petting: decor.petting, musicBeat: decor.musicBeat,
+            musicNotes: decor.musicNotes, headphones: decor.headphones
         )
         if let look { pose.apply(look) }
         window.walkerView.pose = pose

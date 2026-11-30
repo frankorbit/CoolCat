@@ -95,7 +95,7 @@ enum VisitMessage: Codable, Equatable {
     /// 主人家对客人猫做了什么（第 3 版起，只发给第 3 版以上的客人）：event 是 VisitEvent 的原始值，
     /// seconds 是拴多久（只有拴起来时有）。不认识的 event 直接忽略
     case happened(event: String, seconds: Double? = nil)
-    case bye
+    case bye(reply: String? = nil)
 
     /// 一条消息一行 JSON（以换行分隔，TCP 上按行拆）
     func encodedLine() -> Data? {
@@ -274,6 +274,14 @@ enum VisitLetter {
     /// 最多几个字：牌子上两行，每行 12 个字
     static let maxLength = 24
     static let lineLength = 12
+    /// 默认快速带话 / 回话短语
+    static let defaultPresets: [String] = [
+        "来摸鱼啦～",
+        "喝口水歇会儿 💧",
+        "午饭吃啥？",
+        "快起来活动一下！",
+        "加油加油 ✨"
+    ]
 
     /// 去掉换行、制表符这些控制字符和首尾空白，太长的截断（自己写的、局域网里别人发来的都这么清理）
     static func clean(_ raw: String) -> String {
@@ -281,6 +289,12 @@ enum VisitLetter {
             CharacterSet.controlCharacters.contains(scalar) ? " " : Character(scalar)
         })
         return String(oneLine.trimmingCharacters(in: .whitespaces).prefix(maxLength))
+    }
+
+    /// 清理后非空才返回，空白返回 nil
+    static func cleanNonEmpty(_ raw: String) -> String? {
+        let text = clean(raw)
+        return text.isEmpty ? nil : text
     }
 
     /// 举牌：第一行谁的信，后面两行是信（按字数折行）

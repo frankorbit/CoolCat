@@ -28,6 +28,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let fileKick = FileKickCompanion()
     /// 串门：和局域网里同事的小猫互相串门
     private let visits = VisitCompanion()
+    /// 串门带话 / 回话输入弹窗
+    private let visitCompose = VisitComposeController()
     /// 自家座位那块屏幕上最近一帧的漫游世界：客人猫一直踩这块屏幕（自家猫跨屏去踢文件时也不跟着换）
     private var visitorHostWorld: RoamWorld?
     /// 改名字时停手一会儿再重新登记（不是每敲一个字登记一次）
@@ -529,7 +531,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settingsController?.present()
     }
 
-    @objc private func feedCat() { overlayWindow.catView.physics.feed() }
+    @objc private func feedCat() {
+        let physics = overlayWindow.catView.physics
+        let hadFull = physics.feedLog.isFull
+        let wasBusy = physics.feedAge != nil || physics.feedRefuseAge != nil
+        physics.feed()
+        let fedGuests = visits.feedVisitors()
+        guard !fedGuests.isEmpty else { return }
+        let guestLabel = fedGuests.count == 1 ? "「\(fedGuests[0])」" : "\(fedGuests.count) 只客人猫"
+        if wasBusy {
+            physics.showNotice("🐟 给\(guestLabel)也喂了一条小鱼干！")
+        } else if hadFull {
+            physics.showNotice("🐟 我吃不下啦，这条分给\(guestLabel)吃！")
+        } else {
+            physics.showNotice("🐟 小鱼干来啦，和\(guestLabel)一起吃！")
+        }
+    }
 
     @objc private func toggleVisibility() {
         isPetVisible.toggle()
@@ -620,8 +637,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// 小猫「桌面」上的东西：窗口顶积雪、被推下桌的小东西。都画在同一层点击穿透的覆盖层上
-    private func updateDesk(dt: CGFloat, screen: NSScreen) {
-        updateSnow(dt: dt, screen: screen)
+    private func updateDesk(dt: CGFloat, screen: NSScreen, isHomeScreen: Bool) {
+        updateSnow(dt: dt, screen: screen, isHomeScreen: isHomeScreen)
         let visible = screen.visibleFrame
         if !trinkets.isEmpty {
             let floor = RoamSurface(id: 0, minX: visible.minX, maxX: visible.maxX, y: visible.minY + 2)
@@ -634,10 +651,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let placed = roam.placedTrinket, let kind = Trinket(rawValue: placed.kind) {
             sprites.append(TrinketSprite(kind: kind, pos: placed.at, angle: 0, opacity: 1))
         }
+        if isHomeScreen {
+            for placed in visits.placedTrinkets {
+                if let kind = Trinket(rawValue: placed.kind) {
+                    sprites.append(TrinketSprite(kind: kind, pos: placed.at, angle: 0, opacity: 1))
+                }
+            }
+        }
         let k = CatSettings.shared.scale * CatRenderer.walkerArtScale
         let floor = RoamSurface(id: 0, minX: visible.minX, maxX: visible.maxX, y: visible.minY + 2)
         fileKick.update(dt: dt, surfaces: roamSurfaces, floor: floor, screen: screen, scale: k)
-        let files = fileKick.sprites(catX: roam.isHome ? nil : roam.pos.x, scale: k)
+        var catXs: [CGFloat] = roam.isHome ? [] : [roam.pos.x]
+        if isHomeScreen { catXs.append(contentsOf: visits.visitorXs) }
+        let files = fileKick.sprites(catXs: catXs, scale: k)
         let deskVisible = deskWindow?.isVisible == true
         guard snowpack.hasVisibleSnow || !sprites.isEmpty || !files.isEmpty || deskVisible else { return }
         if deskWindow == nil { deskWindow = DeskOverlayWindow() }
@@ -645,7 +671,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// 窗口顶积雪：下雪的季节（或节日预览）里慢慢积；小猫走过踩脚印、跑起来踢雪、抖爪子甩身子
-    private func updateSnow(dt: CGFloat, screen: NSScreen) {
+    private func updateSnow(dt: CGFloat, screen: NSScreen, isHomeScreen: Bool) {
         let physics = overlayWindow.catView.physics
         let snowing = physics.activeHoliday.snow
         guard snowing || !snowpack.isEmpty else { return }
@@ -655,9 +681,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let melt = CatSettings.shared.holidayDecor ? (realSeason ? Snowpack.meltTime : Snowpack.previewMeltTime) : 3
         snowpack.update(dt: dt, snowing: snowing, growTime: grow, meltTime: melt, surfaces: roamSurfaces,
                         frames: roamScan.frames, floorY: screen.visibleFrame.minY)
+        let k = CatSettings.shared.scale * CatRenderer.walkerArtScale
+        if isHomeScreen { visits.trackSnow(into: &snowpack, k: k) }
         guard !roam.isHome else { return }
         let pose = roam.pose
-        let k = CatSettings.shared.scale * CatRenderer.walkerArtScale
         let walker = Snowpack.Walker(pos: roam.pos, surfaceID: roam.surfaceID,
                                      moving: [.walk, .run, .stalk].contains(pose), running: pose == .run,
                                      gaitPhase: roam.gaitPhase, facing: roam.facing)
@@ -737,13 +764,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // 文件在另一块屏幕上、小猫正在这块屏幕上溜达：先叫它回座位，再从座位跳过去
         // 同事的猫来串门：自家猫放下手头的事去陪它玩一会儿，你在打字就玩够一会儿回座位，过一阵又惦记着去玩
         let canPlay = settings.visits && !physics.isInMeeting && !physics.agentNeedsYou && !fileKick.isBusy
-            && focus.timer.phase != .focusing && !visits.isOut
+            && focus.timer.phase != .focusing && !visits.isOut && physics.feedAge == nil
         let playing = visits.updatePlaydate(now: now, canPlay: canPlay, userBusy: keyIdle < 2)
         let playmate = playing && screen == homeScreen
             ? visits.playmateForHost(near: roam.isHome ? CGPoint(x: home.midX, y: home.minY) : roam.pos) : nil
         // 好几个文件时从近到远：离小猫（在座位上就是座位）最近的先踢
         let catSpot = roam.isHome ? CGPoint(x: home.midX, y: home.minY) : roam.pos
-        let kickTarget = holdKick ? nil : fileKick.kickTarget(surfaces: roamSurfaces, floor: floor,
+        let kickTarget = holdKick ? nil : fileKick.kickTarget(for: "home", surfaces: roamSurfaces, floor: floor,
                                                               scale: k * CatRenderer.walkerArtScale, from: catSpot)
         let world = RoamWorld(
             floor: floor,
@@ -835,13 +862,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                            homeAfter: false) : nil
         let homeCat = VisitHostCat(cat: catHere ? roam.surfaceID.map { (roam.pos, $0) } : nil, playmate: hostMate,
                                    letterSpot: courierSpot(on: homeScreen, now: now), keyIdle: keyIdle)
-        visits.stepVisitors(dt: dt, host: visitorHostWorld ?? world, home: homeCat, time: physics.time) { profile in
+        let hostWorld = visitorHostWorld ?? world
+        let isFocusSign = focus.timer.phase != .idle && !focus.signLines.isEmpty && signLines == focus.signLines
+        let coop = VisitCoopContext(
+            focusSpot: screen == homeScreen ? focusSpot : nil,
+            signTarget: screen == homeScreen ? signTarget : nil,
+            signLines: signLines,
+            isFocusSign: isFocusSign,
+            santaHat: physics.activeHoliday.christmas,
+            musicBeat: (physics.isEnjoyingMusic && settings.musicDance && !physics.isAudioQuiet && !physics.isInMeeting)
+                ? physics.beatPhase : nil,
+            musicNotes: physics.isEnjoyingMusic && !physics.isAudioQuiet && !physics.isInMeeting,
+            headphones: physics.wearsMusicHeadphones && !physics.isInMeeting,
+            petEnabled: settings.petInteraction,
+            canKickOnHomeScreen: fileKick.isBusy && (fileKick.targetScreen == nil || fileKick.targetScreen == homeScreen),
+            fileKick: fileKick,
+            surfaces: hostWorld.windowTops,
+            floor: hostWorld.floor,
+            screenBounds: homeScreen.visibleFrame
+        )
+        visits.stepVisitors(dt: dt, host: hostWorld, home: homeCat, time: physics.time, coop: coop) { profile in
             physics.showNotice("👋 「\(profile.displayName)」来串门啦")
         }
-        updateDesk(dt: dt, screen: screen)
+        updateDesk(dt: dt, screen: screen, isHomeScreen: screen == homeScreen)
         // 在同事那边串门时，这边不画
         guard !roam.isHome, !roam.isAwayVisiting else {
             if roamWindow?.isVisible == true { roamWindow?.orderOut(nil) }
+            visits.stepHomeReply(dt: dt, roam: roam, roamWindow: roamWindow, roamScreen: screen,
+                                 homeRect: home, homeScreen: homeScreen, scale: k, isPetVisible: isPetVisible)
             return
         }
         let window: RoamWindow
@@ -884,6 +932,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         window.walkerView.needsDisplay = true
         if !window.isVisible { window.orderFrontRegardless() }
+        visits.stepHomeReply(dt: dt, roam: roam, roamWindow: window, roamScreen: screen,
+                             homeRect: home, homeScreen: homeScreen, scale: k, isPetVisible: isPetVisible)
     }
 
     // MARK: - 番茄钟
@@ -936,6 +986,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 fflush(stdout)
             }
             self?.overlayWindow.catView.physics.showNotice(text)
+        }
+        visits.onRequestReply = { [weak self] info in self?.presentVisitReply(for: info) }
+        visits.onVisitorLanded = { [weak self] pos, surfID in
+            self?.snowpack.puff(at: pos, surfaceID: surfID, affectHomePaw: false)
+        }
+        visits.onVisitorReleasedTrinket = { [weak self] kind, at, vx in
+            let spin = vx == 0 ? CGFloat.random(in: -2...2) : vx / 14
+            self?.trinkets.release(Trinket(rawValue: kind) ?? .pen, at: at, vx: vx, spin: spin)
+        }
+        visits.onVisitorGone = { [weak self] id in
+            self?.fileKick.releaseClaim(for: id)
+            self?.snowpack.forgetWalker(id)
         }
         // 开会时（可能在共享屏幕）、小猫藏起来时不接待客人
         visits.busyReason = { [weak self] in
@@ -1022,32 +1084,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return letterSpot
     }
 
-    /// 写信：一句话（最多 24 个字），小猫叼着送到这位同事那儿
-    private func composeLetter(to peer: VisitNetwork.Peer) {
-        let alert = NSAlert()
-        alert.messageText = "给「\(peer.name)」送信"
-        alert.informativeText = "写一句话（最多 \(VisitLetter.maxLength) 个字），小猫叼着送过去，在他正在看的窗口上举牌给他看"
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
-        field.placeholderString = "中午一起吃饭吗？"
-        alert.accessoryView = field
-        alert.addButton(withTitle: "送出去")
-        alert.addButton(withTitle: "取消")
-        alert.window.initialFirstResponder = field
-        NSApp.activate(ignoringOtherApps: true)
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let text = VisitLetter.clean(field.stringValue)
-        guard !text.isEmpty else { return }
-        // 写信的时候小猫可能自己出门串门去了：告诉你没送出去，别让信悄悄没了
-        if !visits.visit(peer, letter: text) {
-            overlayWindow.catView.physics.showNotice("✉️ 小猫正在外面串门，回来再送吧")
-        }
+    /// 写信：一句话（最多 24 个字），小猫叼着送到这位同事那儿（也可留空直接串门）
+    private func presentVisitCompose(for peer: VisitNetwork.Peer) {
+        visitCompose.present(mode: .visit(peerID: peer.id, peerName: peer.name), onSubmit: { [weak self] note in
+            guard let self else { return }
+            if !self.visits.visit(peer, letter: note) {
+                self.overlayWindow.catView.physics.showNotice(
+                    note == nil ? "🏠 小猫正在外面串门，回来再去吧" : "✉️ 小猫正在外面串门，回来再送吧"
+                )
+            }
+        })
+    }
+
+    private func presentVisitReply(for info: VisitCompanion.ActiveVisitorInfo) {
+        visits.replyingToVisitorID = info.id
+        visitCompose.present(
+            mode: .reply(visitorID: info.id, guestName: info.name, incomingNote: info.note),
+            onSubmit: { [weak self] text in
+                guard let self else { return }
+                if !self.visits.reply(to: info.id, text: text ?? "") {
+                    self.overlayWindow.catView.physics.showNotice("「\(info.name)」已经先回家啦")
+                }
+            },
+            onClose: { [weak self] in
+                if self?.visits.replyingToVisitorID == info.id {
+                    self?.visits.replyingToVisitorID = nil
+                }
+            }
+        )
     }
 
     @objc private func letterFromMenu(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String, let peer = visits.peers.first(where: { $0.id == id }) else {
             return
         }
-        composeLetter(to: peer)
+        presentVisitCompose(for: peer)
     }
 
     /// 串门开关、名字变了：开 / 关局域网发现，换个名字重新登记
@@ -1059,7 +1130,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func visitMenuItem() -> NSMenuItem {
         let item = NSMenuItem(title: "🏠 串门", action: nil, keyEquivalent: "")
         let submenu = NSMenu()
-        func add(_ title: String, _ action: Selector?, peer: String? = nil) {
+        func add(_ title: String, _ action: Selector?, peer: Any? = nil) {
             let entry = NSMenuItem(title: title, action: action, keyEquivalent: "")
             entry.target = self
             entry.representedObject = peer
@@ -1082,6 +1153,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 // 对方还是第 1 版：收不了信（发过去会当普通串门，信就丢了）
                 add(peer.acceptsLetters ? "　✉️ 给「\(peer.name)」送信…" : "　✉️ 「\(peer.name)」的版本太旧，收不了信",
                     peer.acceptsLetters ? #selector(letterFromMenu(_:)) : nil, peer: peer.id)
+            }
+        }
+        let activeVisitors = visits.activeVisitors
+        if !activeVisitors.isEmpty {
+            submenu.addItem(.separator())
+            for guest in activeVisitors {
+                add(
+                    guest.hasReplied ? "💬 已给「\(guest.name)」写好回话" : "💬 给「\(guest.name)」带句回话…",
+                    guest.hasReplied ? nil : #selector(replyToVisitorFromMenu(_:)),
+                    peer: guest.id
+                )
             }
         }
         let letters = visits.mailbox.letters
@@ -1112,6 +1194,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         visits.visit(peer)
+    }
+
+    @objc private func replyToVisitorFromMenu(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? UUID,
+              let info = visits.activeVisitors.first(where: { $0.id == id && !$0.hasReplied }) else {
+            return
+        }
+        presentVisitReply(for: info)
     }
 
     /// 菜单「踢飞文件…」：选文件，从屏幕顶上掉下来让小猫踢
@@ -1864,6 +1954,7 @@ extension AppDelegate: SettingsHost {
         overlayWindow.applyWindowLevelAndBehavior()
         roamWindow?.applyWindowLevelAndBehavior()
         deskWindow?.applyWindowLevelAndBehavior()
+        visits.applyWindowBehavior()
     }
 
     func audioSettingsChanged(resetPermission: Bool) {
@@ -1905,8 +1996,14 @@ extension AppDelegate: SettingsHost {
 
     func visit(peerID: String) {
         guard let peer = visits.peers.first(where: { $0.id == peerID }) else { return }
-        visits.visit(peer)
+        if peer.acceptsLetters {
+            presentVisitCompose(for: peer)
+        } else {
+            visits.visit(peer)
+        }
     }
+
+    func feedPet() { feedCat() }
 
     func runDemo(_ demo: SettingsDemo) {
         switch demo {

@@ -126,6 +126,10 @@ struct RoamWorld {
     /// 一起玩：有值时小猫放下手头的事（坐在键盘前也跳下来）跑去找它，盯着扭屁股扑它、凑过去碰鼻子、故意从它身边跑过去让它追；
     /// 变回 nil 就不玩了（自家猫回座位）。什么时候玩、玩多久由调用方决定，这期间打字不算叫它回来
     var playmate: RoamPlaymate?
+    /// 任务（举牌 / 陪番茄钟 / 踢文件）结束或步数用完后是否回座位（自家猫 true；客人猫 false，免得走回屏幕外提前回家）
+    var returnAfterTask = true
+    /// 停在原地坐好（吃小鱼干、被摸头时），不打断空中/爬窗动作
+    var holdStill = false
 
     var surfaces: [RoamSurface] { [floor] + windowTops }
 
@@ -743,13 +747,30 @@ struct RoamDirector {
         updateRomp(world: world)
         updateFocus(world: world)
         updateDelivery(world: world)
+        if world.holdStill && !returning && !kicking && !visiting && activity != .away
+            && (activity.map(isGrounded) ?? true) {
+            releaseTrinket()
+            knockGoal = nil
+            endPlay()
+            pendingPeek = nil
+            pendingJump = nil
+            pendingClimb = nil
+            resumeStalk = false
+            currentSpeed = 0
+            if case .nap(var nap) = activity {
+                nap.wakeNow(startled: false)
+                activity = .nap(nap)
+            } else {
+                activity = .sit(remaining: 0.25)
+            }
+        }
         // 你一打字、或者有事要它待在座位上：跑回家（送牌的路上 agent 本来就在等你，不算叫它回来；
         // 陪你专注、去踢文件时 agent 等你，就地去举牌 / 踢完再说，不先跑回家）
         let urgent = world.userActive || world.mustStayHome
             || (attentionRaised && !delivering && !keepingCompany && !kicking && !visiting && !romping)
         // 睡着时不因为到点就叫醒，睡完这一觉再回家；陪你专注时一直陪到番茄钟到点；踢文件时踢完再说
-        let tripOver = tripTime > Self.maxTrip && !isNapping && !playSession && !delivering && !keepingCompany
-            && !kicking && !visiting && !romping
+        let tripOver = world.returnAfterTask && tripTime > Self.maxTrip && !isNapping && !playSession
+            && !delivering && !keepingCompany && !kicking && !visiting && !romping
         if !returning && (urgent || tripOver || (!tripForced && !world.wanderAllowed && !delivering)) {
             beginReturn(world: world, run: urgent)
         } else if returning && urgent && !returningUrgently {
@@ -772,9 +793,9 @@ struct RoamDirector {
 
         playCooldown = max(0, playCooldown - dt)
         followPlacedTrinket(world: world)
-        // 送牌、推东西、踢文件的路上、陪你专注时不被光标勾走
-        if !returning && !delivering && knockGoal == nil && !keepingCompany && !kicking && !visiting
-            && (!romping || playSession) {
+        // 送牌、推东西、踢文件的路上、陪你专注、或停着吃鱼被摸时不被光标勾走
+        if !world.holdStill && !returning && !delivering && knockGoal == nil && !keepingCompany && !kicking
+            && !visiting && (!romping || playSession) {
             considerCursorPlay(world: world)
         }
 
@@ -1016,12 +1037,19 @@ struct RoamDirector {
                 planKnockStep(world: world)
             } else if returning {
                 planReturnStep(world: world, run: returningUrgently)
+            } else if world.holdStill {
+                activity = .sit(remaining: 0.25)
             } else if let spot = world.greetSpot, !greeted {
                 planGreetStep(to: spot, world: world, events: &events)
             } else if romping, let mate = world.playmate {
                 planRompStep(with: mate, world: world)
             } else if budget <= 0 {
-                beginReturn(world: world, run: false)
+                if world.returnAfterTask {
+                    beginReturn(world: world, run: false)
+                } else {
+                    budget = 3
+                    planActivity(world: world)
+                }
             } else {
                 budget -= 1
                 planActivity(world: world)
@@ -1038,7 +1066,7 @@ struct RoamDirector {
         let targetMove: CGFloat = (isMovingPose && currentSpeed > 2) ? min(1, currentSpeed / (Self.walkSpeed * 0.6)) : 0
         runBlend += (targetRun - runBlend) * min(1, 1 - exp(-11 * dt))
         moveBlend += (targetMove - moveBlend) * min(1, 1 - exp(-12 * dt))
-        let turnStep = 16 * dt
+        let turnStep = (runBlend > 0.35 ? 14 : 9.5) * dt
         if turnScale < facing {
             turnScale = min(facing, turnScale + turnStep)
         } else if turnScale > facing {
@@ -1325,7 +1353,9 @@ struct RoamDirector {
             delivering = false
             if activity == .sign { activity = .land(duration: 0.3) }
             // 陪你专注时举完牌：回去接着趴着；去踢文件的路上：接着去踢
-            if !returning && !keepingCompany && !kicking { beginReturn(world: world, run: false) }
+            if world.returnAfterTask && !returning && !keepingCompany && !kicking {
+                beginReturn(world: world, run: false)
+            }
         }
     }
 
@@ -1366,7 +1396,13 @@ struct RoamDirector {
             }
         } else if world.focusSpot == nil, keepingCompany {
             keepingCompany = false
-            if !delivering && !returning && !kicking { beginReturn(world: world, run: false) }
+            if case .nap(var nap) = activity {
+                nap.wakeNow(startled: false)
+                activity = .nap(nap)
+            }
+            if world.returnAfterTask && !delivering && !returning && !kicking {
+                beginReturn(world: world, run: false)
+            }
         }
     }
 
@@ -1415,7 +1451,9 @@ struct RoamDirector {
         } else if world.kickTarget == nil, kicking {
             if case .kick = activity { return }         // 已经踢出去了：把这一脚做完
             kicking = false
-            if !delivering && !keepingCompany && !returning { beginReturn(world: world, run: false) }
+            if world.returnAfterTask && !delivering && !keepingCompany && !returning {
+                beginReturn(world: world, run: false)
+            }
         }
     }
 
@@ -1479,7 +1517,7 @@ struct RoamDirector {
         guard kick.t < Kick.total else {
             // 踢完了：站着看它飞走一会儿，再回家（或者接着去举牌、回去陪你专注）
             kicking = false
-            budget = 0
+            budget = world.returnAfterTask ? 0 : max(budget, 2)
             activity = .sit(remaining: 0.9)
             return
         }
