@@ -18,7 +18,7 @@ struct CatProfile: Codable, Equatable {
     var petID: String?
     /// CatAccessory.rawValue
     var accessory: String
-    /// 自定义猫的完整外观规格（本地自定义猫串门时携带，对方没有对应 JSON 也能画出来）
+    /// PetSpec 猫的完整外观规格（内置与本地自定义猫串门时都携带，对方没有对应版本或 JSON 也能画出来）
     var petSpec: PetSpec? = nil
     /// 身上还没好的伤（FightInjury 原始值，第 4 版起）：打输了的猫去串门，对方那边也看得到它鼻青脸肿
     var injuries: [String]?
