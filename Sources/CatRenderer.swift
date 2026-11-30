@@ -2081,40 +2081,55 @@ enum CatRenderer {
         ctx.rotate(by: physics.headTilt.value)
         ctx.setAlpha(alpha)
 
-        let yawRad = physics.headYaw.value * 0.50
-        let pitchRad = physics.headPitch.value * 0.36
+        let yaw = physics.headYaw.value
+        let pitch = physics.headPitch.value
+        let yawRad = yaw * 0.50
+        let pitchRad = pitch * 0.36
         let pal = headphonePalette(coat, eyeTheme: eyeTheme)
         let k = headSize
-        let headScale: CGFloat = (pet?.shape.headShape == .wedge) ? 1 : CGFloat(pet?.shape.headWidth ?? 1)
-        let cheekShiftX = physics.headYaw.value * 1.2 * k
+        let wedge = pet?.shape.headShape == .wedge
+        let headScale: CGFloat = wedge ? 1 : CGFloat(pet?.shape.headWidth ?? 1)
+        let cheekShift = yaw * 3.0
+        let crownDrop = pitch * 2.0
+        let sideX: CGFloat = (wedge ? 44.5 : 43.0) * headScale
+        let crownY: CGFloat = (wedge ? -33.2 : (coat == .siamese ? -31.8 : -32.2)) + crownDrop
 
-        func proj(_ x: CGFloat, _ y: CGFloat, _ z: CGFloat) -> (pt: CGPoint, z: CGFloat) {
-            let p = projectHead3D(x: x, y: y, z: z, yawRad: yawRad, pitchRad: pitchRad)
-            return (CGPoint(x: p.pt.x + cheekShiftX, y: p.pt.y), p.z)
+        func H(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: x * k, y: y * k)
         }
 
-        func cupState(sign: CGFloat) -> (cup: (pt: CGPoint, z: CGFloat), normalZ: CGFloat, isFar: Bool) {
-            let cup = proj(sign * 42.5 * headScale, -1.5, 0)
+        func cupState(sign: CGFloat) -> (anchor: CGPoint, normalZ: CGFloat, isFar: Bool) {
+            let p3d = projectHead3D(x: sign * 42.5 * headScale, y: -1.5, z: 0, yawRad: yawRad, pitchRad: pitchRad)
             // 耳罩朝外的法线 (sign,0,0) 经 yaw 后的 z 分量 > 0 表示朝向观众
             let normalZ = -sign * sin(yawRad)
-            let isFar = cup.z < -6 || normalZ < -0.28
-            return (cup, normalZ, isFar)
+            let isFar = p3d.z < -6 || normalZ < -0.28
+            let anchorX = sign * sideX + cheekShift * 0.4
+            let anchorY: CGFloat = -2.0 + pitch * 3.5
+            return (H(anchorX, anchorY), normalZ, isFar)
         }
 
         let leftState = cupState(sign: -1)
         let rightState = cupState(sign: 1)
 
-        // 头梁：按左右耳罩前景/背景分段绘制，避免转头时远侧头梁截断在额头内部。
-        // 两侧端点 z=0 对齐耳罩，头顶略靠后（z=-3）压在头顶轮廓上。
-        func strokeBand(from startTheta: CGFloat, to endTheta: CGFloat) {
+        // 头梁：整条贴合头部外轮廓的连续双贝塞尔弧，画在背景层（耳朵前、头轮廓后），
+        // 避免前后层拼接产生断口，也确保任意 headWidth / yaw / pitch 下都平滑连到两侧耳罩。
+        if layer == .back {
+            let crownCtrlW: CGFloat = (wedge ? 27.5 : 26.5) * headScale
+            let sideCtrlY: CGFloat = wedge ? -22.5 : -17.5
+            let bandEndY: CGFloat = -3.0 + pitch * 3.5
+            let lEnd = H(-sideX + cheekShift * 0.4, bandEndY)
+            let rEnd = H(sideX + cheekShift * 0.4, bandEndY)
+            let crown = H(cheekShift * 0.2, crownY)
+
             let band = CGMutablePath()
-            let steps = 18
-            for i in 0...steps {
-                let t = CGFloat(i) / CGFloat(steps)
-                let theta = startTheta + (endTheta - startTheta) * t
-                let pt = proj(-cos(theta) * 41.5 * headScale, -9 - sin(theta) * 23.0, -3 * sin(theta)).pt
-                if i == 0 { band.move(to: pt) } else { band.addLine(to: pt) }
-            }
+            band.move(to: lEnd)
+            band.addCurve(to: crown,
+                          control1: H(-sideX - 0.8 + cheekShift * 0.4, sideCtrlY + crownDrop * 0.4),
+                          control2: H(-crownCtrlW + cheekShift * 0.3, crownY))
+            band.addCurve(to: rEnd,
+                          control1: H(crownCtrlW + cheekShift * 0.3, crownY),
+                          control2: H(sideX + 0.8 + cheekShift * 0.4, sideCtrlY + crownDrop * 0.4))
+
             ctx.setLineCap(.round)
             ctx.setLineJoin(.round)
             ctx.setStrokeColor(pal.shellShade.cgColor)
@@ -2135,27 +2150,18 @@ enum CatRenderer {
             ctx.restoreGState()
         }
 
-        if layer == .back {
-            if leftState.isFar { strokeBand(from: 0, to: .pi * 0.36) }
-            if rightState.isFar { strokeBand(from: .pi * 0.64, to: .pi) }
-        } else {
-            let startTheta: CGFloat = leftState.isFar ? .pi * 0.30 : 0
-            let endTheta: CGFloat = rightState.isFar ? .pi * 0.70 : .pi
-            strokeBand(from: startTheta, to: endTheta)
-        }
-
         for (sign, state) in [(-1 as CGFloat, leftState), (1 as CGFloat, rightState)] {
             guard (layer == .back) == state.isFar else { continue }
-            let cup = state.cup
             let faceOpen = max(0, state.normalZ) // 0 = 侧面看，1 = 正对外壳
-            let w: CGFloat = (12.5 + faceOpen * 9) * k
+            let farHide = max(0, -state.normalZ) // 转过去时远侧略微内收，露出半边耳罩
+            let w: CGFloat = (12.5 + faceOpen * 8.5) * k
             let h: CGFloat = 25 * k
-            // 耳罩偏向头外侧，正对时向外再挪一点露出外壳
-            let cx = cup.pt.x + sign * (2.5 + faceOpen * 3) * k
-            let cy = cup.pt.y
+            // 耳罩紧贴头两侧外缘：近侧微微朝脸前转出外壳，远侧略收进头后
+            let cx = state.anchor.x + sign * (2.2 - faceOpen * 2.2 - farHide * 2.5) * k
+            let cy = state.anchor.y + 1.5 * k
 
             // 连接头梁的小滑块
-            let slider = proj(sign * 41.5 * headScale, -11.5, 0).pt
+            let slider = CGPoint(x: state.anchor.x, y: state.anchor.y - 7.5 * k)
             ctx.setStrokeColor(pal.shellShade.cgColor)
             ctx.setLineWidth(3.2 * k)
             ctx.setLineCap(.round)
@@ -2206,9 +2212,12 @@ enum CatRenderer {
         // 麦克风杆：固定从左耳罩伸出，弹簧从下垂位置转到嘴边
         let boom = max(0, physics.boomMic.value)
         if layer == .front && boom > 0.02 {
-            let root = proj(-43 * headScale, 3, 3).pt
-            let restTip = proj(-46 * headScale, 30, 2).pt
-            let liveTip = proj(-10, 14.5, 30).pt
+            let leftFace = max(0, leftState.normalZ)
+            let leftFar = max(0, -leftState.normalZ)
+            let root = CGPoint(x: leftState.anchor.x - (2.2 - leftFace * 2.2 - leftFar * 2.5) * k,
+                               y: leftState.anchor.y + 4.5 * k)
+            let restTip = H(-sideX - 3 + cheekShift * 0.4, 30 + pitch * 3.5)
+            let liveTip = projectHead3D(x: -10, y: 14.5, z: 30, yawRad: yawRad, pitchRad: pitchRad).pt
             let tip = CGPoint(x: restTip.x + (liveTip.x - restTip.x) * boom, y: restTip.y + (liveTip.y - restTip.y) * boom)
             let ctrl = CGPoint(x: (root.x + tip.x) * 0.5 - 4 * k, y: max(root.y, tip.y) + 8 * boom * k)
             ctx.setLineCap(.round)
