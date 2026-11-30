@@ -31,6 +31,10 @@ extension VisitCompanion {
         if visitor.leaving {
             return [VisitActionItem(title: "🏠 正要回家了", enabled: false) {}]
         }
+        // 打着架：揍、喂这些点了也只会排着队等打完，先都不让点
+        if fight?.visitorID == visitor.id {
+            return [VisitActionItem(title: "🥊 正在打架，等打完", enabled: false) {}]
+        }
         var items: [NSMenuItem] = []
         if let letter = visitor.letter {
             items.append(VisitActionItem(title: "💌 \(letter)", enabled: false) {})
@@ -48,7 +52,11 @@ extension VisitCompanion {
         let replyItem = VisitActionItem(title: replyTitle, enabled: visitor.reply == nil) { [weak self] in
             self?.requestReply(visitorID: visitorID)
         }
-        return items + [.separator(), leashItem(for: visitor, window: window, free: free), .separator(), replyItem]
+        let fightItem = VisitActionItem(title: "🥊 打一架", enabled: fightAvailable(for: visitor)) { [weak self] in
+            self?.requestFight(visitorID: visitorID)
+        }
+        return items + [fightItem, .separator(), leashItem(for: visitor, window: window, free: free), .separator(),
+                        replyItem]
     }
 
     private func leashItem(for visitor: Visitor, window: RoamWindow, free: Bool) -> NSMenuItem {

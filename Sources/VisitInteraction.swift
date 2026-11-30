@@ -163,6 +163,12 @@ enum VisitorEffect: Equatable {
     case anger(CGFloat)
     /// 木桩在猫的哪边（画布单位，相对脚底）、绳子拽紧了没有
     case leash(stakeOffset: CGFloat, taut: Bool)
+    /// 打架对峙：背毛竖起来
+    case hackles
+    /// 打输了：眼角挂一滴泪
+    case tear
+    /// 打赢了：身边冒小星星
+    case victory
 }
 
 /// 有反应 / 拴着时，客人猫这一帧画成什么样：覆盖漫游给的姿势
@@ -178,6 +184,8 @@ struct VisitorLook: Equatable {
     var crouch: CGFloat = 0
     var feedAge: CGFloat? = nil
     var effects: [VisitorEffect] = []
+    /// 整只不画（扭打时两只猫都裹在烟尘里）
+    var hidden = false
 
     /// 拴着的时候被揍 / 喂：就在木桩旁边演（木桩露在身子外面）
     static let besideStake: CGFloat = 62

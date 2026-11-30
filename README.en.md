@@ -41,6 +41,18 @@ When a colleague's cat drops by, rest the pointer on it: it sits still and its n
   <img src="assets/coolcat/pranks.en.png" alt="Guest cats: hover and click to bop, tug, feed or tie them up" />
 </p>
 
+### 🥊 Visits can turn into a scrap
+
+Now and then two cats playing together don't get along: they crouch with hackles up while lightning crackles between them, then roll into a dust cloud — every hit freezes for a beat, a POW burst slams out and snaps back, paws punch out of the cloud, fur and sparks fly, and it all ends in a poof. The loser gets hurt — a bump on the head, a black eye, a swollen cheek, a bandaged ear, or a limp — and the injuries follow it home, healing after about fifteen minutes. You can also pick “🥊 打一架” on a guest cat to send your cat in. [How it works →](#-visiting)
+
+<p align="center">
+  <img src="assets/coolcat/fight.gif" alt="Fights: face-off, the brawl, and the loser gets hurt" />
+</p>
+
+<p align="center">
+  <img src="assets/coolcat/fight.en.png" alt="The three acts of a fight" />
+</p>
+
 ### 🐾 Roams your whole screen
 
 When you're idle it hops off the keyboard and sprints around as a bouncy chibi, skidding to stops, treating window tops as tables (climbing the frame when they're too high), chasing your cursor, knocking your pen off a window, peeking from screen edges and curling up for naps — and runs back the moment you type. [More →](#-roaming)
@@ -126,11 +138,23 @@ Cats can visit each other between colleagues. It's on by default — no setup an
   - 🪢 tie it up: a little stake goes in next to it and it struggles back and forth around it, with the time left on its name tag (10 minutes at most). You can untie it any time; it's also untied when time runs out or a meeting starts, and it runs home the moment it's free. While tied up, its owner can't call it back from the menu (the menu shows the minutes left); but a meeting, Claude Code / Codex waiting for approval, a file to kick or a pomodoro on their side makes the cat snap the rope and run home, and quitting CoolCat or dropping off the network snaps it too.
 
   Its owner gets a bubble for each (“👊 你家猫在「name」家挨了一拳 😿”), and another one when the cat gets home, about how the trip went. With a colleague on an older version, bop / tug / feed play only on your screen and tying up is greyed out.
+- **Fights** — when two cats are playing close together on the same window top or the floor, each guest has a 15% chance per visit of starting a scrap; you can also pick “🥊 打一架” on a guest cat (or under “🏠 串门 → 🐱 逗逗「name」”) and your cat charges right in. A second-plus face-off (crouch, hackles, hiss), three seconds of dust-cloud brawling, then the winner sparkles and the loser sheds a tear. It's a coin flip; the loser picks up one or two random injuries: a bump on the head, a swollen cheek with a plaster, a black eye, a bandaged ear, scratches, a limp (it walks with a hitch and leans on a tiny crutch when standing) or a bandaged head.
+  - If your cat loses, the injuries stay on it — while roaming and when it visits others, where colleagues see them too — and heal after 15 minutes (“🩹 伤好了，绷带拆掉啦”).
+  - If the guest loses, it runs home in tears with its injuries, and its owner gets a bubble and a homecoming line about the limp; a winning guest's owner gets a victory bubble. The loser also holds a grudge for an hour.
+  - No fights during meetings; a meeting starting mid-fight calls it off with no result. With a colleague on an older version, the fight still plays out but only on your side.
+
+<p align="center">
+  <img src="assets/coolcat/fight-injuries.en.png" alt="Injuries a loser can pick up" />
+</p>
+<p align="center">
+  <img src="assets/coolcat/fight-limp.en.gif" alt="Limping after a hurt leg" />
+</p>
+
 - **Grudges and kindness** — after being bopped, tugged or tied up at someone's place, your cat isn't keen on going back there for an hour and often just stays home; a fish snack makes it fonder of that place (and one fish is enough to forgive). The menu shows “😾” or “🐟×2” next to a colleague's name. All of this is in memory only and forgotten on quit.
 - **Comes back when needed** — a meeting, Claude Code / Codex waiting for approval, a file to kick, a pomodoro starting, or turning visiting off brings your cat home at once, and the guest on the other side leaves right away. If either Mac goes to sleep or drops off the network, both cats head home.
 - **Guests & Closed-Door mode** — several colleagues' cats can come over at once and line up to say hi, and your home still takes guests while your own cat is out. Normally a knock is only turned away during a meeting or when four guest cats are already on screen. Want quiet focus without guests? Turn on **“🚪 关门模式”** (Closed-Door mode) in the menu or *Settings → Interaction → 串门*: it politely sends current guests home, declines new knocks with “关门了” (and autonomous strolls skip closed-door colleagues), while still letting your own cat go out to visit or deliver notes.
 
-Discovery happens over Bonjour on the local network only, with no server involved. The only things exchanged are the cat's card (name, breed, coat, eye color and accessories, plus the look of a custom cat), notes and replies you write, and what you did to a visiting cat (bop, tug, feed, tie up, and for how long) — never your computer name, screen contents or anything else. On first launch macOS asks for *Local Network* access; if it's denied, settings tell you where to allow it. To opt out altogether, turn off visiting under *Settings → Interaction → 串门 🏠*, or use Closed-Door mode to only block incoming guests.
+Discovery happens over Bonjour on the local network only, with no server involved. The only things exchanged are the cat's card (name, breed, coat, eye color and accessories, plus the look of a custom cat), notes and replies you write, and what you did to a visiting cat (bop, tug, feed, tie up, and for how long), plus fight results and injuries that haven't healed yet — never your computer name, screen contents or anything else. On first launch macOS asks for *Local Network* access; if it's denied, settings tell you where to allow it. To opt out altogether, turn off visiting under *Settings → Interaction → 串门 🏠*, or use Closed-Door mode to only block incoming guests.
 
 *Settings → Interaction → 串门* shows separate Visit and Note actions per colleague, a default receiver note style picker, the Closed-Door toggle, and one-click preview buttons (“💌 信封”, “📜 全屏”, “🚨 加急”) for offline previews.
 
@@ -262,7 +286,7 @@ macOS 11+ (real-time beat tracking needs macOS 14.2+).
 
 Requires *Input Monitoring*; *Screen & System Audio Recording* is optional and only used to analyze the music player's audio in memory. Package with `scripts/package-macos.sh`. The UI is in Simplified Chinese.
 
-Debug flags: `--visit-demo` fakes a colleague's cat visiting (no network), `--letter-demo`, `--fullscreen-note-demo`, and `--urgent-demo` preview envelope bubble, full-screen note, and urgent barrage notes respectively, `--send-letter <text>` sends a note to the first colleague found; `--visit-peer [name]` visits the first colleague found (or the one with that name); `--prank-demo feed,bully,leash,unleash,hit` brings in a demo cat if nobody is visiting, then does one thing to the first guest every 6 seconds; `--render-visitor-looks <out.png>` renders a few frames of each action to one image without opening a window; `--render-note-overlay <out.png>` and `--render-urgent-overlay <out.png>` render the full-screen note card and urgent barrage to PNG; `--log-notices` also prints visit bubbles to stdout. `--focus-now --focus-seconds 40` runs a whole pomodoro cycle in a couple of minutes (without counting it or adding bond points); `--kick-file <path> [--kick-at x,y]` (repeat `--kick-file` for several) has the cat kick those files two seconds after launch (it really goes to the Trash), popping out at the given screen point.
+Debug flags: `--visit-demo` fakes a colleague's cat visiting (no network), `--letter-demo`, `--fullscreen-note-demo`, and `--urgent-demo` preview envelope bubble, full-screen note, and urgent barrage notes respectively, `--send-letter <text>` sends a note to the first colleague found; `--visit-peer [name]` visits the first colleague found (or the one with that name); `--prank-demo feed,bully,leash,unleash,hit` brings in a demo cat if nobody is visiting, then does one thing to the first guest every 6 seconds; `--render-visitor-looks <out.png>` renders a few frames of each action to one image without opening a window; `--render-note-overlay <out.png>` and `--render-urgent-overlay <out.png>` render the full-screen note card and urgent barrage to PNG; `--log-notices` also prints visit bubbles to stdout; `--fight-demo [win|lose]` brings in a demo cat and has yours pick a fight four seconds later (optionally fixing the winner), `--injured` gives your cat a full set of injuries, and `--render-fight-preview <dir>` renders the fight art and limp animation frames offscreen. `--focus-now --focus-seconds 40` runs a whole pomodoro cycle in a couple of minutes (without counting it or adding bond points); `--kick-file <path> [--kick-at x,y]` (repeat `--kick-file` for several) has the cat kick those files two seconds after launch (it really goes to the Trash), popping out at the given screen point.
 
 For beat diagnostics, launch with `open -a CoolCat --args --beat-log <file>` to log lock stats, tempo candidates and track titles every 5 seconds.
 
@@ -272,7 +296,7 @@ For beat diagnostics, launch with `open -a CoolCat --args --beat-log <file>` to 
 - System audio is limited to the music player and analyzed in memory only.
 - Agent hooks send only event names, tool names and the project folder name to the local cat — never prompts or code.
 - Roaming reads window positions and sizes to find places to stand, never window contents, and needs no screen-recording permission.
-- Visiting is on by default (you can turn it off): it only uses Bonjour on the local network to find colleagues running CoolCat, exchanges just the cat's name and looks, notes and replies, and what happened to a visiting cat, and involves no server.
+- Visiting is on by default (you can turn it off): it only uses Bonjour on the local network to find colleagues running CoolCat, exchanges just the cat's name and looks, notes and replies, what happened to a visiting cat and fight results, and involves no server.
 - The `CoolCat ctl` command line only reads and writes the state file and custom cat JSON under `~/Library/Application Support/CoolCat/`.
 - Kicking files only happens after you pick files and a menu item, and only moves those files to the Trash (they can be put back). The Finder automation permission is used for nothing else.
 - No network access, no update checks.

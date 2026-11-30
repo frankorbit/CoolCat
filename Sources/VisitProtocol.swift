@@ -20,6 +20,8 @@ struct CatProfile: Codable, Equatable {
     var accessory: String
     /// 自定义猫的完整外观规格（本地自定义猫串门时携带，对方没有对应 JSON 也能画出来）
     var petSpec: PetSpec? = nil
+    /// 身上还没好的伤（FightInjury 原始值，第 4 版起）：打输了的猫去串门，对方那边也看得到它鼻青脸肿
+    var injuries: [String]?
 
     /// 名字最长几个字：顶在头上的小牌子放得下
     static let maxNameLength = 12
@@ -32,7 +34,8 @@ struct CatProfile: Codable, Equatable {
         return kind.isEmpty ? "同事的猫" : kind
     }
 
-    init(name: String, breed: String, coat: String, eye: String, petID: String?, accessory: String, petSpec: PetSpec? = nil) {
+    init(name: String, breed: String, coat: String, eye: String, petID: String?, accessory: String,
+         petSpec: PetSpec? = nil, injuries: [String]? = nil) {
         self.name = name
         self.breed = breed
         self.coat = coat
@@ -40,10 +43,11 @@ struct CatProfile: Codable, Equatable {
         self.petID = petID
         self.accessory = accessory
         self.petSpec = petSpec
+        self.injuries = injuries
     }
 
     private enum CodingKeys: String, CodingKey {
-        case name, breed, coat, eye, petID, accessory, petSpec
+        case name, breed, coat, eye, petID, accessory, petSpec, injuries
     }
 
     /// 名片是别的版本的 CoolCat 发来的：缺了的字段用默认值，多出来的字段不管。
@@ -57,6 +61,8 @@ struct CatProfile: Codable, Equatable {
         petID = try values.decodeIfPresent(String.self, forKey: .petID)
         accessory = try values.decodeIfPresent(String.self, forKey: .accessory) ?? ""
         petSpec = try values.decodeIfPresent(PetSpec.self, forKey: .petSpec)
+        // 局域网里别人发来的：最多认几条，认不出的伤由用的地方丢掉
+        injuries = try values.decodeIfPresent([String].self, forKey: .injuries).map { Array($0.prefix(8)) }
     }
 
     /// 去掉换行、制表符这些控制字符和首尾空白，太长的截断
@@ -78,6 +84,7 @@ struct CatProfile: Codable, Equatable {
 ///     客人家有急事 → recall（快回来）→ 主人家的客人猫跑出屏幕
 ///     带话：主人看到气泡了 → read（主人家发给客人：拆开带话啦）
 ///     主人家揍 / 揪尾巴 / 喂鱼 / 拴住 / 解开了客人猫 → happened（告诉客人：你家猫在这边遇到了什么）
+///     两只猫打了一架 → fought（告诉客人：你家猫打赢了 / 打输了落下哪些伤，伤跟着猫回家）
 ///     客人猫离开主人家屏幕 → bye（它走了，可选带上主人家回话 reply）→ 客人家的猫从屏幕边走回来
 ///
 /// 兼容规则：只加不删。新加的关联值一律可选（旧版本发来的消息里没有它，解出来是 nil；旧版本收到多出来的字段直接忽略），
@@ -95,6 +102,8 @@ enum VisitMessage: Codable, Equatable {
     /// 主人家对客人猫做了什么（第 3 版起，只发给第 3 版以上的客人）：event 是 VisitEvent 的原始值，
     /// seconds 是拴多久（只有拴起来时有）。不认识的 event 直接忽略
     case happened(event: String, seconds: Double? = nil)
+    /// 两只猫打了一架（第 4 版起，主人家只发给第 4 版以上的客人）：客人猫赢没赢、输了落下哪些伤（FightInjury 原始值）
+    case fought(won: Bool, injuries: [String]? = nil)
     case bye(reply: String? = nil)
 
     /// 一条消息一行 JSON（以换行分隔，TCP 上按行拆）
@@ -153,12 +162,15 @@ enum VisitBusyReason: String {
 
 enum VisitService {
     /// 串门协议的版本（敲门时带上，Bonjour 登记里也写着）：
-    /// 1 = 串门；2 = 送信（knock 带 letter、主人家回 read）；3 = 互动（主人家发 happened）
-    static let protocolVersion = 3
+    /// 1 = 串门；2 = 送信（knock 带 letter、主人家回 read）；3 = 互动（主人家发 happened）；
+    /// 4 = 打架（主人家发 fought，名片里带着还没好的伤）
+    static let protocolVersion = 4
     /// 收得了信的最低版本
     static let lettersSince = 2
     /// 收得了 happened（知道自家猫被揍、被拴）的最低版本：更旧的客人不发，也不能拴（它那边到点会把猫叫回去）
     static let eventsSince = 3
+    /// 收得了 fought（知道自家猫在别人家打了架）的最低版本
+    static let fightsSince = 4
     static let versionKey = "v"
     /// 局域网里互相发现用的 Bonjour 服务类型（Info.plist 的 NSBonjourServices 里也要写）
     static let type = "_coolcat._tcp"

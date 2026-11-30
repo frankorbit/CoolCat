@@ -160,6 +160,7 @@ enum ShowcaseArt {
         write(renderPranks(english: true), to: dir + "/pranks.en.png")
         write(renderCats(english: false), to: dir + "/cats.png")
         write(renderCats(english: true), to: dir + "/cats.en.png")
+        FightPreview.renderReadme(toDirectory: dir)
     }
 
     // MARK: Knock Things Off

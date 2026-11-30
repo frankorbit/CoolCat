@@ -56,6 +56,8 @@ extension CatRenderer {
         var kickAngle: CGFloat = 0
         /// 吃小鱼干的进度（nil = 没在吃）
         var feedAge: CGFloat? = nil
+        /// 打架打输了身上的伤（脑袋上的画进头里，身上的另外叠）
+        var injuries: Set<FightInjury> = []
         /// 被摸头时的开心程度 0...1
         var petting: CGFloat = 0
         /// 听歌跟拍摇摆的相位（nil = 没在跳）
@@ -364,6 +366,12 @@ extension CatRenderer {
             scaleX = 1 - 0.03 * body.drop
             earPin = 0.15 * body.drop / 3
         }
+        // 腿瘸了：走起来一颠一颠——轮到伤腿那一步不敢踩实，身子往前一栽、往下一沉
+        if pose.injuries.contains(.limp) && (pose.pose == .walk || pose.pose == .run) {
+            let hitch = pow(max(0, sin(p)), 3)
+            lift -= hitch * 5 * mBlend
+            tilt += hitch * 0.10 * mBlend
+        }
         if pose.pose != .air && pose.pose != .climb {
             drawGroundShadow(in: ctx, centerX: feet.x - 4 * pTurn, feetY: ground,
                              width: (42 + 22 * pTurn) * widthK * scaleX,
@@ -509,6 +517,11 @@ extension CatRenderer {
             case .stalk:
                 let phaseOff: CGFloat = front ? (near ? 0 : .pi) : (near ? 1.5 * .pi : 0.5 * .pi)
                 return walkStep(joint, phaseOffset: phaseOff, front: front, strideAmp: 5.5, liftH: 3.0)
+            case .walk where front && near && pose.injuries.contains(.limp),
+                 .run where front && near && pose.injuries.contains(.limp):
+                // 伤腿缩着悬在半空跟着晃，每走一步只用脚尖轻轻点一下地
+                let tap = pow(max(0, sin(p)), 6)
+                return (CGPoint(x: joint.x + 4 + sin(p) * 3, y: groundY - 9 + tap * 7), 0.55 * (1 - tap))
             case .walk, .run:
                 let phaseOff: CGFloat = front ? (near ? 0 : .pi) : (near ? 1.5 * .pi : 0.5 * .pi)
                 let w = walkStep(joint, phaseOffset: phaseOff, front: front, strideAmp: 9.5 * mBlend, liftH: 7.5 * mBlend)
@@ -517,6 +530,9 @@ extension CatRenderer {
                 let ex = w.end.x + (r.end.x - w.end.x) * rBlend
                 let ey = w.end.y + (r.end.y - w.end.y) * rBlend
                 return (CGPoint(x: ex, y: ey), w.fold + (r.fold - w.fold) * rBlend)
+            case .stand where front && near && pose.injuries.contains(.limp):
+                // 站着也不敢踩实：伤腿微微抬着
+                return (CGPoint(x: joint.x + 6, y: groundY - 5), 0.4)
             case .kick where front && near:
                 return kickLegEnd(joint, groundY: groundY, time: pose.kickTime, angle: pose.kickAngle)
             case .knockTap where front && near:
@@ -682,6 +698,7 @@ extension CatRenderer {
             }
         }
         ctx.strokePath()
+        if pose.injuries.contains(.limp) { drawLegBandage(on: nearFront, outline: pal.outline, in: ctx) }
 
         // 头：Q 版 3/4 大头，转身时头领着身子先转过正面
         let nod = (pose.pose == .walk ? -sin(p * 2) * 1.1 * mBlend : 0) + rBlend * (-sin(2 * .pi * u) * 1.8)
@@ -1034,10 +1051,13 @@ extension CatRenderer {
         } else {
             skull = CGPath(ellipseIn: CGRect(x: -r * 1.06, y: -r * 0.94, width: r * 2.12, height: r * 1.88), transform: nil)
         }
+        // 打架落下的包、肿脸颊：和脑袋一起填色、一起裁剪、一起描外轮廓
+        let lobes = injuryLobes(rad: r, faceX: faceX, injuries: pose.injuries)
+        let headShape = [skull] + lobes
         ctx.setFillColor(pal.body.cgColor)
-        ctx.addPath(skull); ctx.fillPath()
+        headShape.forEach { ctx.addPath($0) }; ctx.fillPath()
         ctx.saveGState()
-        ctx.addPath(skull); ctx.clip()
+        headShape.forEach { ctx.addPath($0) }; ctx.clip()
         if let back = pal.back {
             ctx.setFillColor(back.cgColor)
             ctx.fill(CGRect(x: -r * 1.2, y: -r * 1.2, width: r * 2.4, height: r * 2.4))
@@ -1091,9 +1111,11 @@ extension CatRenderer {
             ctx.setFillColor(belly.cgColor)
             ctx.fillEllipse(in: CGRect(x: faceX - r * 0.46, y: r * 0.08, width: r * 0.92, height: r * 0.78))
         }
+        drawInjuryTints(in: ctx, rad: r, faceX: faceX, injuries: pose.injuries)
         ctx.restoreGState()
-        strokeOuterOutline(in: ctx, [skull, nearEar], color: pal.outline, width: 1.45, alsoOutside: fuseLocal)
-        strokeOuterOutline(in: ctx, [farEar], color: pal.outline, width: 1.35, alsoOutside: [skull, nearEar] + fuseLocal)
+        strokeOuterOutline(in: ctx, headShape + [nearEar], color: pal.outline, width: 1.45, alsoOutside: fuseLocal)
+        strokeOuterOutline(in: ctx, [farEar], color: pal.outline, width: 1.35,
+                           alsoOutside: headShape + [nearEar] + fuseLocal)
 
         // 两只眼睛：在正脸对称和 3/4 微透视之间连续插值，支持鸳鸯眼、眨眼、急刹眯眼 ^ ^
         let es = CGFloat(pet?.shape.eyeScale ?? 1)
@@ -1106,6 +1128,10 @@ extension CatRenderer {
         ]
         let closedEye = pose.blink || pose.pose == .land || (pose.pose == .curl && (pose.asleep || pose.curl > 0.35))
         let dilated = pose.hunting || pose.pose == .stalk || pose.pose == .wiggle
+        // 熊猫眼：脸朝的那一侧眼睛，淤青垫在眼睛下面
+        let bruised = pose.injuries.contains(.blackEye) ? eyes[s >= 0 ? 1 : 0] : nil
+        let bruisedEye = bruised.map { EyeShape(center: $0.c, radiusX: $0.rx, radiusY: $0.ry) }
+        if let bruisedEye { drawBruise(around: bruisedEye, clip: headShape, in: ctx) }
         for e in eyes {
             if squint {
                 ctx.setStrokeColor((pal.cute ? HexColor.mix(pal.body, .black, 0.65) : pal.eye).cgColor)
@@ -1138,6 +1164,9 @@ extension CatRenderer {
             if pal.cute || dilated {
                 ctx.fillEllipse(in: CGRect(x: px + e.rx * 0.14, y: e.c.y + e.ry * 0.18, width: e.rx * 0.25, height: e.rx * 0.25))
             }
+        }
+        if let bruisedEye, !squint, !closedEye {
+            drawSwollenLid(over: bruisedEye, fur: pal.body, outline: pal.outline, in: ctx)
         }
         // 小粉鼻 + ω 微笑嘴 + 双颊腮红 + 左右胡须
         let nose = CGPoint(x: faceX, y: r * 0.23)
@@ -1255,6 +1284,10 @@ extension CatRenderer {
             ctx.rotate(by: 0.08 * s)
             drawTrinket(trinket, in: ctx)
             ctx.restoreGState()
+        }
+        if !pose.injuries.isEmpty {
+            drawHeadDressings(in: ctx, for: InjuredHead(rad: r, faceX: faceX, yaw: s, injuries: pose.injuries),
+                              head: headShape, farEar: farEar, outline: pal.outline)
         }
         ctx.restoreGState()
     }

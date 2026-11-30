@@ -15,6 +15,12 @@ extension CatCoatTheme {
 }
 
 extension CatProfile {
+    /// 身上还没好的伤（打输了的猫去串门，对方也看得到）；没伤就不带这个字段
+    private static var injuriesOnCard: [String]? {
+        let current = MyInjuries.shared.state.current(at: Date())
+        return current.isEmpty ? nil : current.map(\.rawValue).sorted()
+    }
+
     /// 自己这只猫的名片：设置里的名字、毛色、瞳色、品种、装扮
     static var mine: CatProfile {
         let settings = CatSettings.shared
@@ -23,6 +29,7 @@ extension CatProfile {
                           breed: pet?.name ?? settings.coatTheme.breedName,
                           coat: settings.coatTheme.rawValue, eye: settings.eyeTheme.rawValue, petID: pet?.id,
                           accessory: settings.accessory.rawValue,
-                          petSpec: pet.flatMap { PetLibrary.shared.isBuiltIn(id: $0.id) ? nil : $0 })
+                          petSpec: pet.flatMap { PetLibrary.shared.isBuiltIn(id: $0.id) ? nil : $0 },
+                          injuries: injuriesOnCard)
     }
 }

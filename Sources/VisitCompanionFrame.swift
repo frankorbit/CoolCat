@@ -6,6 +6,8 @@ import QuartzCore
 extension VisitCompanion {
     /// 每帧：超时检查
     func tick(now: CFTimeInterval) {
+        // 身上的伤到点好了
+        if MyInjuries.shared.state.healIfDue(at: Date()) { onNotice?("🩹 伤好了，绷带拆掉啦") }
         if let current = trip {
             let waited = now - current.since
             switch current.state {
@@ -40,6 +42,8 @@ extension VisitCompanion {
     func stepVisitors(dt: CGFloat, host: RoamWorld, home: VisitHostCat, time: CGFloat,
                       coop: VisitCoopContext = VisitCoopContext(),
                       onGreet: (CatProfile, String?) -> Void) {
+        // 打架：凑近了掷一掷打不打、点了「打一架」就开打；打着的推下一幕
+        updateFight(host: host, home: home, now: CACurrentMediaTime())
         var left: [Visitor] = []
         for index in visitors.indices {
             let events = stepVisitor(index, dt: dt, host: host, home: home, time: time, coop: coop)
@@ -73,6 +77,8 @@ extension VisitCompanion {
             if replyingToVisitorID == gone.id { replyingToVisitorID = nil }
         }
         visitors.removeAll { visitor in left.contains { $0.window === visitor.window } }
+        // 客人都走了：「这次来掷没掷过打不打」的记录清掉
+        if visitors.isEmpty { fightRolled.removeAll() }
     }
 
     /// 推自家猫带回来的「回话」气泡（不管自家猫当前在漫游还是已经坐回键盘前）
@@ -123,26 +129,6 @@ extension VisitCompanion {
         homeReply = current
     }
 
-    /// 现在要不要让自家猫去陪客人玩（每帧问一次）
-    /// - Parameters:
-    ///   - canPlay: 现在方便玩（没开会、agent 没在等你、没开番茄钟、没在踢文件、自家猫没出门）
-    ///   - userBusy: 你正在打字：玩够最少的时间就回座位
-    func updatePlaydate(now: CFTimeInterval, canPlay: Bool, userBusy: Bool) -> Bool {
-        let hasGuest = visitors.contains { !$0.leaving && !$0.roam.isHome && $0.leash == nil }
-        return playdate.update(now: now, hasGuest: hasGuest, canPlay: canPlay, userBusy: userBusy)
-    }
-
-    /// 自家猫的玩伴：离它最近的那只客人猫（正要走的不算）
-    func playmateForHost(near cat: CGPoint) -> RoamPlaymate? {
-        let guests = visitors.filter { !$0.leaving && !$0.roam.isHome && $0.leash == nil }
-        guard let nearest = guests.min(by: { abs($0.roam.pos.x - cat.x) < abs($1.roam.pos.x - cat.x) }) else {
-            return nil
-        }
-        let airborne = nearest.roam.pose == .air
-        return RoamPlaymate(pos: nearest.roam.pos, surfaceID: airborne ? nil : nearest.roam.surfaceID,
-                            speed: nearest.speed, homeAfter: true)
-    }
-
     /// 推一只客人猫走一帧，交出这一帧的事件（打了招呼、跳出屏幕了）
     private func stepVisitor(_ index: Int, dt: CGFloat, host: RoamWorld, home: VisitHostCat,
                              time: CGFloat, coop: VisitCoopContext) -> [RoamEvent] {
@@ -158,11 +144,14 @@ extension VisitCompanion {
         }
         let now = CACurrentMediaTime()
         // 拴着的、或者主人正在给它写回话时不催着离开
-        if now - current.arrived > Self.maxStay, current.leash == nil, replyingToVisitorID != current.id {
+        if now - current.arrived > Self.maxStay, current.leash == nil, replyingToVisitorID != current.id,
+           fight?.visitorID != current.id {
             current.leaving = true
         }
         // 被揍、吃鱼、拴着：漫游先停，画面由互动接管
-        let look = stepActions(&current, host: host, now: now, time: time)
+        // 打着架：姿势由打架接管（漫游、揍 / 喂这些都先停）
+        let fightLook = fightLook(for: current, now: now)
+        let look = fightLook ?? stepActions(&current, host: host, now: now, time: time)
         let finishingKick = current.roam.pose == .kick
         if current.leaving && !finishingKick {
             coop.fileKick?.releaseClaim(for: current.id.uuidString)
@@ -252,9 +241,9 @@ extension VisitCompanion {
             signLines: visitorSignLines,
             trinket: carriedTrinket,
             look: look,
-            base: current.leash?.stake,
+            base: fightLook != nil ? fight?.guestFeet : current.leash?.stake,
             tagSuffix: tag,
-            clickable: !current.leaving,
+            clickable: !current.leaving && fightLook == nil,
             santaHat: coop.santaHat,
             pawSnow: current.pawSnow,
             kickTime: current.roam.kickPose?.t ?? 0,
@@ -262,7 +251,8 @@ extension VisitCompanion {
             petting: min(1, current.petHappyTimer / 0.6),
             musicBeat: (!current.roam.isNapping && look == nil) ? coop.musicBeat : nil,
             musicNotes: coop.musicNotes,
-            headphones: coop.headphones
+            headphones: coop.headphones,
+            injuries: current.injuries
         )
         current.window.show(current.roam, as: current.profile, petScale: CatSettings.shared.scale, time: time,
                             decor: decor)

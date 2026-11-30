@@ -43,7 +43,12 @@ extension RoamView {
 
     /// 画互动特效。front = false 画在猫后面（木桩），true 画在猫前面（绳子、金星、怒气、小鱼干）
     func drawEffects(in ctx: CGContext, front: Bool) {
+        // 打架落下的身上的伤（抓痕、站着时拄的拐杖）：脑袋上的伤已经画进头里了
+        if front && !pose.injuries.isEmpty {
+            FightArt.drawBodyInjuries(pose.injuries, pose: pose.pose, facing: pose.facing, in: ctx)
+        }
         for effect in effects {
+            if front, drawFightEffect(effect, in: ctx) { continue }
             switch effect {
             case .leash(let offset, let taut):
                 if front { drawRope(in: ctx, stakeX: CatRenderer.walkerFeet.x + offset, taut: taut) } else {
@@ -58,6 +63,25 @@ extension RoamView {
                 break
             }
         }
+    }
+
+    /// 打架的特效：对峙炸毛、打输掉眼泪、打赢冒小星星。画了返回 true
+    private func drawFightEffect(_ effect: VisitorEffect, in ctx: CGContext) -> Bool {
+        switch effect {
+        case .hackles:
+            FightArt.drawHackles(facing: pose.facing, in: ctx)
+        case .tear:
+            FightArt.drawTear(facing: pose.facing, in: ctx)
+        case .victory:
+            let bob = sin(pose.time * 5) * 2
+            FightArt.drawStar(at: CGPoint(x: headPoint.x - pose.facing * 34, y: headPoint.y - 34 + bob), radius: 6,
+                              in: ctx)
+            FightArt.drawStar(at: CGPoint(x: headPoint.x + pose.facing * 30, y: headPoint.y - 46 - bob), radius: 4.5,
+                              in: ctx)
+        default:
+            return false
+        }
+        return true
     }
 
     /// 钉在地上的小木桩

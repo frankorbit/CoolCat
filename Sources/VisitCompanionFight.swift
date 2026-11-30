@@ -1,0 +1,348 @@
+import AppKit
+import QuartzCore
+
+// MARK: - Host: Fights
+
+/// 主人家这边：自家猫和来串门的客人猫打一架。两只猫一起玩、凑到同一个面上离得很近时，每只客人猫每次来掷一次；
+/// 菜单里点「打一架」就直接冲过去打。三幕：对峙（压低身子炸毛）→ 扭打（两只都裹进一团烟尘）→ 结果（输的落下伤）
+extension VisitCompanion {
+    /// 每帧：没在打就看看打不打得起来，在打就推下一幕
+    func updateFight(host: RoamWorld, home: VisitHostCat, now: CFTimeInterval) {
+        if fight != nil {
+            advanceFight(host: host, now: now)
+            return
+        }
+        if let request = fightRequest, now - request.since > VisitFight.requestTimeout {
+            fightRequest = nil
+            let name = visitors.first { $0.id == request.id }?.profile.displayName ?? "客人"
+            onNotice?("🥊 没打起来，「\(name)」溜得太快了")
+        }
+        // 开会时（可能在共享屏幕）不打；自家猫得在这块屏幕上、站在地上
+        guard busyReason?() == nil, let cat = home.cat else { return }
+        let range = VisitFight.range * host.scale, minGap = VisitFight.minGap * host.scale
+        for index in visitors.indices {
+            let visitor = visitors[index]
+            let gap = abs(visitor.roam.pos.x - cat.pos.x)
+            guard canFight(visitor), visitor.roam.surfaceID == cat.surfaceID, gap < range, gap > minGap else {
+                continue
+            }
+            let requested = fightRequest?.id == visitor.id
+            if !requested {
+                // 没点「打一架」：两只一起玩的时候才可能打起来，每次来只掷一次
+                guard home.playmate != nil, !fightRolled.contains(visitor.id) else { continue }
+                fightRolled.insert(visitor.id)
+                guard Double.random(in: 0..<1) < VisitFight.chance else { continue }
+            }
+            startFight(with: index, hostFeet: cat.pos, now: now)
+            return
+        }
+    }
+
+    /// 能打的客人猫：在地上站着、没在走、没在送信、没被拴、没在挨揍吃鱼
+    private func canFight(_ visitor: Visitor) -> Bool {
+        let roam = visitor.roam
+        return !visitor.leaving && visitor.leash == nil && visitor.reaction == nil
+            && visitor.queued == nil && !roam.isHome && roam.surfaceID != nil && roam.clipEdge == nil
+            && ![.air, .climb, .peek].contains(roam.pose)
+    }
+
+    private func startFight(with index: Int, hostFeet: CGPoint, now: CFTimeInterval) {
+        let visitor = visitors[index]
+        fightRequest = nil
+        fightRolled.insert(visitor.id)
+        let hostWins = forcedFightOutcome ?? Bool.random()
+        fight = VisitFight(visitorID: visitor.id, start: now, hostWins: hostWins,
+                           injuries: VisitFight.pickInjuries { Double.random(in: 0..<1) },
+                           hostFeet: hostFeet, guestFeet: visitor.roam.pos)
+        onNotice?("🥊 「\(visitor.profile.displayName)」和你家猫打起来了！")
+    }
+
+    /// 推到下一幕：进扭打时冒烟尘，进结果时收烟尘、落伤、告诉对方，演完放手
+    private func advanceFight(host: RoamWorld, now: CFTimeInterval) {
+        guard var current = fight else { return }
+        // 客人猫没了（对方断了）、开会了（可能在共享屏幕）：架不打了，不算输赢
+        guard let index = visitors.firstIndex(where: { $0.id == current.visitorID }),
+              busyReason?() == nil || current.reached >= .aftermath else {
+            endFight()
+            return
+        }
+        let phase = current.phase(at: now)
+        updateFightOverlay(current, unit: host.scale, visitor: visitors[index], now: now)
+        guard phase > current.reached else { return }
+        current.reached = phase
+        fight = current
+        switch phase {
+        case .faceOff, .brawl:
+            break
+        case .aftermath:
+            settleFight(current, visitorIndex: index)
+        case .over:
+            // 客人猫打输了：哭着跑回家；打赢了接着玩
+            if current.hostWins { visitors[index].leaving = true }
+            endFight()
+        }
+    }
+
+    /// 结果：输的落下伤、两边冒气泡、告诉客人那边（够新的话）
+    private func settleFight(_ fight: VisitFight, visitorIndex index: Int) {
+        let name = visitors[index].profile.displayName
+        let hurt = FightInjury.describe(fight.injuries)
+        if fight.hostWins {
+            visitors[index].injuries.formUnion(fight.injuries)
+            onNotice?("🏆 你家猫打赢了！「\(name)」\(hurt)")
+        } else {
+            MyInjuries.shared.state.add(fight.injuries, at: Date())
+            onNotice?("🤕 你家猫打输了：\(hurt)")
+        }
+        guard visitors[index].version >= VisitService.fightsSince else { return }
+        visitors[index].link?.send(.fought(won: !fight.hostWins,
+                                           injuries: fight.hostWins ? fight.injuries.map(\.rawValue) : nil))
+    }
+
+    /// 收摊：烟尘收起来，「打一架」的请求也作废
+    func endFight() {
+        fight = nil
+        fightRequest = nil
+        fightCloud?.orderOut(nil)
+    }
+
+    // MARK: Looks
+
+    /// 客人猫打架这一下画成什么样（nil = 没在打）
+    func fightLook(for visitor: Visitor, now: CFTimeInterval) -> VisitorLook? {
+        guard let fight, fight.visitorID == visitor.id else { return nil }
+        return Self.look(in: fight, now: now, isHost: false)
+    }
+
+    /// 自家猫打架这一下画成什么样（nil = 没在打）：AppDelegate 照这个画，打着的时候漫游停下
+    func hostFightLook(now: CFTimeInterval) -> VisitorLook? {
+        guard let fight else { return nil }
+        return Self.look(in: fight, now: now, isHost: true)
+    }
+
+    /// 对峙：压低身子、背毛竖起来，后半段扭屁股蓄力；扭打：整只裹进烟尘；
+    /// 结果：赢的冒小星星，输的先被打趴、头顶绕金星，再站起来掉眼泪
+    static func look(in fight: VisitFight, now: CFTimeInterval, isHost: Bool) -> VisitorLook {
+        let facing = isHost ? fight.hostFacing : fight.guestFacing
+        let elapsed = now - fight.start
+        switch fight.phase(at: now) {
+        case .faceOff:
+            return VisitorLook(pose: elapsed < 0.9 ? .stalk : .wiggle, facing: facing, effects: [.hackles])
+        case .brawl:
+            var hidden = VisitorLook(pose: .stand, facing: facing)
+            hidden.hidden = true
+            return hidden
+        case .aftermath, .over:
+            let won = fight.hostWins == isHost
+            let sinceBrawl = elapsed - VisitFight.faceOffTime - VisitFight.brawlTime
+            if !won && sinceBrawl < 0.9 {
+                return VisitorLook(pose: .stalk, facing: facing, crouch: 1,
+                                   effects: [.stars(CGFloat(min(1, sinceBrawl / 0.9)))])
+            }
+            return VisitorLook(pose: .stand, facing: facing, effects: [won ? .victory : .tear])
+        }
+    }
+
+    // MARK: Overlay
+
+    /// 两只猫中间的特效：对峙时的闪电、扭打的烟尘、打完散开的尘团
+    private func updateFightOverlay(_ fight: VisitFight, unit: CGFloat, visitor: Visitor, now: CFTimeInterval) {
+        let overlay = fightCloud ?? FightCloudWindow()
+        if fightCloud == nil {
+            overlay.fighters = (CatRenderer.fighterColors(for: nil), CatRenderer.fighterColors(for: visitor.profile))
+            fightCloud = overlay
+        }
+        let elapsed = CGFloat(now - fight.start)
+        let brawlStart = CGFloat(VisitFight.faceOffTime)
+        let brawlEnd = brawlStart + CGFloat(VisitFight.brawlTime)
+        let center = fight.cloudCenter(lift: 48 * unit)
+        let radius = 72 * unit
+        switch fight.phase(at: now) {
+        case .faceOff:
+            // 两只猫脑袋之间
+            let lift = 72 * unit
+            overlay.render(.tension(from: CGPoint(x: fight.hostFeet.x + fight.hostFacing * 30 * unit,
+                                                  y: fight.hostFeet.y + lift),
+                                    target: CGPoint(x: fight.guestFeet.x + fight.guestFacing * 30 * unit,
+                                                y: fight.guestFeet.y + lift), time: elapsed),
+                           around: center, radius: radius)
+        case .brawl:
+            overlay.render(.brawl(time: elapsed - brawlStart), around: center, radius: radius)
+        case .aftermath where elapsed - brawlEnd < 0.6:
+            overlay.render(.settling(progress: (elapsed - brawlEnd) / 0.6), around: center, radius: radius)
+        case .aftermath, .over:
+            overlay.orderOut(nil)
+        }
+    }
+
+    // MARK: Menu
+
+    /// 菜单里点了「打一架」：自家猫冲过去（出门在外就算了）
+    func requestFight(visitorID: UUID) {
+        guard let visitor = visitors.first(where: { $0.id == visitorID }), fight == nil else { return }
+        guard !isOut else {
+            onNotice?("🥊 你家猫出门串门去了，没法打")
+            return
+        }
+        fightRequest = (visitorID, CACurrentMediaTime())
+        onNotice?("🥊 你家猫冲「\(visitor.profile.displayName)」去了！")
+    }
+
+    /// 能不能点「打一架」：没在打、这只能打
+    func fightAvailable(for visitor: Visitor) -> Bool {
+        fight == nil && fightRequest == nil && canFight(visitor)
+    }
+
+    /// 演示（`--fight-demo [win|lose]`）：有客人就冲第一只去
+    func demoFight() {
+        guard let visitor = visitors.first(where: { $0.link != nil }) ?? visitors.first else { return }
+        requestFight(visitorID: visitor.id)
+    }
+}
+
+// MARK: - Host: Playdate
+
+/// 自家猫陪客人玩（也管「打一架」时冲过去）
+extension VisitCompanion {
+    /// 现在要不要让自家猫去陪客人玩（每帧问一次）
+    /// - Parameters:
+    ///   - canPlay: 现在方便玩（没开会、agent 没在等你、没开番茄钟、没在踢文件、自家猫没出门）
+    ///   - userBusy: 你正在打字：玩够最少的时间就回座位
+    func updatePlaydate(now: CFTimeInterval, canPlay: Bool, userBusy: Bool) -> Bool {
+        // 菜单里点了「打一架」、或者正在打：自家猫一定出来（冲过去 / 留在原地打完）
+        if canPlay && (fightRequest != nil || fight != nil) { return true }
+        let hasGuest = visitors.contains { !$0.leaving && !$0.roam.isHome && $0.leash == nil }
+        return playdate.update(now: now, hasGuest: hasGuest, canPlay: canPlay, userBusy: userBusy)
+    }
+
+    /// 自家猫的玩伴：离它最近的那只客人猫（正要走的不算）
+    func playmateForHost(near cat: CGPoint) -> RoamPlaymate? {
+        let guests = visitors.filter { !$0.leaving && !$0.roam.isHome && $0.leash == nil }
+        // 点了「打一架」就冲那只去，不然找离得最近的
+        let requested = fightRequest.flatMap { request in guests.first { $0.id == request.id } }
+        let closest = guests.min { abs($0.roam.pos.x - cat.x) < abs($1.roam.pos.x - cat.x) }
+        guard let nearest = requested ?? closest else {
+            return nil
+        }
+        let airborne = nearest.roam.pose == .air
+        return RoamPlaymate(pos: nearest.roam.pos, surfaceID: airborne ? nil : nearest.roam.surfaceID,
+                            speed: nearest.speed, homeAfter: true)
+    }
+}
+
+// MARK: - Guest: Fight Result
+
+extension VisitCompanion {
+    /// 自家猫在同事家打了一架：打赢了冒个喜报，打输了伤跟着猫回家（还记仇）
+    func guestFought(won: Bool, injuries raw: [String]) {
+        guard var current = trip, current.state == .away, current.fightResult == nil else { return }
+        current.fightResult = won
+        trip = current
+        if won {
+            onNotice?("🏆 你家猫在「\(current.hostName)」家打架打赢了！")
+            return
+        }
+        let injuries = Array(Set(raw.compactMap(FightInjury.init(rawValue:)))).sorted { $0.rawValue < $1.rawValue }
+        MyInjuries.shared.state.add(injuries, at: Date())
+        memory.record(.hit, host: current.hostID, at: Date())
+        let hurt = injuries.isEmpty ? "" : "，\(FightInjury.describe(injuries))"
+        onNotice?("🤕 你家猫在「\(current.hostName)」家打架打输了\(hurt)")
+    }
+
+    /// 打完架回家的提示
+    func fightHomecoming(won: Bool, host: String) -> String {
+        if won { return "🏆 打赢了架，雄赳赳气昂昂地从「\(host)」家回来了" }
+        let limping = MyInjuries.shared.state.current(at: Date()).contains(.limp)
+        return limping ? "🤕 打输了架，一瘸一拐地从「\(host)」家回来了" : "🤕 打输了架，鼻青脸肿地从「\(host)」家回来了"
+    }
+}
+
+// MARK: - Overlay Window
+
+/// 打架时盖在两只猫上面的特效层：点击穿透的透明窗口，大到装得下闪电、烟尘和往外飞的毛
+final class FightCloudWindow: NSPanel {
+    enum Scene {
+        /// 对峙：两只猫脑袋之间的闪电（屏幕坐标）
+        case tension(from: CGPoint, target: CGPoint, time: CGFloat)
+        /// 扭打：烟尘动画演到第几秒
+        case brawl(time: CGFloat)
+        /// 打完：烟尘散开到哪了（0...1）
+        case settling(progress: CGFloat)
+    }
+
+    private let overlayView = FightOverlayView()
+    var fighters: (FightArt.Fighter, FightArt.Fighter) {
+        get { overlayView.fighters }
+        set { overlayView.fighters = newValue }
+    }
+
+    init() {
+        super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = false
+        isMovable = false
+        hidesOnDeactivate = false
+        ignoresMouseEvents = true
+        contentView = overlayView
+        if CatSettings.shared.fullScreenOverlay {
+            level = .statusBar
+            collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        } else {
+            level = .floating
+            collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        }
+    }
+
+    /// 摆到 center（屏幕坐标）周围，画这一幕
+    func render(_ scene: Scene, around center: CGPoint, radius: CGFloat) {
+        let size = CGSize(width: radius * 6, height: radius * 4.4)
+        let frame = CGRect(x: center.x - size.width / 2, y: center.y - size.height * 0.45, width: size.width,
+                           height: size.height).integral
+        if frame != self.frame { setFrame(frame, display: false) }
+        overlayView.scene = scene
+        overlayView.radius = radius
+        overlayView.needsDisplay = true
+        if !isVisible { orderFrontRegardless() }
+    }
+}
+
+private final class FightOverlayView: NSView {
+    var fighters = (FightArt.Fighter(fur: .white, dark: .gray, eye: .black),
+                    FightArt.Fighter(fur: .white, dark: .gray, eye: .black))
+    var scene = FightCloudWindow.Scene.brawl(time: 0)
+    var radius: CGFloat = 60
+    /// 这一架的节奏（每次打都换一套）
+    private var brawl = BrawlFX(seed: UInt64.random(in: 0...UInt64.max), duration: CGFloat(VisitFight.brawlTime))
+    private var lastBrawlTime: CGFloat = .greatestFiniteMagnitude
+
+    override var isFlipped: Bool { true }
+    override var isOpaque: Bool { false }
+
+    /// 屏幕坐标 → 这个视图里的坐标（y 朝下）
+    private func local(_ point: CGPoint) -> CGPoint {
+        guard let frame = window?.frame else { return point }
+        return CGPoint(x: point.x - frame.minX, y: frame.maxY - point.y)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        ctx.clear(bounds)
+        let center = CGPoint(x: bounds.midX, y: bounds.height * 0.55)
+        let stage = FightArt.BrawlStage(center: center, radius: radius, fighters: fighters)
+        switch scene {
+        case let .tension(start, target, time):
+            FightArt.drawTension(time: time, from: local(start), to: local(target), in: ctx)
+        case .brawl(let time):
+            // 新的一架开打：换一套节奏
+            if time < lastBrawlTime {
+                brawl = BrawlFX(seed: UInt64.random(in: 0...UInt64.max), duration: CGFloat(VisitFight.brawlTime))
+            }
+            lastBrawlTime = time
+            FightArt.drawBrawl(brawl, time: time, stage: stage, in: ctx)
+        case .settling(let progress):
+            lastBrawlTime = .greatestFiniteMagnitude
+            FightArt.drawSettling(progress: progress, stage: stage, in: ctx)
+        }
+    }
+}

@@ -81,6 +81,8 @@ final class VisitCompanion {
         var leashedUntil: CFTimeInterval?
         /// 在对方家最后遇到了什么（回家时的提示用）
         var lastEvent: VisitEvent?
+        /// 在对方家打了一架：赢了没有（回家时的提示用；一趟只认一次）
+        var fightResult: Bool?
         /// 吃鱼多待了多久（和主人家一样封顶，超时跟着往后挪）
         var extraStay: CFTimeInterval = 0
         /// 收到过几条 happened、上一条什么时候：防止被刷屏
@@ -159,6 +161,8 @@ final class VisitCompanion {
         var queued: VisitEvent?
         /// 拴着
         var leash: VisitorLeash?
+        /// 身上的伤：来的时候就带着的（名片上写着），加上在这儿打输了落下的
+        var injuries: Set<FightInjury> = []
     }
 
     struct HomeReply {
@@ -175,6 +179,16 @@ final class VisitCompanion {
     var mailbox = VisitMailbox()
     /// 自家猫记仇记恩（在谁家挨过揍、吃过鱼）
     var memory = VisitMemory()
+    /// 正在打的那一架（主人家这边：自家猫和一只客人猫）
+    var fight: VisitFight?
+    /// 菜单里点了「打一架」：自家猫冲哪只客人猫去、什么时候点的
+    var fightRequest: (id: UUID, since: CFTimeInterval)?
+    /// 这几只客人猫这次来已经掷过「打不打」了（每次来只掷一次）
+    var fightRolled: Set<UUID> = []
+    /// 扭打时两只猫中间那团烟尘
+    var fightCloud: FightCloudWindow?
+    /// 调试用（`--fight-demo win|lose`）：定下谁赢
+    var forcedFightOutcome: Bool?
     /// 客人来了，自家猫什么时候去陪它玩、什么时候回座位
     var playdate = PlaydateClock()
     /// 连进来的连接：自己存着，断了才放手（只靠回调里的弱引用，函数一返回连接就被释放，消息全收不到）
@@ -309,6 +323,8 @@ extension VisitCompanion {
             }
         case .busy(let reason):
             tripEnded(notice: VisitBusyReason.notice(reason, host: current.hostName))
+        case .fought(let won, let injuries):
+            guestFought(won: won, injuries: injuries ?? [])
         case .happened(let event, let seconds):
             guestHappened(event, seconds: seconds)
         case .read:
@@ -325,7 +341,9 @@ extension VisitCompanion {
                 return
             }
             let notice: String
-            if let event = current.lastEvent {
+            if let won = current.fightResult {
+                notice = fightHomecoming(won: won, host: current.hostName)
+            } else if let event = current.lastEvent {
                 notice = VisitEvent.homecoming(after: event, host: current.hostName)
             } else {
                 notice = "🏠 从「\(current.hostName)」家串门回来啦"
@@ -418,6 +436,8 @@ extension VisitCompanion {
         var visitor = Visitor(link: link, profile: profile, edge: Bool.random() ? .left : .right,
                               arrived: CACurrentMediaTime(), window: window, roam: roam, letter: cleanedLetter,
                               noteStyle: effectiveStyle, version: version)
+        // 名片上写着的伤：来的时候就带着
+        visitor.injuries = Set((profile.injuries ?? []).compactMap(FightInjury.init(rawValue:)))
         if let cleanedLetter {
             mailbox.receive(from: profile.displayName, text: cleanedLetter, at: Date())
             if effectiveStyle == .envelope {
@@ -566,6 +586,7 @@ extension VisitCompanion {
             onVisitorGone?(gone.id.uuidString)
         }
         visitors.removeAll()
+        endFight()
         replyingToVisitorID = nil
         dismissHomeReply()
     }

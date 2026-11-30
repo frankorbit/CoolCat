@@ -51,6 +51,13 @@ if let idx = CommandLine.arguments.firstIndex(of: "--render-siamese-preview"),
     exit(0)
 }
 
+// 打架效果图（调试用）
+if let idx = CommandLine.arguments.firstIndex(of: "--render-fight-preview"),
+   idx + 1 < CommandLine.arguments.count {
+    FightPreview.render(toDirectory: CommandLine.arguments[idx + 1])
+    exit(0)
+}
+
 // 全屏带话的样子：不开窗口直接画成一张图
 if let idx = CommandLine.arguments.firstIndex(of: "--render-note-overlay"),
    idx + 1 < CommandLine.arguments.count {

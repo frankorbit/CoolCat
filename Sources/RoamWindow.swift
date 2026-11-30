@@ -67,6 +67,8 @@ struct VisitorDecor {
     var musicBeat: CGFloat? = nil
     var musicNotes = false
     var headphones = false
+    /// 身上还没好的伤（打架打输了）
+    var injuries: Set<FightInjury> = []
 }
 
 extension RoamWindow {
@@ -74,7 +76,8 @@ extension RoamWindow {
     func show(_ roam: RoamDirector, as profile: CatProfile, petScale: CGFloat, time: CGFloat,
               decor: VisitorDecor = VisitorDecor()) {
         let window = self
-        guard !roam.isHome else {
+        // 跳出屏幕回家了、扭打时整只裹在烟尘里：不画
+        guard !roam.isHome, decor.look?.hidden != true else {
             if window.isVisible { window.orderOut(nil) }
             return
         }
@@ -104,6 +107,7 @@ extension RoamWindow {
             musicNotes: decor.musicNotes, headphones: decor.headphones
         )
         if let look { pose.apply(look) }
+        pose.injuries = decor.injuries
         window.walkerView.pose = pose
         // 被拴着、在演反应时不在屏幕边，不用裁
         let clip = look == nil ? Self.visitorClip(for: roam, frame: window.frame, petScale: petScale) : nil

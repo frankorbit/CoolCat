@@ -67,6 +67,8 @@ extension ShowcaseArt {
         var tag: String?
         var hint = false
         var effects: [VisitorEffect] = []
+        /// 画成哪只猫（nil = 来串门的阿橘）
+        var profile: CatProfile?
     }
 
     /// 用 App 里画客人猫的那个 RoamView 离屏画一只，再按脚底对齐贴进配图
@@ -78,7 +80,7 @@ extension ShowcaseArt {
                                          colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return }
         rep.size = NSSize(width: side, height: side)
         let view = RoamView(frame: NSRect(x: 0, y: 0, width: side, height: side))
-        view.visitor = guestProfile
+        view.visitor = look.profile ?? guestProfile
         view.nameTag = look.tag
         view.clickHint = look.hint
         view.effects = look.effects

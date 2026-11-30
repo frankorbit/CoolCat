@@ -823,7 +823,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                               snowState, knockState, roamScan.summary)
             appendRoamLog(line)
         }
-        for event in roam.update(dt: dt, world: world) {
+        // 自家猫正在和客人猫打架：漫游停下，原地打完
+        let hostFight = visits.hostFightLook(now: now)
+        for event in hostFight == nil ? roam.update(dt: dt, world: world) : [] {
             switch event {
             case .leftSeat:
                 physics.catAway = true
@@ -892,6 +894,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                  homeRect: home, homeScreen: homeScreen, scale: k, isPetVisible: isPetVisible)
             return
         }
+        // 扭打时整只裹进烟尘里
+        if hostFight?.hidden == true {
+            if roamWindow?.isVisible == true { roamWindow?.orderOut(nil) }
+            visits.stepHomeReply(dt: dt, roam: roam, roamWindow: roamWindow, roamScreen: screen,
+                                 homeRect: home, homeScreen: homeScreen, scale: k, isPetVisible: isPetVisible)
+            return
+        }
         let window: RoamWindow
         if let existing = roamWindow {
             window = existing
@@ -917,6 +926,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             focusLeft: roam.isFocusNapping ? focus.fractionLeft : nil,
             kickTime: roam.kickPose?.t ?? 0, kickAngle: roam.kickPose?.angle ?? 0
         )
+        // 打架打输了还没好的伤；打着架时照打架的样子画（对峙炸毛、结果冒星星或掉眼泪）
+        window.walkerView.pose.injuries = MyInjuries.shared.state.current(at: Date())
+        if let hostFight { window.walkerView.pose.apply(hostFight) }
+        window.walkerView.effects = hostFight?.effects ?? []
         // 屏幕边换算到画布坐标：走出屏幕、偷看时屏幕外的部分不画
         // 跨屏大跳的半空中（还在别的屏幕上）：不裁，整只猫飞过去
         let leapingAcross = roam.pose == .air && !screen.frame.contains(roam.pos)
@@ -1010,6 +1023,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         setupVisitDebugFlags()
     }
 
+    /// 打架的调试参数：演示一场架、给自家猫一身伤
+    private func setupFightDebugFlags() {
+        // `--fight-demo [win|lose]`（调试用）：来一只演示客人猫，4 秒后自家猫冲过去打一架（可以定好谁赢）
+        if let flag = CommandLine.arguments.firstIndex(of: "--fight-demo") {
+            let next = flag + 1 < CommandLine.arguments.count ? CommandLine.arguments[flag + 1] : ""
+            visits.forcedFightOutcome = next == "win" ? true : (next == "lose" ? false : nil)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.visits.demoVisitor() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in self?.visits.demoFight() }
+        }
+        // `--injured`（调试用）：自家猫带一身伤（看伤和一瘸一拐）
+        if CommandLine.arguments.contains("--injured") {
+            MyInjuries.shared.state.add([.headBandage, .blackEye, .limp, .bodyWound], at: Date())
+        }
+    }
+
     /// 串门的调试参数：演示客人、送信、逗猫、指定去谁家
     private func setupVisitDebugFlags() {
         // `--visit-demo`（调试用）：启动 2 秒后假装来了一只同事的猫（不走网络）
@@ -1029,6 +1057,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
             }
         }
+        setupFightDebugFlags()
         // `--letter-demo`（调试用）：启动 2 秒后假装「阿橘」带着一句话来了（不走网络）
         if CommandLine.arguments.contains("--letter-demo") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.visits.demoLetter() }
