@@ -2052,7 +2052,7 @@ enum CatRenderer {
     private static func headphonePalette(_ coat: CatCoatTheme, eyeTheme: EyeColorTheme) -> HeadphonePalette {
         switch coat {
         case .classicBlack:
-            return HeadphonePalette(shell: rgb(0xF4F1EA), shellShade: rgb(0xCFCAC0), cushion: rgb(0x3A3A40), accent: eyeTheme.primaryColor)
+            return HeadphonePalette(shell: rgb(0xF4F1EA), shellShade: rgb(0xCFCAC0), cushion: rgb(0x3A3A40), accent: pet?.eyeColor ?? eyeTheme.primaryColor)
         case .siamese:
             return HeadphonePalette(shell: rgb(0xF6B8C4), shellShade: rgb(0xD98A9C), cushion: rgb(0x4A3630), accent: rgb(0xFFF4E8))
         case .shorthair:
@@ -2084,89 +2084,111 @@ enum CatRenderer {
         let yawRad = physics.headYaw.value * 0.50
         let pitchRad = physics.headPitch.value * 0.36
         let pal = headphonePalette(coat, eyeTheme: eyeTheme)
+        let k = headSize
+        let headScale: CGFloat = (pet?.shape.headShape == .wedge) ? 1 : CGFloat(pet?.shape.headWidth ?? 1)
+        let cheekShiftX = physics.headYaw.value * 1.2 * k
 
         func proj(_ x: CGFloat, _ y: CGFloat, _ z: CGFloat) -> (pt: CGPoint, z: CGFloat) {
-            projectHead3D(x: x, y: y, z: z, yawRad: yawRad, pitchRad: pitchRad)
+            let p = projectHead3D(x: x, y: y, z: z, yawRad: yawRad, pitchRad: pitchRad)
+            return (CGPoint(x: p.pt.x + cheekShiftX, y: p.pt.y), p.z)
         }
 
-        // 头梁：x/y 平面上的半椭圆，略靠后（z=-4）；顶点 y=-30.5 压在头顶轮廓上，转头时不露缝
-        if layer == .front {
+        func cupState(sign: CGFloat) -> (cup: (pt: CGPoint, z: CGFloat), normalZ: CGFloat, isFar: Bool) {
+            let cup = proj(sign * 42.5 * headScale, -1.5, 0)
+            // 耳罩朝外的法线 (sign,0,0) 经 yaw 后的 z 分量 > 0 表示朝向观众
+            let normalZ = -sign * sin(yawRad)
+            let isFar = cup.z < -6 || normalZ < -0.28
+            return (cup, normalZ, isFar)
+        }
+
+        let leftState = cupState(sign: -1)
+        let rightState = cupState(sign: 1)
+
+        // 头梁：按左右耳罩前景/背景分段绘制，避免转头时远侧头梁截断在额头内部。
+        // 两侧端点 z=0 对齐耳罩，头顶略靠后（z=-3）压在头顶轮廓上。
+        func strokeBand(from startTheta: CGFloat, to endTheta: CGFloat) {
             let band = CGMutablePath()
             let steps = 18
             for i in 0...steps {
-                let theta = CGFloat.pi * CGFloat(i) / CGFloat(steps)
-                let pt = proj(-cos(theta) * 41.5, -9 - sin(theta) * 21.5, -4).pt
+                let t = CGFloat(i) / CGFloat(steps)
+                let theta = startTheta + (endTheta - startTheta) * t
+                let pt = proj(-cos(theta) * 41.5 * headScale, -9 - sin(theta) * 23.0, -3 * sin(theta)).pt
                 if i == 0 { band.move(to: pt) } else { band.addLine(to: pt) }
             }
             ctx.setLineCap(.round)
             ctx.setLineJoin(.round)
             ctx.setStrokeColor(pal.shellShade.cgColor)
-            ctx.setLineWidth(6.2)
+            ctx.setLineWidth(6.2 * k)
             ctx.addPath(band)
             ctx.strokePath()
             ctx.setStrokeColor(pal.shell.cgColor)
-            ctx.setLineWidth(4.4)
+            ctx.setLineWidth(4.4 * k)
             ctx.addPath(band)
             ctx.strokePath()
             // 头梁高光
             ctx.setStrokeColor(NSColor(calibratedWhite: 1, alpha: 0.45).cgColor)
-            ctx.setLineWidth(1.1)
+            ctx.setLineWidth(1.1 * k)
             ctx.saveGState()
-            ctx.translateBy(x: 0, y: -1.2)
+            ctx.translateBy(x: 0, y: -1.2 * k)
             ctx.addPath(band)
             ctx.strokePath()
             ctx.restoreGState()
         }
 
-        for sign: CGFloat in [-1, 1] {
-            let cup = proj(sign * 42.5, -1.5, 0)
-            // 耳罩朝外的法线 (sign,0,0) 经 yaw 后的 z 分量 > 0 表示朝向观众
-            let normalZ = -sign * sin(yawRad)
-            let isFar = cup.z < -6 || normalZ < -0.28
-            guard (layer == .back) == isFar else { continue }
+        if layer == .back {
+            if leftState.isFar { strokeBand(from: 0, to: .pi * 0.36) }
+            if rightState.isFar { strokeBand(from: .pi * 0.64, to: .pi) }
+        } else {
+            let startTheta: CGFloat = leftState.isFar ? .pi * 0.30 : 0
+            let endTheta: CGFloat = rightState.isFar ? .pi * 0.70 : .pi
+            strokeBand(from: startTheta, to: endTheta)
+        }
 
-            let faceOpen = max(0, normalZ) // 0 = 侧面看，1 = 正对外壳
-            let w: CGFloat = 12.5 + faceOpen * 9
-            let h: CGFloat = 25
+        for (sign, state) in [(-1 as CGFloat, leftState), (1 as CGFloat, rightState)] {
+            guard (layer == .back) == state.isFar else { continue }
+            let cup = state.cup
+            let faceOpen = max(0, state.normalZ) // 0 = 侧面看，1 = 正对外壳
+            let w: CGFloat = (12.5 + faceOpen * 9) * k
+            let h: CGFloat = 25 * k
             // 耳罩偏向头外侧，正对时向外再挪一点露出外壳
-            let cx = cup.pt.x + sign * (2.5 + faceOpen * 3)
+            let cx = cup.pt.x + sign * (2.5 + faceOpen * 3) * k
             let cy = cup.pt.y
 
             // 连接头梁的小滑块
-            let slider = proj(sign * 41.5, -11.5, -4).pt
+            let slider = proj(sign * 41.5 * headScale, -11.5, 0).pt
             ctx.setStrokeColor(pal.shellShade.cgColor)
-            ctx.setLineWidth(3.2)
+            ctx.setLineWidth(3.2 * k)
             ctx.setLineCap(.round)
             ctx.move(to: slider)
             ctx.addLine(to: CGPoint(x: cx, y: cy - h * 0.42))
             ctx.strokePath()
 
             // 内侧海绵垫（靠头的一侧）
-            let cushionRect = CGRect(x: cx - w * 0.5 - sign * 2.2, y: cy - h * 0.5 + 1, width: w, height: h - 2)
+            let cushionRect = CGRect(x: cx - w * 0.5 - sign * 2.2 * k, y: cy - h * 0.5 + 1 * k, width: w, height: h - 2 * k)
             ctx.setFillColor(pal.cushion.cgColor)
             ctx.fillEllipse(in: cushionRect)
 
             // 外壳
-            let shellRect = CGRect(x: cx - w * 0.5 + sign * 1.2, y: cy - h * 0.5, width: w, height: h)
+            let shellRect = CGRect(x: cx - w * 0.5 + sign * 1.2 * k, y: cy - h * 0.5, width: w, height: h)
             let shellPath = CGPath(roundedRect: shellRect, cornerWidth: w * 0.48, cornerHeight: h * 0.42, transform: nil)
             ctx.setFillColor(pal.shell.cgColor)
             ctx.addPath(shellPath)
             ctx.fillPath()
             ctx.setStrokeColor(pal.shellShade.cgColor)
-            ctx.setLineWidth(1.1)
+            ctx.setLineWidth(1.1 * k)
             ctx.addPath(shellPath)
             ctx.strokePath()
 
             // 外壳上的彩色圆标（跟着节拍微微闪烁）
             let pulse = physics.beatPulse * (physics.isListeningToMusicApp ? 1 : 0)
-            let dotR: CGFloat = 3.2 + faceOpen * 2.2 + pulse * 0.8
+            let dotR: CGFloat = (3.2 + faceOpen * 2.2 + pulse * 0.8) * k
             let dot = CGRect(x: shellRect.midX - dotR, y: shellRect.midY - dotR, width: dotR * 2, height: dotR * 2)
             ctx.setFillColor(pal.accent.withAlphaComponent(0.85 + pulse * 0.15).cgColor)
             ctx.fillEllipse(in: dot)
 
             // 外壳高光
             ctx.setStrokeColor(NSColor(calibratedWhite: 1, alpha: 0.5).cgColor)
-            ctx.setLineWidth(1.2)
+            ctx.setLineWidth(1.2 * k)
             ctx.addArc(center: CGPoint(x: shellRect.midX, y: shellRect.midY),
                        radius: min(w, h) * 0.34,
                        startAngle: .pi * 1.1, endAngle: .pi * 1.45, clockwise: false)
@@ -2177,34 +2199,34 @@ enum CatRenderer {
             if boom > 0.05 && sign < 0 {
                 let blink = 0.55 + 0.45 * abs(sin(physics.time * 3))
                 ctx.setFillColor(NSColor(calibratedRed: 1, green: 0.27, blue: 0.27, alpha: boom * blink).cgColor)
-                ctx.fillEllipse(in: CGRect(x: shellRect.midX - 1.8, y: shellRect.minY + 2, width: 3.6, height: 3.6))
+                ctx.fillEllipse(in: CGRect(x: shellRect.midX - 1.8 * k, y: shellRect.minY + 2 * k, width: 3.6 * k, height: 3.6 * k))
             }
         }
 
         // 麦克风杆：固定从左耳罩伸出，弹簧从下垂位置转到嘴边
         let boom = max(0, physics.boomMic.value)
         if layer == .front && boom > 0.02 {
-            let root = proj(-43, 3, 3).pt
-            let restTip = proj(-46, 30, 2).pt
+            let root = proj(-43 * headScale, 3, 3).pt
+            let restTip = proj(-46 * headScale, 30, 2).pt
             let liveTip = proj(-10, 14.5, 30).pt
             let tip = CGPoint(x: restTip.x + (liveTip.x - restTip.x) * boom, y: restTip.y + (liveTip.y - restTip.y) * boom)
-            let ctrl = CGPoint(x: (root.x + tip.x) * 0.5 - 4, y: max(root.y, tip.y) + 8 * boom)
+            let ctrl = CGPoint(x: (root.x + tip.x) * 0.5 - 4 * k, y: max(root.y, tip.y) + 8 * boom * k)
             ctx.setLineCap(.round)
             ctx.setStrokeColor(pal.shellShade.cgColor)
-            ctx.setLineWidth(2.6)
+            ctx.setLineWidth(2.6 * k)
             ctx.move(to: root)
             ctx.addQuadCurve(to: tip, control: ctrl)
             ctx.strokePath()
             ctx.setStrokeColor(pal.shell.cgColor)
-            ctx.setLineWidth(1.2)
+            ctx.setLineWidth(1.2 * k)
             ctx.move(to: root)
             ctx.addQuadCurve(to: tip, control: ctrl)
             ctx.strokePath()
             // 防喷海绵
             ctx.setFillColor(pal.cushion.cgColor)
-            ctx.fillEllipse(in: CGRect(x: tip.x - 4.2, y: tip.y - 3.4, width: 8.4, height: 6.8))
+            ctx.fillEllipse(in: CGRect(x: tip.x - 4.2 * k, y: tip.y - 3.4 * k, width: 8.4 * k, height: 6.8 * k))
             ctx.setFillColor(NSColor(calibratedWhite: 1, alpha: 0.22).cgColor)
-            ctx.fillEllipse(in: CGRect(x: tip.x - 2.6, y: tip.y - 2.6, width: 3, height: 2.2))
+            ctx.fillEllipse(in: CGRect(x: tip.x - 2.6 * k, y: tip.y - 2.6 * k, width: 3 * k, height: 2.2 * k))
         }
 
         ctx.restoreGState()
