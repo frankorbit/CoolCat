@@ -132,6 +132,8 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/SettingsWindow.swift"
     "$ROOT/Sources/ShowcaseArt.swift"
     "$ROOT/Sources/ShowcaseArtFocusKick.swift"
+    "$ROOT/Sources/ShowcaseArtVisits.swift"
+    "$ROOT/Sources/ShowcaseArtPranks.swift"
     "$ROOT/Sources/CatRenderer.swift"
     "$ROOT/Sources/CoatPatterns.swift"
     "$ROOT/Sources/OverlayWindow.swift"

@@ -152,6 +152,14 @@ enum ShowcaseArt {
         write(renderFocus(english: true), to: dir + "/focus.en.png")
         write(renderKick(english: false), to: dir + "/kick.png")
         write(renderKick(english: true), to: dir + "/kick.en.png")
+        write(renderVisit(english: false), to: dir + "/visit.png")
+        write(renderVisit(english: true), to: dir + "/visit.en.png")
+        write(renderNote(english: false), to: dir + "/note.png")
+        write(renderNote(english: true), to: dir + "/note.en.png")
+        write(renderPranks(english: false), to: dir + "/pranks.png")
+        write(renderPranks(english: true), to: dir + "/pranks.en.png")
+        write(renderCats(english: false), to: dir + "/cats.png")
+        write(renderCats(english: true), to: dir + "/cats.en.png")
     }
 
     // MARK: Knock Things Off
@@ -709,7 +717,7 @@ enum ShowcaseArt {
         ctx.setFillColor(rgb(0xFAFAFC).cgColor)
         ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
         text("CoolCat 特色功能", at: CGPoint(x: margin, y: 30), size: 30, weight: .heavy, color: rgb(0x1D1D24), in: ctx)
-        text("全部由 CoreGraphics 程序化绘制，弹簧物理驱动，13 只猫咪通用",
+        text("全部由 CoreGraphics 程序化绘制，弹簧物理驱动，\(4 + PetLibrary.builtIns.count) 只猫咪通用",
              at: CGPoint(x: margin + 268, y: 42), size: 14, weight: .regular, color: rgb(0x7A7D88), in: ctx)
 
         for (i, scene) in featureScenes.enumerated() {
@@ -787,8 +795,8 @@ enum ShowcaseArt {
         text("你打字它跟着按键，你听歌它戴上耳机跟着鼓点跳舞。", at: CGPoint(x: left, y: 280), size: 16, weight: .regular,
              color: NSColor(calibratedWhite: 1, alpha: 0.62), in: ctx)
 
-        let chips = ["🎧 鼓点跳舞", "🤖 Claude Code", "🐾 满屏漫游", "🎙 会议模式", "🌙 生活陪伴", "🪶 光标逗猫",
-                     "🐟 喂小鱼干", "💞 亲密度装扮", "⚙️ 设置面板"]
+        let chips = ["🎧 鼓点跳舞", "🤖 Claude Code", "🐾 满屏漫游", "🏠 同事串门", "✉️ 带话回话", "👟 踢飞文件",
+                     "🍅 番茄钟", "🎙 会议模式", "🪶 光标逗猫", "💞 亲密度装扮"]
         var cx = left, cy: CGFloat = 330
         for chip in chips {
             let font = NSFont.systemFont(ofSize: 14, weight: .semibold)
