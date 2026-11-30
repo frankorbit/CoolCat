@@ -195,6 +195,8 @@ enum VisitorLookPreview {
             let view = RoamView(frame: NSRect(x: 0, y: 0, width: side, height: side))
             view.visitor = profile
             view.nameTag = profile.displayName + (cell.leashed ? " · 拴着 9:32" : "")
+            // 第一格顺便看「能点了」的名字牌提示
+            view.clickHint = index == 0
             view.effects = look.effects
             var pose = CatRenderer.WalkerPose(pose: .stand, phase: 0, facing: 1, air: 0, time: cell.time,
                                               blink: false)

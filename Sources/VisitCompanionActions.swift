@@ -7,43 +7,51 @@ extension VisitCompanion {
     /// 点了一只客人猫：揍一拳、揪尾巴、喂小鱼干、拴起来 / 解开、让它带回话
     func showActions(forVisitorIn window: RoamWindow, event: NSEvent) {
         guard let visitor = visitors.first(where: { $0.window === window }) else { return }
-        let visitorID = visitor.id
         let menu = NSMenu()
         menu.autoenablesItems = false
         menu.addItem(VisitActionItem(title: "「\(visitor.profile.displayName)」", enabled: false) {})
         menu.addItem(.separator())
-        if visitor.leaving {
-            menu.addItem(VisitActionItem(title: "🏠 正要回家了", enabled: false) {})
-        } else if visitor.isCourier {
-            if let letter = visitor.letter {
-                menu.addItem(VisitActionItem(title: "✉️ \(letter)", enabled: false) {})
-            }
-            menu.addItem(VisitActionItem(title: "✉️ 正在送信，别打扰它", enabled: false) {})
-            menu.addItem(.separator())
-            menu.addItem(VisitActionItem(
-                title: visitor.reply == nil ? "💬 给它回句话…" : "💬 已经回过话啦",
-                enabled: visitor.reply == nil
-            ) { [weak self] in
-                self?.requestReply(visitorID: visitorID)
-            })
-        } else {
-            let free = visitor.reaction == nil && visitor.queued == nil
-            for action in [VisitEvent.hit, .bully, .feed] {
-                menu.addItem(VisitActionItem(title: action.menuTitle, enabled: free) { [weak self, weak window] in
-                    if let window { self?.perform(action, onVisitorIn: window) }
-                })
-            }
-            menu.addItem(.separator())
-            menu.addItem(leashItem(for: visitor, window: window, free: free))
-            menu.addItem(.separator())
-            menu.addItem(VisitActionItem(
-                title: visitor.reply == nil ? "💬 让它带句话回去…" : "💬 已经回过话啦",
-                enabled: visitor.reply == nil
-            ) { [weak self] in
-                self?.requestReply(visitorID: visitorID)
-            })
-        }
+        actionItems(for: visitor).forEach(menu.addItem)
         NSMenu.popUpContextMenu(menu, with: event, for: window.walkerView)
+    }
+
+    /// 菜单栏「🏠 串门」里每只客人猫的子菜单：和点它弹出来的一样，不用追着猫点
+    func actionMenu(forVisitorID visitorID: UUID) -> NSMenu? {
+        guard let visitor = visitors.first(where: { $0.id == visitorID }) else { return nil }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        actionItems(for: visitor).forEach(menu.addItem)
+        return menu
+    }
+
+    /// 能对这只客人猫做的事（菜单项都按 id / 窗口弱引用找猫，菜单开着时猫走了也不出错）
+    private func actionItems(for visitor: Visitor) -> [NSMenuItem] {
+        let visitorID = visitor.id
+        let window = visitor.window
+        let replyItem = VisitActionItem(
+            title: visitor.reply == nil ? (visitor.isCourier ? "💬 给它回句话…" : "💬 让它带句话回去…") : "💬 已经回过话啦",
+            enabled: visitor.reply == nil
+        ) { [weak self] in
+            self?.requestReply(visitorID: visitorID)
+        }
+        if visitor.leaving {
+            return [VisitActionItem(title: "🏠 正要回家了", enabled: false) {}]
+        }
+        if visitor.isCourier {
+            var items: [NSMenuItem] = []
+            if let letter = visitor.letter {
+                items.append(VisitActionItem(title: "✉️ \(letter)", enabled: false) {})
+            }
+            items.append(VisitActionItem(title: "✉️ 正在送信，别打扰它", enabled: false) {})
+            return items + [.separator(), replyItem]
+        }
+        let free = visitor.reaction == nil && visitor.queued == nil
+        let pranks: [NSMenuItem] = [VisitEvent.hit, .bully, .feed].map { action in
+            VisitActionItem(title: action.menuTitle, enabled: free) { [weak self, weak window] in
+                if let window { self?.perform(action, onVisitorIn: window) }
+            }
+        }
+        return pranks + [.separator(), leashItem(for: visitor, window: window, free: free), .separator(), replyItem]
     }
 
     private func leashItem(for visitor: Visitor, window: RoamWindow, free: Bool) -> NSMenuItem {

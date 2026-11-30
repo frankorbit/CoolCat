@@ -205,6 +205,12 @@ extension VisitCompanion {
             }
         }
 
+        // 鼠标停在它身上：原地坐好等你点（不追着玩、不乱跑；被揍、拴着、送信、要走了的不管）
+        if current.window.walkerView.isHovered && !current.leaving && !current.isCourier
+            && current.leash == nil && look == nil {
+            world.holdStill = true
+            world.playmate = nil
+        }
         let events = look == nil ? current.roam.update(dt: dt, world: world) : []
         current.speed = dt > 0 && look == nil ? (current.roam.pos.x - before.x) / dt : 0
         checkLetter(&current, keyIdle: home.keyIdle, now: now)

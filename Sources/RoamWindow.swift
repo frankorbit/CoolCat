@@ -120,6 +120,8 @@ extension RoamWindow {
         }
         let capture = view.hoverSince.map { now - $0 >= RoamView.hoverToClick } ?? false
         if window.ignoresMouseEvents == capture { window.ignoresMouseEvents = !capture }
+        // 能点了：名字牌变成橘色、写「点击逗它」，让你知道这一下点下去是点猫
+        view.clickHint = capture
         window.walkerView.needsDisplay = true
         if !window.isVisible { window.orderFrontRegardless() }
     }
@@ -151,6 +153,10 @@ final class RoamView: NSView {
     /// 鼠标从什么时候开始停在客人猫身上；停够 hoverToClick 才接鼠标
     var hoverSince: CFTimeInterval?
     static let hoverToClick: CFTimeInterval = 0.4
+    /// 鼠标停在客人猫身上（它会原地坐好等你点）
+    var isHovered: Bool { hoverSince != nil }
+    /// 现在点得到它：名字牌高亮提示
+    var clickHint = false
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) { onClick?(event) }
@@ -187,7 +193,8 @@ final class RoamView: NSView {
     /// 头顶上方一块半透明深色圆角牌，白字写名字；蜷着睡时头低，牌子跟着往下挪。不跟着朝向翻转
     private func drawNameTag(_ name: String, in ctx: CGContext) {
         let font = NSFont.systemFont(ofSize: 11, weight: .semibold)
-        let text = NSAttributedString(string: name, attributes: [.font: font, .foregroundColor: NSColor.white])
+        let label = clickHint ? "\(name) · 点击逗它" : name
+        let text = NSAttributedString(string: label, attributes: [.font: font, .foregroundColor: NSColor.white])
         let size = text.size()
         let width = size.width + 14
         let height = size.height + 5
@@ -197,10 +204,12 @@ final class RoamView: NSView {
         ctx.saveGState()
         let pill = CGPath(roundedRect: rect, cornerWidth: height / 2, cornerHeight: height / 2, transform: nil)
         ctx.addPath(pill)
-        ctx.setFillColor(NSColor(calibratedWhite: 0.1, alpha: 0.72).cgColor)
+        let hintFill = NSColor(calibratedRed: 0.93, green: 0.52, blue: 0.20, alpha: 0.95)
+        let fill = clickHint ? hintFill : NSColor(calibratedWhite: 0.1, alpha: 0.72)
+        ctx.setFillColor(fill.cgColor)
         ctx.fillPath()
         ctx.addPath(pill)
-        ctx.setStrokeColor(NSColor(calibratedWhite: 1, alpha: 0.35).cgColor)
+        ctx.setStrokeColor(NSColor(calibratedWhite: 1, alpha: clickHint ? 0.8 : 0.35).cgColor)
         ctx.setLineWidth(0.8)
         ctx.strokePath()
         ctx.restoreGState()

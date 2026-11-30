@@ -1159,12 +1159,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let activeVisitors = visits.activeVisitors
         if !activeVisitors.isEmpty {
             submenu.addItem(.separator())
+            // 在场的每只客人猫一个子菜单：揍、揪、喂、拴、带回话，和点它弹出来的一样
             for guest in activeVisitors {
-                add(
-                    guest.hasReplied ? "💬 已给「\(guest.name)」写好回话" : "💬 给「\(guest.name)」带句回话…",
-                    guest.hasReplied ? nil : #selector(replyToVisitorFromMenu(_:)),
-                    peer: guest.id
-                )
+                let entry = NSMenuItem(title: "🐱 逗逗「\(guest.name)」", action: nil, keyEquivalent: "")
+                entry.submenu = visits.actionMenu(forVisitorID: guest.id)
+                submenu.addItem(entry)
             }
         }
         let letters = visits.mailbox.letters
@@ -1195,14 +1194,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         visits.visit(peer)
-    }
-
-    @objc private func replyToVisitorFromMenu(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? UUID,
-              let info = visits.activeVisitors.first(where: { $0.id == id && !$0.hasReplied }) else {
-            return
-        }
-        presentVisitReply(for: info)
     }
 
     /// 菜单「踢飞文件…」：选文件，从屏幕顶上掉下来让小猫踢
