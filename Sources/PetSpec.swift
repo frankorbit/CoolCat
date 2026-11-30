@@ -393,7 +393,7 @@ final class PetLibrary {
         activeCache = nil
     }
 
-    private func writeSpec(_ spec: PetSpec, to url: URL) throws -> PetSpec {
+    private func writeSpec(_ spec: PetSpec, to url: URL) throws {
         let errors = spec.validate()
         if !errors.isEmpty {
             throw PetLibraryError.validationFailed(errors)
@@ -406,7 +406,6 @@ final class PetLibrary {
             var data = try encoder.encode(normalized)
             data.append(0x0A)
             try data.write(to: url, options: .atomic)
-            return normalized
         } catch {
             throw PetLibraryError.ioError(error.localizedDescription)
         }
@@ -417,18 +416,16 @@ final class PetLibrary {
         if isBuiltIn(id: spec.id) {
             throw PetLibraryError.reservedBuiltInID(spec.id)
         }
-        let normalized = spec.normalizedForStorage()
-        let url = customFileURL(id: normalized.id)
-        _ = try writeSpec(normalized, to: url)
+        let url = customFileURL(id: spec.id)
+        try writeSpec(spec, to: url)
         reloadCustomPets()
         return url
     }
 
     @discardableResult
     func saveBuiltInPet(_ spec: PetSpec, in directory: URL) throws -> URL {
-        let normalized = spec.normalizedForStorage()
-        let url = directory.appendingPathComponent("\(normalized.id).json")
-        _ = try writeSpec(normalized, to: url)
+        let url = directory.appendingPathComponent("\(spec.id).json")
+        try writeSpec(spec, to: url)
         return url
     }
 
