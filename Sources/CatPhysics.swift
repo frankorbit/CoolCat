@@ -159,9 +159,13 @@ final class CatSettings {
     var autoVisitRandomNote: Bool {
         didSet { UserDefaults.standard.set(autoVisitRandomNote, forKey: "CoolCat.AutoVisitRandomNote") }
     }
-    /// 同事的猫带话来时整块屏幕铺开一张大信纸（默认开）；关掉就是猫在窗口顶上举小牌子
-    var visitNoteFullScreen: Bool {
-        didSet { UserDefaults.standard.set(visitNoteFullScreen, forKey: "CoolCat.VisitNoteFullScreen") }
+    /// 关门模式：打开后不让同事的猫来串门，对方菜单里显示「关门了」
+    var visitClosedDoor: Bool {
+        didSet { UserDefaults.standard.set(visitClosedDoor, forKey: "CoolCat.VisitClosedDoor") }
+    }
+    /// 收到普通带话时的默认展示样式（对方未指定或老版本带话时使用）
+    var visitNoteDefaultStyle: VisitNoteStyle {
+        didSet { UserDefaults.standard.set(visitNoteDefaultStyle.rawValue, forKey: "CoolCat.VisitNoteDefaultStyle") }
     }
     /// 亲密度解锁的装扮
     var accessory: CatAccessory {
@@ -269,7 +273,8 @@ final class CatSettings {
         visits = d.object(forKey: "CoolCat.Visits") as? Bool ?? true
         visitNotes = d.stringArray(forKey: "CoolCat.VisitNotes") ?? VisitLetter.defaultPresets
         autoVisitRandomNote = d.object(forKey: "CoolCat.AutoVisitRandomNote") as? Bool ?? false
-        visitNoteFullScreen = d.object(forKey: "CoolCat.VisitNoteFullScreen") as? Bool ?? true
+        visitClosedDoor = d.object(forKey: "CoolCat.VisitClosedDoor") as? Bool ?? false
+        visitNoteDefaultStyle = d.string(forKey: "CoolCat.VisitNoteDefaultStyle").flatMap(VisitNoteStyle.init(rawValue:)) ?? .envelope
         roaming = d.object(forKey: "CoolCat.Roaming") as? Bool ?? true
         lifeMorning = d.object(forKey: "CoolCat.LifeMorning") as? Bool ?? true
         lifeBattery = d.object(forKey: "CoolCat.LifeBattery") as? Bool ?? true

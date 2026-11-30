@@ -4,18 +4,18 @@ import SwiftUI
 // MARK: - Compose Mode
 
 enum VisitComposeMode {
-    case visit(peerID: String, peerName: String)
+    case note(peerID: String, peerName: String, initialStyle: VisitNoteStyle = .envelope)
     case reply(visitorID: UUID, guestName: String, incomingNote: String?)
 }
 
 // MARK: - Controller
 
-/// 手动串门或给来串门的猫回话时弹出的轻量悬浮输入框
+/// 给同事带话或给来串门的猫回话时弹出的轻量悬浮输入框
 final class VisitComposeController: NSObject, NSWindowDelegate {
     private var panel: NSPanel?
     private var onCloseCallback: (() -> Void)?
 
-    func present(mode: VisitComposeMode, onSubmit: @escaping (String?) -> Void, onClose: (() -> Void)? = nil) {
+    func present(mode: VisitComposeMode, onSubmit: @escaping (String, VisitNoteStyle) -> Void, onClose: (() -> Void)? = nil) {
         finishCloseCallback()
         onCloseCallback = onClose
 
@@ -24,7 +24,7 @@ final class VisitComposeController: NSObject, NSWindowDelegate {
             hostPanel = existing
         } else {
             let created = NSPanel(
-                contentRect: NSRect(x: 0, y: 0, width: 380, height: 240),
+                contentRect: NSRect(x: 0, y: 0, width: 396, height: 260),
                 styleMask: [.titled, .closable, .fullSizeContentView],
                 backing: .buffered,
                 defer: false
@@ -41,8 +41,8 @@ final class VisitComposeController: NSObject, NSWindowDelegate {
 
         let view = VisitComposeView(
             mode: mode,
-            onSubmit: { [weak self] text in
-                self?.closeAndNotify(after: { onSubmit(text) })
+            onSubmit: { [weak self] text, style in
+                self?.closeAndNotify(after: { onSubmit(text, style) })
             },
             onCancel: { [weak self] in
                 self?.dismiss()
@@ -51,7 +51,7 @@ final class VisitComposeController: NSObject, NSWindowDelegate {
         let hosting = NSHostingView(rootView: view)
         hostPanel.contentView = hosting
         let fit = hosting.fittingSize
-        hostPanel.setContentSize(NSSize(width: 380, height: max(210, fit.height)))
+        hostPanel.setContentSize(NSSize(width: 396, height: max(220, fit.height)))
 
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
         if let visible = screen?.visibleFrame {
@@ -95,11 +95,23 @@ final class VisitComposeController: NSObject, NSWindowDelegate {
 
 private struct VisitComposeView: View {
     let mode: VisitComposeMode
-    let onSubmit: (String?) -> Void
+    let onSubmit: (String, VisitNoteStyle) -> Void
     let onCancel: () -> Void
 
     @State private var text = ""
     @State private var focusTrigger = 1
+    @State private var selectedStyle: VisitNoteStyle
+
+    init(mode: VisitComposeMode, onSubmit: @escaping (String, VisitNoteStyle) -> Void, onCancel: @escaping () -> Void) {
+        self.mode = mode
+        self.onSubmit = onSubmit
+        self.onCancel = onCancel
+        if case .note(_, _, let initialStyle) = mode {
+            _selectedStyle = State(initialValue: initialStyle)
+        } else {
+            _selectedStyle = State(initialValue: .envelope)
+        }
+    }
 
     private var presets: [String] { CatSettings.shared.visitNotes }
 
@@ -114,23 +126,33 @@ private struct VisitComposeView: View {
 
     private var primaryTitle: String {
         switch mode {
-        case .visit: return cleanedText == nil ? "直接出发" : "带话出发"
-        case .reply: return "让它带回去"
+        case .note:
+            switch selectedStyle {
+            case .envelope: return "💌 带话出发"
+            case .fullScreen: return "📜 送大信纸"
+            case .urgent: return "🚨 加急出发"
+            }
+        case .reply:
+            return "让它带回去"
         }
     }
 
     private var primaryDisabled: Bool {
-        isReplyMode && cleanedText == nil
+        cleanedText == nil
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             headerSection
 
+            if !isReplyMode {
+                stylePickerSection
+            }
+
             VStack(alignment: .trailing, spacing: 4) {
                 AutoFocusTextField(
                     text: $text,
-                    placeholder: isReplyMode ? "写一句让小猫带回去的话…" : "想带去的一句话（留空可直接出发）",
+                    placeholder: isReplyMode ? "写一句让小猫带回去的话…" : "写一句让小猫带过去的话（最多 \(VisitLetter.maxLength) 字）",
                     focusTrigger: focusTrigger,
                     onSubmit: submitIfAllowed,
                     onCancel: onCancel
@@ -156,19 +178,19 @@ private struct VisitComposeView: View {
         .padding(.horizontal, 18)
         .padding(.top, 26)
         .padding(.bottom, 16)
-        .frame(width: 380)
+        .frame(width: 396)
     }
 
     @ViewBuilder
     private var headerSection: some View {
         switch mode {
-        case .visit(_, let peerName):
+        case .note(_, let peerName, _):
             VStack(alignment: .leading, spacing: 3) {
-                Text("让「\(CatProfile.mine.displayName)」去「\(peerName)」家串门")
+                Text("让「\(CatProfile.mine.displayName)」给「\(peerName)」带话")
                     .font(.system(size: 13.5, weight: .semibold))
-                Text("写一句话（最多 \(VisitLetter.maxLength) 个字），小猫叼着送过去，在对方窗口上举牌展示")
+                Text(styleDescription)
                     .font(.system(size: 11.5))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(selectedStyle == .urgent ? Color(red: 0.85, green: 0.22, blue: 0.19) : .secondary)
             }
         case .reply(_, let guestName, let incomingNote):
             VStack(alignment: .leading, spacing: 6) {
@@ -185,6 +207,46 @@ private struct VisitComposeView: View {
                             RoundedRectangle(cornerRadius: 7, style: .continuous)
                                 .fill(Color.primary.opacity(0.06))
                         )
+                }
+            }
+        }
+    }
+
+    private var styleDescription: String {
+        switch selectedStyle {
+        case .envelope: return "小猫叼着信封送过去，在对方头顶自动翻盖拆开展示"
+        case .fullScreen: return "小猫跑过去坐下，在对方屏幕上铺开一张大信纸展示"
+        case .urgent: return "🚨 在对方屏幕上连续弹出大片加急气泡占满屏幕，直到对方点收起或回话"
+        }
+    }
+
+    private var stylePickerSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("带话样式")
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundColor(.secondary)
+            HStack(spacing: 6) {
+                ForEach(VisitNoteStyle.allCases, id: \.self) { style in
+                    let active = selectedStyle == style
+                    let tint = style == .urgent ? Color(red: 0.85, green: 0.22, blue: 0.19) : Color.accentColor
+                    Button(action: { selectedStyle = style }) {
+                        Text(style.title)
+                            .font(.system(size: 11.5, weight: active ? .semibold : .regular))
+                            .lineLimit(1)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .frame(maxWidth: .infinity)
+                            .background(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(active ? tint.opacity(0.18) : Color.primary.opacity(0.06))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .stroke(active ? tint.opacity(0.75) : Color.clear, lineWidth: 1)
+                            )
+                            .foregroundColor(active ? tint : .primary)
+                    }
+                    .buttonStyle(PlainButtonStyle())
                 }
             }
         }
@@ -253,8 +315,8 @@ private struct VisitComposeView: View {
     }
 
     private func submitIfAllowed() {
-        guard !primaryDisabled else { return }
-        onSubmit(cleanedText)
+        guard let cleanedText else { return }
+        onSubmit(cleanedText, selectedStyle)
     }
 }
 

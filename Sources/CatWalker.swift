@@ -54,6 +54,8 @@ extension CatRenderer {
         /// 踢文件：开始了多久（秒）、往多高踢（弧度）
         var kickTime: CGFloat = 0
         var kickAngle: CGFloat = 0
+        /// 吃小鱼干的进度（nil = 没在吃）
+        var feedAge: CGFloat? = nil
         /// 被摸头时的开心程度 0...1
         var petting: CGFloat = 0
         /// 听歌跟拍摇摆的相位（nil = 没在跳）
@@ -213,7 +215,10 @@ extension CatRenderer {
             // 从头顶前上方飘出来，躲开耳朵
             drawSleepZs(in: ctx, from: CGPoint(x: x + pose.facing * 18, y: head.y - 44), facing: pose.facing, time: pose.time)
         }
-        // 被摸爱心、听歌音符都不跟着朝向翻转
+        // 小鱼干、碎渣、被摸爱心、听歌音符都不跟着朝向翻转
+        if let feedAge = pose.feedAge, pose.pose != .climb, pose.pose != .peek {
+            drawVisitorFishOverlay(in: ctx, pose: pose, age: feedAge)
+        }
         if pose.petting > 0.05, pose.pose != .climb, pose.pose != .peek {
             drawVisitorPetHearts(in: ctx, pose: pose)
         }
@@ -937,6 +942,7 @@ extension CatRenderer {
     ///   - fuse: 头要和哪些身体部件融为一体（在 fuseCTM 那个坐标系下）：头的轮廓线不画在它们上面
     private static func drawWalkerHead(in ctx: CGContext, center: CGPoint, pose: WalkerPose, pal: WalkerPalette, lookDown: Bool,
                                        earPin: CGFloat = 0, squint: Bool = false, yaw: CGFloat = 1,
+                                       chewOpen: CGFloat = 0,
                                        fuse: [CGPath] = [], fuseCTM: CGAffineTransform = .identity) {
         let s = max(-1, min(1, yaw))
         let a = abs(s)
@@ -1151,6 +1157,16 @@ extension CatRenderer {
         ctx.addQuadCurve(to: CGPoint(x: nose.x, y: r * 0.29), control: CGPoint(x: nose.x - mouthL * 0.5, y: r * 0.42))
         ctx.addQuadCurve(to: CGPoint(x: nose.x + mouthR, y: r * 0.36), control: CGPoint(x: nose.x + mouthR * 0.5, y: r * 0.42))
         ctx.strokePath()
+        if chewOpen > 0.12 {
+            let mw = r * (0.14 + 0.06 * chewOpen)
+            let mh = r * (0.07 + 0.10 * chewOpen)
+            let mRect = CGRect(x: nose.x - mw / 2, y: r * 0.36, width: mw, height: mh)
+            ctx.setFillColor(rgb(0xE87A8E).cgColor)
+            ctx.fillEllipse(in: mRect)
+            ctx.setStrokeColor(lineColor.cgColor)
+            ctx.setLineWidth(0.9)
+            ctx.strokeEllipse(in: mRect)
+        }
         if pal.cute {
             ctx.setFillColor(rgb(0xF58C9E, 0.32).cgColor)
             let lw = (6.35 + 0.85 * s) * f
@@ -1724,13 +1740,20 @@ extension CatRenderer {
             drawToeLines(for: nearLeg.paw)
         }
 
-        // 5. 项圈 / 围巾 + 头：在胸口上方，偶尔歪一下（听歌、被摸时跟着动）
+        // 5. 项圈 / 围巾 + 头：在胸口上方，偶尔歪一下（吃鱼、听歌、被摸时跟着动）
+        let chewWave: CGFloat = {
+            guard let age = pose.feedAge, age >= 0.45, age < 2.75 else { return 0 }
+            return sin((age - 0.45) * 14)
+        }()
+        let chewBob = abs(chewWave) * 2.5
+        let chewTilt = chewWave * 0.055
+        let chewOpen = max(0, chewWave)
         let danceBob = pose.pose == .sit ? (pose.musicBeat.map { abs(sin($0)) * 2.4 } ?? 0) : 0
         let danceTilt = pose.pose == .sit ? (pose.musicBeat.map { sin($0) * 0.14 } ?? 0) : 0
         let petTilt = pose.petting > 0.05 ? sin(pose.time * 7) * 0.08 * pose.petting : 0
-        let happySquint = pose.petting > 0.1
-        let tilt = sin(pose.time * 0.7) * 0.055 + danceTilt + petTilt
-        let headY = feet.y - 80 + breathe - danceBob
+        let happySquint = pose.petting > 0.1 || (pose.feedAge.map { $0 >= 0.85 && $0 < 3.45 } ?? false)
+        let tilt = sin(pose.time * 0.7) * 0.055 + danceTilt + petTilt + chewTilt
+        let headY = feet.y - 80 + breathe + chewBob - danceBob
         let headR = walkerHeadRadius()
         let chinY = headY + headR * 0.94
         let neckBack = CGPoint(x: feet.x - 15 * wk, y: chinY - 2.5)
@@ -1745,8 +1768,8 @@ extension CatRenderer {
         ctx.saveGState()
         ctx.translateBy(x: feet.x + 2, y: headY)
         ctx.rotate(by: tilt)
-        drawWalkerHead(in: ctx, center: .zero, pose: pose, pal: pal, lookDown: false,
-                       squint: happySquint, yaw: headYaw, fuse: [bodyPath], fuseCTM: bodyCTM)
+        drawWalkerHead(in: ctx, center: .zero, pose: pose, pal: pal, lookDown: pose.feedAge != nil,
+                       squint: happySquint, yaw: headYaw, chewOpen: chewOpen, fuse: [bodyPath], fuseCTM: bodyCTM)
         ctx.restoreGState()
     }
 
@@ -2159,6 +2182,50 @@ extension CatRenderer {
             ctx.fillEllipse(in: cupRect.insetBy(dx: r * 0.09, dy: r * 0.11))
         }
         ctx.restoreGState()
+    }
+
+    /// 客人猫吃小鱼干：小鱼干从上方掉进胸前，分三口啃完 + 碎渣 + 满足爱心
+    private static func drawVisitorFishOverlay(in ctx: CGContext, pose: WalkerPose, age: CGFloat) {
+        let localHoldX = walkerFeet.x + 26
+        let holdX = pose.facing < 0 ? walkerCanvas.width - localHoldX : localHoldX
+        let holdY = walkerFeet.y - 54
+        let fall: CGFloat = 0.45
+        let fishY: CGFloat
+        if age < fall {
+            let t = age / fall, c: CGFloat = 1.6
+            let e = 1 + (c + 1) * pow(t - 1, 3) + c * pow(t - 1, 2)
+            fishY = 26 + (holdY - 26) * e
+        } else {
+            fishY = holdY
+        }
+        let bites: Int = age >= 2.65 ? 3 : (age >= 1.95 ? 2 : (age >= 1.25 ? 1 : 0))
+        drawFish(in: ctx, at: CGPoint(x: holdX, y: fishY), bites: bites, scale: 0.92,
+                 angle: pose.facing < 0 ? 0.12 : -0.12, flipX: pose.facing < 0)
+
+        for (biteIndex, biteTime) in ([1.25, 1.95, 2.65] as [CGFloat]).enumerated() {
+            let dt = age - biteTime
+            guard dt >= 0, dt < 0.45 else { continue }
+            let alpha = max(0, 1 - dt / 0.45)
+            ctx.saveGState()
+            ctx.setFillColor(rgb(0xF6C358, alpha).cgColor)
+            for j in 0..<4 {
+                let seed = CGFloat(biteIndex * 4 + j)
+                let vx = cos(seed * 2.1) * 26
+                let vy = -16 + sin(seed * 1.7) * 10
+                let px = holdX + vx * dt
+                let py = holdY + vy * dt + 180 * dt * dt
+                ctx.fillEllipse(in: CGRect(x: px - 1.8, y: py - 1.8, width: 3.6, height: 3.6))
+            }
+            ctx.restoreGState()
+        }
+
+        let total = CGFloat(VisitorReaction.duration(of: .feed))
+        if age >= 2.70, age < total {
+            let p = (age - 2.70) / max(0.1, total - 2.70)
+            let alpha = sin(min(1, p) * .pi)
+            let headX = walkerFeet.x + pose.facing * 24
+            drawSmallHeart(in: ctx, at: CGPoint(x: headX, y: 76 - p * 18), size: 9, alpha: alpha)
+        }
     }
 
     /// 悬停撸客猫时从头顶飘起的爱心

@@ -24,6 +24,7 @@ extension CatRenderer.WalkerPose {
         hunting = false
         tap = 0
         signLines = []
+        feedAge = look.feedAge
     }
 }
 
@@ -53,8 +54,6 @@ extension RoamView {
             case .anger(let progress) where front:
                 let bob = sin(progress * .pi * 6) * 1.5
                 drawEmoji("💢", size: 17, center: CGPoint(x: headPoint.x + pose.facing * 26, y: headPoint.y - 40 + bob))
-            case .fish(let progress) where front:
-                drawFish(in: ctx, progress: progress)
             default:
                 break
             }
@@ -104,31 +103,6 @@ extension RoamView {
             let angle = progress * .pi * 5 + CGFloat(index) * 2 * .pi / 3
             let point = CGPoint(x: center.x + cos(angle) * 20, y: center.y + sin(angle) * 6)
             drawEmoji("⭐️", size: 10 + sin(angle) * 2, center: point, alpha: fade)
-        }
-    }
-
-    /// 嘴边的小鱼干：一口一口变短（从头那边裁掉），吃完冒个小心心往上飘
-    private func drawFish(in ctx: CGContext, progress: CGFloat) {
-        let mouth = CGPoint(x: headPoint.x + pose.facing * 20, y: headPoint.y + 18)
-        let eaten = min(1, progress / 0.8)
-        if eaten < 1 {
-            let size: CGFloat = 18
-            let rect = CGRect(x: mouth.x - size / 2, y: mouth.y - size / 2, width: size, height: size)
-            ctx.saveGState()
-            // 鱼头朝猫嘴：🐟 默认朝左，猫朝左时翻过来
-            ctx.translateBy(x: mouth.x, y: 0)
-            ctx.scaleBy(x: pose.facing < 0 ? -1 : 1, y: 1)
-            ctx.translateBy(x: -mouth.x, y: 0)
-            // 吃掉的部分（靠猫嘴那一头）不画
-            let left = rect.width * eaten
-            ctx.clip(to: CGRect(x: rect.minX + left, y: rect.minY, width: rect.width - left, height: rect.height))
-            drawEmoji("🐟", size: size * 0.9, center: mouth)
-            ctx.restoreGState()
-        }
-        if progress > 0.75 {
-            let rise = (progress - 0.75) / 0.25
-            let heart = CGPoint(x: headPoint.x, y: headPoint.y - 30 - rise * 18)
-            drawEmoji("❤️", size: 11, center: heart, alpha: 1 - rise * 0.6)
         }
     }
 

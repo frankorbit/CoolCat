@@ -72,25 +72,25 @@ struct CatProfile: Codable, Equatable {
 
 /// 串门时两边来回发的消息。客人（guest）是出门的那只猫的主人，主人家（host）是被串门的那台电脑：
 ///
-///     客人 → knock（我想来串门，这是我的名片、我说的是第几版协议；送信时还带着一封信）
+///     客人 → knock（我想来串门，这是我的名片、我说的是第几版协议；带话时附上 letter）
 ///     主人家 → welcome（来吧）/ busy（不方便：开会、客人太多、猫藏起来了……reason 里写着）
 ///     客人的猫走出自家屏幕 → enter（我出门了）→ 主人家屏幕边跳进来一只猫
 ///     客人家有急事 → recall（快回来）→ 主人家的客人猫跑出屏幕
-///     送信：主人看到信了 → read（主人家发给客人：信看到了）
+///     带话：主人看到气泡了 → read（主人家发给客人：拆开带话啦）
 ///     主人家揍 / 揪尾巴 / 喂鱼 / 拴住 / 解开了客人猫 → happened（告诉客人：你家猫在这边遇到了什么）
-///     客人猫离开主人家屏幕 → bye（它走了）→ 客人家的猫从屏幕边走回来
+///     客人猫离开主人家屏幕 → bye（它走了，可选带上主人家回话 reply）→ 客人家的猫从屏幕边走回来
 ///
 /// 兼容规则：只加不删。新加的关联值一律可选（旧版本发来的消息里没有它，解出来是 nil；旧版本收到多出来的字段直接忽略），
 /// 新加的消息类型旧版本解不开会丢掉，所以新流程要在对方的版本号够了时才用
 enum VisitMessage: Codable, Equatable {
-    /// letter：送信时带的那句话（第 2 版起）；第 1 版的主人家收到会当普通串门，所以只给第 2 版以上的同事送信
-    case knock(profile: CatProfile, version: Int? = nil, letter: String? = nil)
+    /// letter：带话时附上的一句话（第 2 版起）；style：展示样式（信封 / 全屏 / 加急，第 3 版起可选）
+    case knock(profile: CatProfile, version: Int? = nil, letter: String? = nil, style: String? = nil)
     case welcome
     /// reason：VisitBusyReason 的原始值；不认识的原因当作「不方便」
     case busy(reason: String? = nil)
     case enter
     case recall
-    /// 主人看到信了（第 2 版起，只发给送信的客人）
+    /// 主人看到 / 拆开带话了（第 2 版起）
     case read
     /// 主人家对客人猫做了什么（第 3 版起，只发给第 3 版以上的客人）：event 是 VisitEvent 的原始值，
     /// seconds 是拴多久（只有拴起来时有）。不认识的 event 直接忽略
@@ -130,6 +130,8 @@ enum VisitBusyReason: String {
     case hidden
     /// 主人关了串门
     case off
+    /// 主人开启了关门模式
+    case closed
 
     /// 客人这边冒的气泡
     func notice(host: String) -> String {
@@ -138,6 +140,7 @@ enum VisitBusyReason: String {
         case .full: return "「\(host)」家客人太多了，下次再去"
         case .hidden: return "「\(host)」的猫藏起来了，下次再去"
         case .off: return "「\(host)」关了串门"
+        case .closed: return "🚪 「\(host)」关门了，下次再去"
         }
     }
 
@@ -162,6 +165,7 @@ enum VisitService {
     /// TXT 记录里的键：这只猫顶在头上的名字、这次启动的编号（认出自己，不去串自己的门）
     static let nameKey = "name"
     static let idKey = "id"
+    static let closedKey = "closed"
 }
 
 // MARK: - Playdate
@@ -239,9 +243,7 @@ struct PlaydateClock {
 struct VisitHostCat {
     var cat: (pos: CGPoint, surfaceID: Int)?
     var playmate: RoamPlaymate?
-    /// 送信的猫去哪儿举牌：你最前面那扇窗口顶上（或它正下方的屏幕底边）
-    var letterSpot: RoamSignTarget?
-    /// 你多久没打字了：举着信的时候你一打字就算看到了
+    /// 你多久没打字了：泡泡展开一会儿后你一打字就算看到了
     var keyIdle: Double = 1000
 }
 
@@ -269,11 +271,36 @@ enum VisitGreeting {
 
 // MARK: - Letters
 
-/// 小猫送的信：一句话，举在牌子上给同事看
+/// 收到带话时的展示样式（发送方可选，接收方也可设置普通带话默认样式）
+enum VisitNoteStyle: String, CaseIterable, Codable, Equatable {
+    /// 客人猫头顶自动翻盖拆开的信封气泡
+    case envelope
+    /// 铺满屏幕的暖色大信纸卡片
+    case fullScreen
+    /// 加急连弹：陆续弹出大片加急气泡占满屏幕一大截
+    case urgent
+
+    var title: String {
+        switch self {
+        case .envelope: return "💌 信封气泡"
+        case .fullScreen: return "📜 全屏大信纸"
+        case .urgent: return "🚨 加急连弹"
+        }
+    }
+
+    var shortTitle: String {
+        switch self {
+        case .envelope: return "信封气泡"
+        case .fullScreen: return "全屏信纸"
+        case .urgent: return "加急连弹"
+        }
+    }
+}
+
+/// 串门时带的一句话 / 主人家的回话，在猫头顶拆开信封气泡或全屏 / 加急展示
 enum VisitLetter {
-    /// 最多几个字：牌子上两行，每行 12 个字
-    static let maxLength = 24
-    static let lineLength = 12
+    /// 单条带话最长字符数（保证小气泡一眼能看完）
+    static let maxLength = 40
     /// 默认快速带话 / 回话短语
     static let defaultPresets: [String] = [
         "来摸鱼啦～",
@@ -296,53 +323,24 @@ enum VisitLetter {
         let text = clean(raw)
         return text.isEmpty ? nil : text
     }
-
-    /// 举牌：第一行谁的信，后面两行是信（按字数折行）
-    static func signLines(from sender: String, text: String) -> [String] {
-        let body = clean(text)
-        // 名字最长 12 个字，加上「✉️ 「」的信」第一行会比牌子宽：超过 8 个字截成 7 个字 + …
-        let who = sender.count > 8 ? sender.prefix(7) + "…" : Substring(sender)
-        var lines = ["✉️ 「\(who)」的信"]
-        var rest = Substring(body)
-        while !rest.isEmpty && lines.count < 3 {
-            lines.append(String(rest.prefix(lineLength)))
-            rest = rest.dropFirst(lineLength)
-        }
-        return lines
-    }
 }
 
 // MARK: - Mailbox
 
-/// 收到的信：送信的猫举着牌你看到了，或者你不在、没看到（放进信箱，等你回来提醒你）。
-/// 只在内存里，CoolCat 退出就清空
+/// 最近收到的带话与回话记录（防错过），只在内存里，CoolCat 退出就清空
 struct VisitMailbox {
     struct Letter: Equatable {
         let from: String
         let text: String
         let date: Date
-        var read: Bool
     }
 
     /// 最近的在前面
     private(set) var letters: [Letter] = []
     static let capacity = 10
 
-    var unread: [Letter] { letters.filter { !$0.read } }
-
-    mutating func receive(from sender: String, text: String, at date: Date, read: Bool) {
-        letters.insert(Letter(from: sender, text: VisitLetter.clean(text), date: date, read: read), at: 0)
+    mutating func receive(from sender: String, text: String, at date: Date) {
+        letters.insert(Letter(from: sender, text: VisitLetter.clean(text), date: date), at: 0)
         if letters.count > Self.capacity { letters.removeLast(letters.count - Self.capacity) }
-    }
-
-    /// 你回来了：没看到的信冒个气泡（只提醒一次），之后都算看过
-    mutating func takeUnreadNotice() -> String? {
-        let pending = unread
-        guard let latest = pending.first else { return nil }
-        for index in letters.indices { letters[index].read = true }
-        if pending.count == 1 {
-            return "✉️ 你不在的时候「\(latest.from)」送来一封信：\(latest.text)"
-        }
-        return "✉️ 你不在的时候收到 \(pending.count) 封信，在菜单「🏠 串门 → 收到的信」里看"
     }
 }

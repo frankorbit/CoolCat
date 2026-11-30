@@ -28,30 +28,27 @@ extension VisitCompanion {
     private func actionItems(for visitor: Visitor) -> [NSMenuItem] {
         let visitorID = visitor.id
         let window = visitor.window
-        let replyItem = VisitActionItem(
-            title: visitor.reply == nil ? (visitor.isCourier ? "💬 给它回句话…" : "💬 让它带句话回去…") : "💬 已经回过话啦",
-            enabled: visitor.reply == nil
-        ) { [weak self] in
-            self?.requestReply(visitorID: visitorID)
-        }
         if visitor.leaving {
             return [VisitActionItem(title: "🏠 正要回家了", enabled: false) {}]
         }
-        if visitor.isCourier {
-            var items: [NSMenuItem] = []
-            if let letter = visitor.letter {
-                items.append(VisitActionItem(title: "✉️ \(letter)", enabled: false) {})
-            }
-            items.append(VisitActionItem(title: "✉️ 正在送信，别打扰它", enabled: false) {})
-            return items + [.separator(), replyItem]
+        var items: [NSMenuItem] = []
+        if let letter = visitor.letter {
+            items.append(VisitActionItem(title: "💌 \(letter)", enabled: false) {})
+            items.append(.separator())
         }
         let free = visitor.reaction == nil && visitor.queued == nil
-        let pranks: [NSMenuItem] = [VisitEvent.hit, .bully, .feed].map { action in
+        items += [VisitEvent.hit, .bully, .feed].map { action in
             VisitActionItem(title: action.menuTitle, enabled: free) { [weak self, weak window] in
                 if let window { self?.perform(action, onVisitorIn: window) }
             }
         }
-        return pranks + [.separator(), leashItem(for: visitor, window: window, free: free), .separator(), replyItem]
+        let replyTitle = visitor.reply == nil
+            ? (visitor.letter != nil ? "💬 给它回句话…" : "💬 让它带句话回去…")
+            : "💬 已经回过话啦"
+        let replyItem = VisitActionItem(title: replyTitle, enabled: visitor.reply == nil) { [weak self] in
+            self?.requestReply(visitorID: visitorID)
+        }
+        return items + [.separator(), leashItem(for: visitor, window: window, free: free), .separator(), replyItem]
     }
 
     private func leashItem(for visitor: Visitor, window: RoamWindow, free: Bool) -> NSMenuItem {
@@ -73,7 +70,7 @@ extension VisitCompanion {
     /// 菜单里点了：先排着，等猫落地（不在半空、不在爬窗框、不在屏幕边）再演
     func perform(_ action: VisitEvent, onVisitorIn window: RoamWindow) {
         guard let index = visitors.firstIndex(where: { $0.window === window }),
-              !visitors[index].leaving, !visitors[index].isCourier else { return }
+              !visitors[index].leaving else { return }
         switch action {
         case .unleash:
             release(index, notice: "🪢 解开了，「\(visitors[index].profile.displayName)」一溜烟跑回家了")

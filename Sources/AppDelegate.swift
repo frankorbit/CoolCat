@@ -36,9 +36,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var pendingVisitApply: DispatchWorkItem?
     /// 上一帧自家漫游小猫在哪（算它跑多快，客人猫看它跑得快就去追）
     private var lastRoamPos: CGPoint = .zero
-    /// 送信的猫去哪儿举牌：你最前面那扇窗口（每 0.5 秒看一次）
-    private var letterSpot: RoamSignTarget?
-    private var lastLetterScan: CFTimeInterval = 0
     /// 小猫跑去别的屏幕踢文件时在哪块屏幕上（回到座位就清掉）；上一帧在哪块屏幕上活动
     private var awayScreen: NSScreen?
     private var lastRoamScreen: NSScreen?
@@ -448,7 +445,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(visItem)
 
         let fed = physics.feedLog
-        let feedItem = NSMenuItem(title: "🐟 喂小鱼干（今天 \(fed.count)/\(FeedLog.dailyLimit)）", action: #selector(feedCat), keyEquivalent: "")
+        let feedTitle = !visits.activeVisitors.isEmpty
+            ? "🐟 喂小鱼干（双猫同吃 · 今天 \(fed.count)/\(FeedLog.dailyLimit)）"
+            : "🐟 喂小鱼干（今天 \(fed.count)/\(FeedLog.dailyLimit)）"
+        let feedItem = NSMenuItem(title: feedTitle, action: #selector(feedCat), keyEquivalent: "")
         feedItem.target = self
         menu.addItem(feedItem)
 
@@ -860,8 +860,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let hostMate = playing && catHere && !roam.isAwayVisiting
             ? RoamPlaymate(pos: roam.pos, surfaceID: roam.pose == .air ? nil : roam.surfaceID, speed: catSpeed,
                            homeAfter: false) : nil
-        let homeCat = VisitHostCat(cat: catHere ? roam.surfaceID.map { (roam.pos, $0) } : nil, playmate: hostMate,
-                                   letterSpot: courierSpot(on: homeScreen, now: now), keyIdle: keyIdle)
+        let homeCat = VisitHostCat(cat: catHere ? roam.surfaceID.map { (roam.pos, $0) } : nil,
+                                   playmate: hostMate, keyIdle: keyIdle)
         let hostWorld = visitorHostWorld ?? world
         let isFocusSign = focus.timer.phase != .idle && !focus.signLines.isEmpty && signLines == focus.signLines
         let coop = VisitCoopContext(
@@ -881,8 +881,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             floor: hostWorld.floor,
             screenBounds: homeScreen.visibleFrame
         )
-        visits.stepVisitors(dt: dt, host: hostWorld, home: homeCat, time: physics.time, coop: coop) { profile in
-            physics.showNotice("👋 「\(profile.displayName)」来串门啦")
+        visits.stepVisitors(dt: dt, host: hostWorld, home: homeCat, time: physics.time, coop: coop) { profile, note in
+            physics.showNotice(note != nil ? "💌 「\(profile.displayName)」来带话啦" : "👋 「\(profile.displayName)」来串门啦")
         }
         updateDesk(dt: dt, screen: screen, isHomeScreen: screen == homeScreen)
         // 在同事那边串门时，这边不画
@@ -908,9 +908,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             curl: roam.napCurl, asleep: roam.napAsleep, hunting: roam.isPlaying,
             santaHat: physics.activeHoliday.christmas, signLines: signLines,
             shake: roam.shakeProgress, pawSnow: snowpack.pawSnow, tap: roam.tapProgress,
-            // 叼着推下桌的小东西；去送信的路上叼着信封
+            // 叼着推下桌的小东西；去带话或带着回话进屏幕时叼着信封
             trinket: roam.carriedTrinket.flatMap(Trinket.init(rawValue:))
-                ?? (visits.isCarryingLetter && roam.visiting ? .letter : nil),
+                ?? ((visits.isCarryingLetter && roam.visiting) || visits.isCarryingHomeReply ? .letter : nil),
             runBlend: roam.runBlend, moveBlend: roam.moveBlend,
             crouchProgress: roam.crouchProgress, landProgress: roam.landProgress,
             skidding: roam.isSkidding, turnScale: roam.turnScale,
@@ -1029,11 +1029,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
             }
         }
-        // `--letter-demo`（调试用）：启动 2 秒后假装「阿橘」叼着信来了（不走网络）
+        // `--letter-demo`（调试用）：启动 2 秒后假装「阿橘」带着一句话来了（不走网络）
         if CommandLine.arguments.contains("--letter-demo") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.visits.demoLetter() }
         }
-        // `--send-letter <内容>`（调试用）：一找到收得了信的同事就给他送信
+        // `--fullscreen-note-demo`（调试用）：启动 2 秒后演示全屏大信纸带话
+        if CommandLine.arguments.contains("--fullscreen-note-demo") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.visits.demoNote(style: .fullScreen) }
+        }
+        // `--urgent-demo`（调试用）：启动 2 秒后演示加急连弹气泡带话
+        if CommandLine.arguments.contains("--urgent-demo") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.visits.demoNote(style: .urgent) }
+        }
+        // `--send-letter <内容>`（调试用）：一找到收得了带话的同事就带话去串门
         if let flag = CommandLine.arguments.firstIndex(of: "--send-letter"), flag + 1 < CommandLine.arguments.count {
             let text = CommandLine.arguments[flag + 1]
             Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] timer in
@@ -1057,53 +1065,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// 举着三行信牌子的猫从脚底到牌子顶有多高（侧身小猫画布单位）：牌子最高画到画布顶上一点
-    private static let letterSignHeight: CGFloat = 182
-
-    /// 送信的猫去哪儿举牌：你最前面那扇窗口顶上；上不去就在它正下方，一扇窗口都没有就在屏幕底边中间。
-    /// 没有送信的猫时不扫窗口
-    private func courierSpot(on screen: NSScreen, now: CFTimeInterval) -> RoamSignTarget? {
-        // 带话占满屏幕时送信的猫固定坐在屏幕底边正中，不用扫窗口
-        guard visits.hasCourier, !CatSettings.shared.visitNoteFullScreen else {
-            letterSpot = nil
-            return nil
-        }
-        guard letterSpot == nil || now - lastLetterScan > 0.5 else { return letterSpot }
-        lastLetterScan = now
-        let visible = screen.visibleFrame
-        let unit = CatSettings.shared.scale * CatRenderer.walkerArtScale
-        if let front = RoamSurfaceScanner.frontmostWindow(on: screen) {
-            // 三行的信牌子比猫高一大截：窗口顶上方放不下（贴着菜单栏）就在它正下方的屏幕底边举，别顶出屏幕
-            let roomy = (visitorHostWorld?.windowTops ?? roamSurfaces).filter {
-                $0.y + Self.letterSignHeight * unit <= visible.maxY
-            }
-            letterSpot = RoamSignTarget.over(windowID: front.id, rect: front.rect, surfaces: roomy,
-                                             floorX: visible.minX...visible.maxX, scale: unit)
-        } else {
-            letterSpot = RoamSignTarget(surfaceID: 0, x: visible.midX)
-        }
-        return letterSpot
-    }
-
-    /// 写信：一句话（最多 24 个字），小猫叼着送到这位同事那儿（也可留空直接串门）
+    /// 写带话：一句话（最多 40 个字），可选信封气泡 / 全屏大信纸 / 加急连弹三种样式
     private func presentVisitCompose(for peer: VisitNetwork.Peer) {
-        visitCompose.present(mode: .visit(peerID: peer.id, peerName: peer.name), onSubmit: { [weak self] note in
-            guard let self else { return }
-            if !self.visits.visit(peer, letter: note) {
-                self.overlayWindow.catView.physics.showNotice(
-                    note == nil ? "🏠 小猫正在外面串门，回来再去吧" : "✉️ 小猫正在外面串门，回来再送吧"
-                )
+        visitCompose.present(
+            mode: .note(peerID: peer.id, peerName: peer.name, initialStyle: .envelope),
+            onSubmit: { [weak self] text, style in
+                guard let self else { return }
+                if !self.visits.visit(peer, letter: text, style: style) {
+                    self.overlayWindow.catView.physics.showNotice("🏠 小猫正在外面串门，回来再去吧")
+                }
             }
-        })
+        )
     }
 
     private func presentVisitReply(for info: VisitCompanion.ActiveVisitorInfo) {
-        visits.replyingToVisitorID = info.id
         visitCompose.present(
             mode: .reply(visitorID: info.id, guestName: info.name, incomingNote: info.note),
-            onSubmit: { [weak self] text in
+            onSubmit: { [weak self] text, _ in
                 guard let self else { return }
-                if !self.visits.reply(to: info.id, text: text ?? "") {
+                if !self.visits.reply(to: info.id, text: text) {
                     self.overlayWindow.catView.physics.showNotice("「\(info.name)」已经先回家啦")
                 }
             },
@@ -1113,47 +1093,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
             }
         )
+        visits.replyingToVisitorID = info.id
     }
 
-    @objc private func letterFromMenu(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? String, let peer = visits.peers.first(where: { $0.id == id }) else {
-            return
-        }
-        presentVisitCompose(for: peer)
-    }
-
-    /// 串门开关、名字变了：开 / 关局域网发现，换个名字重新登记
+    /// 串门开关、关门模式、名字变了：开 / 关局域网发现，重新登记 TXT 记录
     private func applyVisitSettings() {
-        visits.setEnabled(CatSettings.shared.visits, name: CatProfile.mine.displayName)
+        visits.setEnabled(CatSettings.shared.visits, name: CatProfile.mine.displayName,
+                          closedDoor: CatSettings.shared.visitClosedDoor)
     }
 
-    /// 菜单「🏠 串门」：去哪位同事家、叫小猫回来，或者提示去设置里打开
+    /// 菜单「🏠 串门」：关门模式、去哪位同事家、给同事带话、叫小猫回来
     private func visitMenuItem() -> NSMenuItem {
         let item = NSMenuItem(title: "🏠 串门", action: nil, keyEquivalent: "")
         let submenu = NSMenu()
-        func add(_ title: String, _ action: Selector?, peer: Any? = nil) {
+        func add(_ title: String, _ action: Selector?, peer: Any? = nil) -> NSMenuItem {
             let entry = NSMenuItem(title: title, action: action, keyEquivalent: "")
             entry.target = self
             entry.representedObject = peer
             entry.isEnabled = action != nil
             submenu.addItem(entry)
+            return entry
         }
         if !CatSettings.shared.visits {
-            add("打开串门（和局域网里同事的猫互相串门）", #selector(enableVisitsFromMenu))
-        } else if let left = visits.leashedLeft {
-            add("🪢 小猫在同事家被拴住了，还有 \(VisitorLeash.countdown(left))", nil)
-        } else if visits.isOut {
-            add("叫小猫回来", #selector(recallFromMenu))
-        } else if visits.peers.isEmpty {
-            add("局域网里还没找到同事的猫", nil)
+            _ = add("打开串门（和局域网里同事的猫互相串门）", #selector(enableVisitsFromMenu))
         } else {
-            for peer in visits.peers {
-                // 记仇 😾 / 吃过鱼 🐟×n：小猫自己挑去谁家时会照这个
-                add("去「\(peer.name)」家串门" + visits.memory.badge(for: peer.id, at: Date()),
-                    #selector(visitFromMenu(_:)), peer: peer.id)
-                // 对方还是第 1 版：收不了信（发过去会当普通串门，信就丢了）
-                add(peer.acceptsLetters ? "　✉️ 给「\(peer.name)」送信…" : "　✉️ 「\(peer.name)」的版本太旧，收不了信",
-                    peer.acceptsLetters ? #selector(letterFromMenu(_:)) : nil, peer: peer.id)
+            let closedItem = add("🚪 关门模式（谢绝串门）", #selector(toggleClosedDoorFromMenu))
+            closedItem.state = CatSettings.shared.visitClosedDoor ? .on : .off
+            submenu.addItem(.separator())
+            if let left = visits.leashedLeft {
+                _ = add("🪢 小猫在同事家被拴住了，还有 \(VisitorLeash.countdown(left))", nil)
+            } else if visits.isOut {
+                _ = add("叫小猫回来", #selector(recallFromMenu))
+            } else if visits.peers.isEmpty {
+                _ = add("局域网里还没找到同事的猫", nil)
+            } else {
+                for peer in visits.peers {
+                    if peer.isClosedDoor {
+                        _ = add("🚪 「\(peer.name)」关门了", nil)
+                    } else {
+                        // 记仇 😾 / 吃过鱼 🐟×n：小猫自己挑去谁家时会照这个
+                        _ = add("去「\(peer.name)」家串门" + visits.memory.badge(for: peer.id, at: Date()),
+                                #selector(visitFromMenu(_:)), peer: peer.id)
+                        _ = add(peer.acceptsLetters ? "　💌 给「\(peer.name)」带话…" : "　💌 「\(peer.name)」的版本太旧，收不了带话",
+                                peer.acceptsLetters ? #selector(noteFromMenu(_:)) : nil, peer: peer.id)
+                    }
+                }
             }
         }
         let activeVisitors = visits.activeVisitors
@@ -1169,15 +1153,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let letters = visits.mailbox.letters
         if !letters.isEmpty {
             submenu.addItem(.separator())
-            add("✉️ 收到的信", nil)
+            _ = add("💌 最近带话", nil)
             let time = DateFormatter()
             time.dateFormat = "HH:mm"
             for letter in letters {
-                add("　\(time.string(from: letter.date))「\(letter.from)」：\(letter.text)", nil)
+                _ = add("　\(time.string(from: letter.date))「\(letter.from)」：\(letter.text)", nil)
             }
         }
         submenu.addItem(.separator())
-        add("我的猫叫「\(CatProfile.mine.displayName)」（在设置 → 外观里改名字）", nil)
+        _ = add("我的猫叫「\(CatProfile.mine.displayName)」（在设置 → 外观里改名字）", nil)
         item.submenu = submenu
         return item
     }
@@ -1185,6 +1169,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func enableVisitsFromMenu() {
         CatSettings.shared.visits = true
         applyVisitSettings()
+    }
+
+    @objc private func toggleClosedDoorFromMenu() {
+        CatSettings.shared.visitClosedDoor.toggle()
+        applyVisitSettings()
+        overlayWindow.catView.physics.showNotice(
+            CatSettings.shared.visitClosedDoor ? "🚪 已开启关门模式，谢绝其他猫来串门" : "🏠 开门迎客啦，欢迎同事的猫来串门"
+        )
     }
 
     @objc private func recallFromMenu() { visits.recall(byUser: true) }
@@ -1196,6 +1188,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         visits.visit(peer)
     }
 
+    @objc private func noteFromMenu(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String, let peer = visits.peers.first(where: { $0.id == id }) else {
+            return
+        }
+        presentVisitCompose(for: peer)
+    }
     /// 菜单「踢飞文件…」：选文件，从屏幕顶上掉下来让小猫踢
     @objc private func kickFileFromMenu() {
         let panel = NSOpenPanel()
@@ -1984,15 +1982,20 @@ extension AppDelegate: SettingsHost {
     var visitProblem: String? { visits.network.problem }
 
     /// 设置里显示：找到了哪几位同事
-    var visitPeers: [(id: String, name: String)] { visits.peers.map { ($0.id, $0.name) } }
+    var visitPeers: [VisitPeerSummary] {
+        visits.peers.map {
+            VisitPeerSummary(id: $0.id, name: $0.name, acceptsLetters: $0.acceptsLetters, isClosedDoor: $0.isClosedDoor)
+        }
+    }
 
     func visit(peerID: String) {
-        guard let peer = visits.peers.first(where: { $0.id == peerID }) else { return }
-        if peer.acceptsLetters {
-            presentVisitCompose(for: peer)
-        } else {
-            visits.visit(peer)
-        }
+        guard let peer = visits.peers.first(where: { $0.id == peerID && !$0.isClosedDoor }) else { return }
+        visits.visit(peer)
+    }
+
+    func sendNote(peerID: String) {
+        guard let peer = visits.peers.first(where: { $0.id == peerID && !$0.isClosedDoor }) else { return }
+        presentVisitCompose(for: peer)
     }
 
     func feedPet() { feedCat() }
@@ -2008,7 +2011,9 @@ extension AppDelegate: SettingsHost {
         case .gift: physics.offerGift()
         case .holiday: physics.previewHoliday()
         case .sign: signDemoUntil = CACurrentMediaTime() + 20
-        case .visit: visits.demoVisitor()
+        case .visit: visits.demoNote(style: .envelope)
+        case .visitFullScreen: visits.demoNote(style: .fullScreen)
+        case .visitUrgent: visits.demoNote(style: .urgent)
         case .roam, .peek, .nap, .hop, .knock:
             // 正在做只能在座位上做的事：提示一下，不然点了像没反应
             if let reason = physics.stayHomeReason {

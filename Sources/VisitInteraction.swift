@@ -161,8 +161,6 @@ enum VisitorEffect: Equatable {
     case stars(CGFloat)
     /// 气鼓鼓（头上一个怒气符号）
     case anger(CGFloat)
-    /// 嘴边一条小鱼干，越吃越短，吃完冒个小心心
-    case fish(CGFloat)
     /// 木桩在猫的哪边（画布单位，相对脚底）、绳子拽紧了没有
     case leash(stakeOffset: CGFloat, taut: Bool)
 }
@@ -178,6 +176,7 @@ struct VisitorLook: Equatable {
     var air: CGFloat = 0
     var shake: CGFloat = 0
     var crouch: CGFloat = 0
+    var feedAge: CGFloat? = nil
     var effects: [VisitorEffect] = []
 
     /// 拴着的时候被揍 / 喂：就在木桩旁边演（木桩露在身子外面）
@@ -222,8 +221,11 @@ struct VisitorLook: Equatable {
             }
             return VisitorLook(pose: .bodyShake, facing: facing, shake: (progress - 0.4) / 0.6,
                                effects: [.anger(progress)])
-        case .feed, .leash, .unleash:
-            return VisitorLook(pose: .sit, facing: facing, effects: [.fish(progress)])
+        case .feed:
+            let age = progress * CGFloat(VisitorReaction.duration(of: .feed))
+            return VisitorLook(pose: .sit, facing: facing, feedAge: age)
+        case .leash, .unleash:
+            return VisitorLook(pose: .sit, facing: facing)
         }
     }
 }
