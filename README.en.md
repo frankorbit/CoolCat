@@ -13,7 +13,7 @@ A little cat that lives in the corner of your Mac desktop. It types along with y
 > 🙏 **Credits**: CoolCat is a heavily modified fork of **[chanke17/KuroCat](https://github.com/chanke17/KuroCat)**.
 > The full-state keyboard/mouse capture, 2.5D head tracking, four coat skins and the whole procedural CoreGraphics renderer come from the original project — huge thanks to [@chanke17](https://github.com/chanke17)!
 > The original is MIT licensed; this repository stays MIT and keeps the original copyright notice in [LICENSE](LICENSE).
-> The chibi redesign of the roaming cat (3/4 view, bouncy sprint, skid stops and smooth turns) is by [LuoYangcan](https://github.com/LuoYangcan) — thank you!
+> The chibi redesign of the roaming cat (3/4 view, bouncy sprint, skid stops and 2.5D turns), visit replies and all the ways guest cats join in, and the command line with custom JSON cats are by [LuoYangcan](https://github.com/LuoYangcan) — thank you!
 
 ## ✨ Features
 
@@ -25,7 +25,7 @@ A little cat that lives in the corner of your Mac desktop. It types along with y
 - 🐾 **Roams your whole screen** — when you're idle it hops off the keyboard, sprints around as a bouncy chibi, treats window tops like tables to jump between (climbing the frame when they're too high), chases your cursor, knocks your pen off a window, peeks from screen edges, curls up for naps, and runs back as soon as you type ([more](#-roaming)).
 - 🍅 **Pomodoro timer** — start a 25 / 45 / 15-minute pomodoro from the menu: the cat curls up atop your front window with a tomato timer by its nose and a countdown in the menu bar, then wakes and holds up a sign telling you to take a break ([more](#-pomodoro)).
 - 👟 **Kick files away** — right-click a file in Finder and pick “CoolCat 小猫踢飞（移到废纸篓）”: the file drops from its spot, the cat runs over (leaping to another display if needed) and kicks it spinning off the screen; select several and it kicks them one by one, nearest first. It only goes to the Trash, so you can always put it back ([more](#-kick-files-away)).
-- 🏠 **Visiting** — name your cat: with colleagues on the same network who run CoolCat, your cat decides on its own to walk off your screen and wander around theirs, and their cat hops in on yours with its name above its head, greeting your cat first. You can also have your cat carry a one-line note over and hold it up for them; when a colleague's cat drops by, click it to bop it, tug its tail, feed it a fish snack or tie it up, and cats hold grudges and remember kindness. Nobody has to approve anything ([more](#-visiting)).
+- 🏠 **Visiting** — name your cat: with colleagues on the same network who run CoolCat, your cat decides on its own to walk off your screen and wander around theirs, and their cat hops in on yours with its name above its head, greeting your cat first. You can also send a one-line note along (shown as a full-screen card by default), and your colleague can send a reply back with the cat; guests join in holding signs, keeping you company during a pomodoro and dancing to the music. When a colleague's cat drops by, click it to bop it, tug its tail, feed it a fish snack or tie it up, and cats hold grudges and remember kindness. Nobody has to approve anything ([more](#-visiting)).
 - 🤖 **Claude Code integration** — one-click hooks; a bubble shows *project · action · elapsed* per session, the cat waves when a session needs your approval — and if you're looking at another window, [holds up a sign](#-agent-sign) on it — and throws confetti when it is done.
 - ⌨️ **Codex integration** — one-click hooks in `~/.codex/hooks.json` (trust them once via `/hooks` in Codex); Codex sessions share the bubble with Claude Code, marked by a blue spinner.
 - 🎙 **Meeting mode** — headset when the mic is on, a "shh" when you type too loudly, a quick face wash before the camera turns on.
@@ -34,6 +34,7 @@ A little cat that lives in the corner of your Mac desktop. It types along with y
 - 🪶 **Cursor play** — move the cursor slowly in front of the cat: it locks on, wiggles, and swats.
 - 🐟 **Fish treats** — it holds the treat with both paws, nibbles, drops crumbs and burps (6 per day).
 - 💞 **Bond levels** — every interaction builds affection (capped per day, never decays). Level up to unlock a bell collar, knitted scarf, bow and sunglasses; at higher levels it nuzzles your resting cursor and brings you a daily gift.
+- 🧩 **Command line & custom cats** — `CoolCat ctl` reads state, renames the cat, changes accessories and switches cats; describe a new cat in JSON and it shows up live, and colleagues see it when it visits ([more](#-command-line--custom-cats)).
 - 🐱 **13 cats** — the classic black, Siamese, shorthair and orange-white, plus orange tabby, Dragon Li, tuxedo, calico, British Blue, Scottish Fold, Ragdoll, white and golden.
 - ⌨️ **Keyboard habits** and 😺 **idle animations**.
 
@@ -67,15 +68,6 @@ After 30 seconds without typing the cat leaves its keyboard and wanders around i
   <img src="assets/coolcat/gallop.en.png" alt="Chibi cat: walk, sprint, skid stop and turn" />
 </p>
 
-- **Messing with guests** — rest the pointer on a visiting cat for a moment, then click (left or right) for a menu. Quick clicks still pass through, so you can drag the window it's sitting on:
-  - 👊 bop: it sees stars, then runs home in tears;
-  - 😈 tug its tail: it puffs up, jumps, and shakes it off;
-  - 🐟 fish snack: it sits down to eat, a little heart pops up, and it stays 30 seconds longer;
-  - 🪢 tie it up: a little stake goes in next to it and it struggles back and forth around it, with the time left on its name tag (10 minutes at most). You can untie it any time; it's also untied when time runs out or a meeting starts, and it runs home the moment it's free. While tied up, its owner can't call it back from the menu (the menu shows the minutes left); but a meeting, Claude Code / Codex waiting for approval, a file to kick or a pomodoro on their side makes the cat snap the rope and run home, and quitting CoolCat or dropping off the network snaps it too.
-
-  Its owner gets a bubble for each (“👊 你家猫在「name」家挨了一拳 😿”), and another one when the cat gets home, about how the trip went. With a colleague on an older version, bop / tug / feed play only on your screen and tying up is greyed out.
-- **Fish buys time** — each fish snack keeps the guest 30 seconds longer, up to a minute in total.
-- **Grudges and kindness** — after being bopped, tugged or tied up at someone's place, your cat isn't keen on going back there for an hour and often just stays home; a fish snack makes it fonder of that place (and one fish is enough to forgive). The menu shows “😾” or “🐟×2” next to a colleague's name. All of this is in memory only and forgotten on quit.
 - **Comes back when needed** — typing sends it running home (a napping cat wakes with a start); it stays home during meetings or snacks, sticks to the keyboard dancing along while music plays (and gallops back if a song starts mid-walk), and comes back to remind you when Claude Code / Codex is waiting for your approval (or, if you're busy in another window, runs over and [holds up a sign](#-agent-sign)). After 10 minutes away from the keyboard it stops wandering and naps at its seat.
 
 Turn roaming (or just the knocking) off under *Settings → Interaction*, where preview buttons trigger a walk, a peek, window hops, a nap or a knock-off on demand.
@@ -135,17 +127,43 @@ Have the cat kick away files you don't want:
 
 Cats can visit each other between colleagues. It's on by default — no setup and nobody has to approve anything: CoolCats on the same network find each other.
 
-- **A name** — give your cat a name under *Settings → Appearance* (up to 12 characters). It shows above its head when it visits; without one, its breed is shown (Siamese, orange tabby…).
+- **A name** — give your cat a name under *Settings → Appearance* (up to 12 characters). It shows above its head when it visits; without one, its breed is shown (Siamese, orange tabby…). A [custom JSON cat](#-command-line--custom-cats) visits looking exactly like itself, even on a colleague's Mac that doesn't have its file.
 - **The cat decides** — when it heads out on an idle stroll, it now and then picks a colleague to visit on its own; to send it right away, use the menu “🏠 串门” → visit a colleague. Your cat hops off its seat and walks off the screen edge; at that moment an identical cat (same coat, breed and accessories) hops in at the edge of your colleague's screen, with its name above its head.
 - **At a colleague's** — it first runs over to their cat and sits down to say hi (their cat shows “👋 「name」来串门啦”), then wanders around their screen, hopping windows and chasing the cursor. After a minute or so it hops off the edge, and your cat walks back in on your side and returns to its seat.
-- **Letters** — in the menu “🏠 串门”, choose “✉️ 给「name」送信…” and write a line (up to 24 characters). Your cat walks off the screen with an envelope in its mouth, and a cat carrying a letter hops in on your colleague's screen, sits down at the bottom centre, and a big note card covers their whole screen with your line in large type, plus “💬 回话” (reply) and “知道了” (got it). A click, or typing after 3 seconds, counts as read. Prefer something quieter? Turn off “带话占满屏幕” under *Settings → Interaction → 串门* and the cat instead sits on top of the window they're looking at and holds up a sign: “✉️ 「your cat」的信” plus your note (on the screen edge below if there's no room above the window); once the sign has been up 3 seconds, their next keystroke counts as read and you get “✉️ 「name」看到你的信啦”. If they're away, the cat holds it for up to 90 seconds, then drops it in their mailbox; a bubble reminds them when they're back, and the menu keeps the latest 10 letters (in memory only). No letters during meetings; the option is greyed out for colleagues on older versions.
+- **When in Rome** — the guest joins in with whatever the host cat is doing: it stands next to it holding a sign (“快去看看！”) when an agent there needs approval, keeps it company during a pomodoro, kicks files too, puts on tiny headphones and sways to the music with floating notes, wears the santa hat in December and leaves paw prints in the snow. Rub the cursor back and forth over its head to pet it (little hearts float up), and feeding your cat from the menu gives every guest a fish snack too. Turning around, its body swings through a front-facing pose with the head leading by half a step (a 2.5D turn — your own cat does it too).
+- **Notes** — in the menu “🏠 串门”, choose “✉️ 给「name」送信…” to open a small compose box: type a line (up to 24 characters) or tap one of your saved phrases, then “带话出发” (leave it empty for “直接出发”, just visiting). Saved phrases live under *Settings → Interaction → 串门*; turn on “小猫自己串门时随机带一句” and your cat picks one at random when it goes visiting on its own. Your cat walks off the screen with an envelope in its mouth, and a cat carrying a letter hops in on your colleague's screen, sits down at the bottom centre, and a big note card covers their whole screen with your line in large type, plus “💬 回话” (reply) and “知道了” (got it). A click, or typing after 3 seconds, counts as read. Prefer something quieter? Turn off “带话占满屏幕” under *Settings → Interaction → 串门* and the cat instead sits on top of the window they're looking at and holds up a sign: “✉️ 「your cat」的信” plus your note (on the screen edge below if there's no room above the window); once the sign has been up 3 seconds, their next keystroke counts as read. You get “✉️ 「name」看到你的信啦”. If they're away, the cat holds it for up to 90 seconds, then drops it in their mailbox; a bubble reminds them when they're back, and the menu keeps the latest 10 letters (in memory only). No notes during meetings; the option is greyed out for colleagues on older versions.
+- **Replies** — any visiting cat, with or without a note, can carry a line back: use “💬 回话” on the note card, “💬 给「name」带句回话…” in the “🏠 串门” menu, or the guest cat's own menu. Once you've written it, a bubble above the guest says “收到回话，正在送回去” and it heads home; it waits while you're still typing. Back home, a “「name」回话” bubble pops up above your colleague's cat, and the reply lands in their mailbox.
 - **Playing together** — when a colleague's cat arrives, your cat drops what it's doing (even while sitting at the keyboard as you type) and runs over to play: it stalks and pounces on the guest, walks up to touch noses, or dashes past so the guest chases it, and the guest pounces right back. If you're typing it plays for at least 8 seconds, then heads back to work at its seat; 20–40 seconds later, if the guest is still around, it hops down to play again until the guest leaves. No play during meetings, while an agent needs approval, or during a pomodoro.
+- **Messing with guests** — rest the pointer on a visiting cat for a moment, then click (left or right) for a menu. Quick clicks still pass through, so you can drag the window it's sitting on:
+  - 👊 bop: it sees stars, then runs home in tears;
+  - 😈 tug its tail: it puffs up, jumps, and shakes it off;
+  - 🐟 fish snack: it sits down to eat, a little heart pops up, and it stays 30 seconds longer (a minute at most in total);
+  - 🪢 tie it up: a little stake goes in next to it and it struggles back and forth around it, with the time left on its name tag (10 minutes at most). You can untie it any time; it's also untied when time runs out or a meeting starts, and it runs home the moment it's free. While tied up, its owner can't call it back from the menu (the menu shows the minutes left); but a meeting, Claude Code / Codex waiting for approval, a file to kick or a pomodoro on their side makes the cat snap the rope and run home, and quitting CoolCat or dropping off the network snaps it too.
+
+  Its owner gets a bubble for each (“👊 你家猫在「name」家挨了一拳 😿”), and another one when the cat gets home, about how the trip went. With a colleague on an older version, bop / tug / feed play only on your screen and tying up is greyed out.
+- **Grudges and kindness** — after being bopped, tugged or tied up at someone's place, your cat isn't keen on going back there for an hour and often just stays home; a fish snack makes it fonder of that place (and one fish is enough to forgive). The menu shows “😾” or “🐟×2” next to a colleague's name. All of this is in memory only and forgotten on quit.
 - **Comes back when needed** — a meeting, Claude Code / Codex waiting for approval, a file to kick, a pomodoro starting, or turning visiting off brings your cat home at once, and the guest on the other side leaves right away. If either Mac goes to sleep or drops off the network, both cats head home.
 - **No guest limit** — several colleagues' cats can come over at once and line up to say hi, and your home still takes guests while your own cat is out. A knock is only turned away while you're in a meeting (you may be sharing your screen) or when four guest cats are already on screen.
 
-Discovery happens over Bonjour on the local network only, with no server involved. The only things exchanged are the cat's card (name, breed, coat, eye color and accessories), letters you write, and what you did to a visiting cat (bop, tug, feed, tie up, and for how long) — never your computer name, screen contents or anything else. On first launch macOS asks for *Local Network* access; if it's denied, settings tell you where to allow it. To opt out, turn it off under *Settings → Interaction → 串门 🏠*.
+Discovery happens over Bonjour on the local network only, with no server involved. The only things exchanged are the cat's card (name, breed, coat, eye color and accessories, plus the look of a custom cat), notes and replies you write, and what you did to a visiting cat (bop, tug, feed, tie up, and for how long) — never your computer name, screen contents or anything else. On first launch macOS asks for *Local Network* access; if it's denied, settings tell you where to allow it. To opt out, turn it off under *Settings → Interaction → 串门 🏠*.
 
-*Settings → Interaction → 串门* lists the colleagues found on your network with a button to visit right away; *客人预览* (guest preview) fakes a visit from a cat called 阿橘 without any network, so you can see it immediately.
+*Settings → Interaction → 串门* lists the colleagues found on your network with a button to visit right away (with an optional note); *客人预览* (guest preview) fakes a visit from a cat called 阿橘 bringing a note, without any network, so you can see it immediately.
+
+## 🧩 Command line & custom cats
+
+CoolCat ships a command line so scripts or AI agents can read its state, change how it looks, and even draw a brand-new cat from a JSON file:
+
+```bash
+CAT=/Applications/CoolCat.app/Contents/MacOS/CoolCat
+$CAT ctl status                     # current state as JSON (kept live in ~/Library/Application Support/CoolCat/state.json)
+$CAT ctl pet schema                 # JSON Schema and field notes for a custom PetSpec cat
+$CAT ctl pet list                   # classic, built-in and custom cats, and which one is active
+$CAT ctl pet preview my-cat.json /tmp/my-cat.png   # offscreen preview: sitting, head turn, typing, walk, sprint, nap
+$CAT ctl pet save my-cat.json --select             # validate, save to pets/<id>.json and switch to it
+$CAT ctl appearance --name Ginger --accessory scarf --scale 1.2
+```
+
+Custom cats live in `~/Library/Application Support/CoolCat/pets/`, and a running CoolCat reloads them right away; `pet get / select / delete` look one up, switch to it or remove it. The command line only reads and writes local files and never touches the network.
 
 ## 🎄 Winter & Christmas
 
@@ -204,7 +222,8 @@ For beat diagnostics, launch with `open -a CoolCat --args --beat-log <file>` to 
 - System audio is limited to the music player and analyzed in memory only.
 - Agent hooks send only event names, tool names and the project folder name to the local cat — never prompts or code.
 - Roaming reads window positions and sizes to find places to stand, never window contents, and needs no screen-recording permission.
-- Visiting is on by default (you can turn it off): it only uses Bonjour on the local network to find colleagues running CoolCat, exchanges just the cat's name and looks, letters and what happened to a visiting cat, and involves no server.
+- Visiting is on by default (you can turn it off): it only uses Bonjour on the local network to find colleagues running CoolCat, exchanges just the cat's name and looks, notes and replies, and what happened to a visiting cat, and involves no server.
+- The `CoolCat ctl` command line only reads and writes the state file and custom cat JSON under `~/Library/Application Support/CoolCat/`.
 - Kicking files only happens after you pick files and a menu item, and only moves those files to the Trash (they can be put back). The Finder automation permission is used for nothing else.
 - No network access, no update checks.
 
