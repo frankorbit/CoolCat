@@ -75,6 +75,8 @@ struct RoamPlaymate: Equatable {
     var speed: CGFloat
     /// 玩完了回座位（自家猫）；false = 接着自己溜达（客人猫）
     var homeAfter: Bool
+    /// 对方正在盯梢 / 扑击：本猫优先跑开或原地看，避免双向互扑叠在一起
+    var hunting: Bool = false
 }
 
 /// 每帧喂给漫游逻辑的外部状态（全部由调用方采集，逻辑本身不碰 AppKit）
@@ -637,13 +639,24 @@ struct RoamDirector {
     /// 在同事那边（屏幕外）：这边不画小猫
     var isAwayVisiting: Bool { activity == .away }
     /// 这一趟已经跟主人家的猫打过招呼了（客人猫用）
-    private var greeted = false
+    private(set) var greeted = false
+    /// 刚打完招呼坐下停留中（不提前被陪玩拉走）
+    private var greetingSit = false
+    var hasFinishedGreeting: Bool { greeted && !greetingSit }
+    /// 正在盯梢或扑击（供玩伴错峰躲避）
+    var isHunting: Bool {
+        if case .stalk = activity { return true }
+        if case .pounce = activity { return true }
+        return false
+    }
     /// 正在和另一只猫玩
     private(set) var romping = false
     /// 玩完了回座位
     private var rompHomeAfter = true
     /// 走过去了就坐下碰鼻子
     private var rompSitNext = false
+    /// 扑击或碰鼻子后优先远离对方跑开，防止原地粘连
+    private var rompFleeNext = false
     /// 走到窗框旁边后要开始的那次攀爬；跳上窗框侧边后接着爬的那次
     private var pendingClimb: Climb?
     private var wallJumpClimb: Climb?
@@ -676,6 +689,7 @@ struct RoamDirector {
         let k = world.scale
         lastFloor = world.floor
         lastScale = k
+        if case .sit = activity {} else { greetingSit = false }
         if isHome {
             pos = world.seat
             cooldown = max(0, cooldown - dt)
@@ -843,9 +857,20 @@ struct RoamDirector {
                 // 接下来要在这一点起跳、爬窗框、偷看、举牌、放东西、陪你专注或踢文件时原地刹住，不滑过头：
                 // 滑过头会让起跳点对不上（跳的时候瞬移回去），举牌 / 推东西的目的地也永远到不了
                 let mustStopHere = pendingJump != nil || pendingPeek != nil || pendingClimb != nil
-                    || delivering || knockGoal != nil || keepingCompany || kicking
+                    || delivering || knockGoal != nil || keepingCompany || kicking || romping
                     || (world.greetSpot != nil && !greeted)
                 activity = run && !returning ? .land(duration: mustStopHere ? 0.3 : 0.38, skidding: !mustStopHere) : nil
+            } else if romping && !rompSitNext && !returning && !delivering && !keepingCompany && !kicking && !visiting
+                && pendingJump == nil && pendingPeek == nil && pendingClimb == nil
+                && (world.greetSpot == nil || greeted),
+                let mate = world.playmate, mate.surfaceID == surfaceID {
+                let toMate = mate.pos.x - pos.x
+                let mateDist = abs(toMate)
+                // 迎面朝玩伴跑近时，一进入安全停靠距离即原地刹停，避免双方冲向旧坐标擦身重叠
+                if toMate * facing > 0, mateDist <= Self.rompApproachDist * k,
+                   abs(toX - mate.pos.x) <= Self.rompApproachDist * k * 1.2 {
+                    activity = run ? .land(duration: 0.24, skidding: false) : nil
+                }
             }
         case .crouch(let t, let duration, let jump):
             let nt = t + dt
@@ -929,7 +954,13 @@ struct RoamDirector {
                 surfaceID = pounce.jump.surface
                 if !pounce.caught && !romping { events.append(.missedCursor) }
                 playPounces += 1
-                resumeStalk = playSession
+                if romping {
+                    endPlay()
+                    resumeStalk = false
+                    rompFleeNext = true
+                } else {
+                    resumeStalk = playSession
+                }
                 activity = .land(duration: 0.30)
             } else {
                 activity = .pounce(pounce)
@@ -960,7 +991,12 @@ struct RoamDirector {
             activity = nt >= duration ? nil : .land(t: nt, duration: duration, skidding: skidding)
         case .sit(let remaining):
             currentSpeed *= exp(-18 * dt)
-            activity = remaining - dt <= 0 ? nil : .sit(remaining: remaining - dt)
+            if remaining - dt <= 0 {
+                greetingSit = false
+                activity = nil
+            } else {
+                activity = .sit(remaining: remaining - dt)
+            }
         case .peek(var p):
             currentSpeed *= exp(-18 * dt)
             p.t += dt
@@ -1129,6 +1165,13 @@ struct RoamDirector {
     static let creepSpeed: CGFloat = 34
     /// 光标比这个快算"甩"：去追；比 30 慢算没在动
     static let flickSpeed: CGFloat = 900
+    /// 陪玩间距常量（画布单位，乘 scale）：按猫头前伸(+59)与坐姿(+34)校准，避免贴脸叠头
+    static let rompSafeSpacing: CGFloat = 120
+    static let rompApproachDist: CGFloat = 130
+    static let rompNoseDist: CGFloat = 100
+    static let rompMinPounceDist: CGFloat = 110
+    /// 陪玩下触发追逐的速度阈值（乘 scale，适配猫的 runSpeed = 240）
+    static let rompChaseSpeed: CGFloat = 150
     /// 一轮最多扑几次、玩多久；之后歇一会儿
     static let maxPounces = 3
     static let maxPlayTime: CGFloat = 25
@@ -1176,7 +1219,8 @@ struct RoamDirector {
 
     private mutating func stepStalk(_ stalk: inout Stalk, dt: CGFloat, world: RoamWorld) {
         let k = world.scale
-        let chasing = stalk.phase == .dash || world.cursorSpeed > Self.flickSpeed
+        let chaseThreshold = romping ? Self.rompChaseSpeed * k : Self.flickSpeed
+        let chasing = stalk.phase == .dash || world.cursorSpeed > chaseThreshold
         guard playSession, let interest = cursorInterest(world: world, chasing: chasing), let cursor = world.cursor,
               playTime < Self.maxPlayTime else {
             endPlay()
@@ -1188,7 +1232,13 @@ struct RoamDirector {
         let here = interest.here
         let dist = abs(interest.dx)
         facing = interest.dx >= 0 ? 1 : -1
-        let flicked = world.cursorSpeed > Self.flickSpeed
+        if romping && dist < Self.rompMinPounceDist * k {
+            endPlay()
+            rompFleeNext = true
+            activity = nil
+            return
+        }
+        let flicked = world.cursorSpeed > chaseThreshold
         let inRange = dist <= Self.pounceFar * k
         /// 沿脚下这张桌子往 goal 挪 speed 的距离，步态按 stride 走
         func move(toward goal: CGFloat, speed: CGFloat, stride: CGFloat) {
@@ -1222,6 +1272,12 @@ struct RoamDirector {
             }
         case .wiggle:
             currentSpeed *= exp(-18 * dt)
+            if romping && world.playmate?.hunting == true {
+                endPlay()
+                rompFleeNext = true
+                activity = nil
+                return
+            }
             if flicked {
                 stalk.phase = .dash
                 stalk.t = 0
@@ -1233,7 +1289,12 @@ struct RoamDirector {
                 return
             }
         case .dash:
-            move(toward: cursor.x - facing * 130 * k, speed: Self.runSpeed, stride: 88)
+            let chaseGoal = cursor.x - facing * Self.rompApproachDist * k
+            if romping && (chaseGoal - pos.x) * facing <= 2 * k {
+                currentSpeed *= exp(-18 * dt)
+            } else {
+                move(toward: chaseGoal, speed: Self.runSpeed, stride: 88)
+            }
             if !flicked && inRange && stalk.t > 0.3 {
                 // 追上了：短短扭一下就扑
                 stalk.phase = .wiggle
@@ -1252,6 +1313,38 @@ struct RoamDirector {
     private mutating func startPounce(at cursor: CGPoint, from here: RoamSurface, k: CGFloat) {
         // 前爪比脚高约 55、靠前约 24：弧线顶点让前爪正好够到光标
         let reachUp = max(0, cursor.y - here.y - 55 * k)
+        if romping {
+            let minX = here.minX + 20 * k
+            let maxX = here.maxX - 20 * k
+            let safe = Self.rompSafeSpacing * k
+            let minSafe = Self.rompMinPounceDist * k
+            let beyondX = min(max(cursor.x + facing * safe, minX), maxX)
+            let beyondValid = abs(beyondX - cursor.x) >= minSafe && (beyondX - pos.x) * facing > 20 * k
+            let beforeX = min(max(cursor.x - facing * safe, minX), maxX)
+            let beforeValid = abs(beforeX - cursor.x) >= minSafe && (beforeX - pos.x) * facing > 20 * k
+            let chosenX: CGFloat?
+            if beyondValid && beforeValid {
+                chosenX = random() < 0.55 ? beyondX : beforeX
+            } else if beyondValid {
+                chosenX = beyondX
+            } else if beforeValid {
+                chosenX = beforeX
+            } else {
+                chosenX = nil
+            }
+            guard let toX = chosenX else {
+                endPlay()
+                rompFleeNext = true
+                activity = nil
+                return
+            }
+            let apex = min(Self.maxJumpUp * k, max(38 * k, reachUp + 18 * k))
+            let dist = abs(toX - pos.x)
+            let duration = min(0.75, max(0.35, 0.28 + dist / (1100 * k) + apex / (1800 * k)))
+            let jump = Jump(from: pos, to: CGPoint(x: toX, y: here.y), duration: duration, apex: apex, surface: here.id)
+            activity = .pounce(Pounce(jump: jump))
+            return
+        }
         // 光标在半空：弧线最高点在起跳和落点正中间，所以落点放到光标后面，让最高点正好在光标下方；
         // 光标贴着桌面：直接扑到它身上
         let rawX = reachUp > 30 * k ? 2 * (cursor.x - facing * 24 * k) - pos.x : cursor.x + facing * 12 * k
@@ -1604,6 +1697,7 @@ struct RoamDirector {
             romping = true
             rompHomeAfter = mate.homeAfter
             rompSitNext = false
+            rompFleeNext = false
             tripForced = true
             releaseTrinket()
             knockGoal = nil
@@ -1617,6 +1711,8 @@ struct RoamDirector {
             switch activity {
             case .jump, .fall, .pounce, .crouch, .climb, .stalk:
                 break                                   // 让这一下做完
+            case .sit where greetingSit:
+                break                                   // 刚打完招呼坐着：保留坐姿直到结束
             case .nap(var nap):
                 nap.wakeNow(startled: false)
                 activity = .nap(nap)
@@ -1630,6 +1726,7 @@ struct RoamDirector {
         } else if world.playmate == nil, romping {
             romping = false
             rompSitNext = false
+            rompFleeNext = false
             endPlay()
             if case .stalk = activity { activity = nil }
             guard rompHomeAfter, !returning, !kicking, !visiting, !delivering, !keepingCompany else { return }
@@ -1637,53 +1734,133 @@ struct RoamDirector {
         }
     }
 
-    /// 和玩伴玩的下一步：离得远就跑过去；到了身边随机挑一样——盯着扭屁股扑它、凑过去碰鼻子、从它身边疯跑过去让它追
+    /// 陪玩时朝远离对方的方向跑开；若当前在窄窗口顶上拉不开则跳下地面
+    private mutating func rompFlee(from mate: RoamPlaymate, on here: RoamSurface, world: RoamWorld) {
+        let k = world.scale
+        let minX = here.minX + 30 * k
+        let maxX = max(minX, here.maxX - 30 * k)
+        let safe = Self.rompSafeSpacing * k
+        if here.id != world.floor.id, maxX - minX < safe * 1.8 {
+            let floor = world.floor
+            let awayDir: CGFloat = pos.x >= mate.pos.x ? 1 : -1
+            let downX = min(max(pos.x + awayDir * safe, floor.minX + 30 * k), floor.maxX - 30 * k)
+            activity = .crouch(duration: 0.12, then: makeJump(from: pos, to: CGPoint(x: downX, y: floor.y),
+                                                              surface: floor.id, k: k))
+            return
+        }
+        let awayDir: CGFloat
+        if abs(pos.x - mate.pos.x) > 1 {
+            awayDir = pos.x >= mate.pos.x ? 1 : -1
+        } else {
+            awayDir = (maxX - pos.x) >= (pos.x - minX) ? 1 : -1
+        }
+        let runDist = (130 + CGFloat(random()) * 90) * k
+        let roomAhead = awayDir > 0 ? (maxX - pos.x) : (pos.x - minX)
+        let rawGoal: CGFloat = roomAhead >= safe
+            ? pos.x + awayDir * runDist
+            : pos.x - awayDir * max(runDist, safe * 2)
+        let goal = min(max(rawGoal, minX), maxX)
+        if abs(goal - pos.x) > 12 * k {
+            activity = .walk(toX: goal, run: true)
+        } else {
+            facing = mate.pos.x >= pos.x ? 1 : -1
+            activity = .sit(remaining: 0.5)
+        }
+    }
+
+    /// 在目标表面上挑一个离对方安全距离的停靠点；桌面太窄两侧都放不下时返回 nil
+    private func rompApproachX(toward mateX: CGFloat, side: CGFloat, on surface: RoamSurface, k: CGFloat) -> CGFloat? {
+        let minX = surface.minX + 30 * k
+        let maxX = surface.maxX - 30 * k
+        guard maxX >= minX else { return nil }
+        let dist = Self.rompApproachDist * k
+        let minSafe = Self.rompMinPounceDist * k
+        for dir in [-side, side] {
+            let candidate = min(max(mateX + dir * dist, minX), maxX)
+            if abs(candidate - mateX) >= minSafe { return candidate }
+        }
+        return nil
+    }
+
+    /// 和玩伴玩的下一步：离得远就跑过去；到了身边按角色错峰——扑、碰鼻子或远离跑开引对方追
     private mutating func planRompStep(with mate: RoamPlaymate, world: RoamWorld) {
         let k = world.scale
         let side: CGFloat = mate.pos.x >= pos.x ? 1 : -1
         guard let mateSurface = mate.surfaceID else {
-            // 它在半空（正扑过来、正跳）：原地看着
             facing = side
             activity = .sit(remaining: 0.3)
             return
         }
         let dx = abs(mate.pos.x - pos.x)
-        guard surfaceID == mateSurface, dx < 190 * k else {
+        let here = surfaceID.flatMap { world.surface(id: $0) } ?? world.floor
+        if rompFleeNext {
+            rompFleeNext = false
+            if surfaceID == mateSurface && dx < Self.rompApproachDist * k * 1.4 {
+                rompFlee(from: mate, on: here, world: world)
+                return
+            }
+        }
+        if surfaceID != mateSurface || dx > Self.pounceFar * k {
             rompSitNext = false
-            _ = travelStep(to: RoamSignTarget(surfaceID: mateSurface, x: mate.pos.x - side * 90 * k), world: world,
-                           belowIsFine: true)
+            let targetSurface = world.surface(id: mateSurface) ?? world.floor
+            if let approachX = rompApproachX(toward: mate.pos.x, side: side, on: targetSurface, k: k) {
+                _ = travelStep(to: RoamSignTarget(surfaceID: mateSurface, x: approachX), world: world, belowIsFine: true)
+            } else {
+                // 对方站在窄窗口上放不下两只猫：在下方地面留出安全距离守着，不硬挤上去重叠
+                let floorX = rompApproachX(toward: mate.pos.x, side: side, on: world.floor, k: k) ?? mate.pos.x
+                if travelStep(to: RoamSignTarget(surfaceID: world.floor.id, x: floorX), world: world, belowIsFine: true) == .arrived {
+                    facing = side
+                    activity = .sit(remaining: 0.8)
+                }
+            }
+            return
+        }
+        if dx < Self.rompNoseDist * k - 8 * k {
+            rompSitNext = false
+            rompFlee(from: mate, on: here, world: world)
             return
         }
         if rompSitNext {
-            // 碰鼻子：脸对脸坐一会儿
+            // 碰鼻子：脸对脸坐一会儿，之后自然跑开拉开距离
             rompSitNext = false
+            rompFleeNext = true
             facing = side
-            activity = .sit(remaining: 1.3 + CGFloat(random()) * 1.4)
+            activity = .sit(remaining: 1.2 + CGFloat(random()) * 1.1)
             return
         }
-        let here = world.surface(id: mateSurface) ?? world.floor
+        if mate.hunting {
+            // 对方正在盯梢/扑击：不反向互扑；距离够安全就原地盯着看等它扑过来，太近了才先退开
+            if dx < Self.rompMinPounceDist * k {
+                rompFlee(from: mate, on: here, world: world)
+            } else {
+                facing = side
+                activity = .sit(remaining: 0.5)
+            }
+            return
+        }
         let roll = random()
-        if roll < 0.45 {
-            // 盯上它：notice → 潜伏 → 扭屁股 → 扑（照搬光标逗猫）
+        if roll < 0.40 && dx >= Self.rompMinPounceDist * k {
             facing = side
             playSession = true
             playPounces = 0
             playTime = 0
             activity = .stalk(Stalk(phase: .notice, wiggleNeeded: 0.5 + CGFloat(random()) * 0.6))
-        } else if roll < 0.75 {
-            // 凑过去碰碰鼻子
-            let noseX = mate.pos.x - side * 58 * k
-            if abs(noseX - pos.x) > 6 * k {
+        } else if roll < 0.68 {
+            // 凑过去碰碰鼻子（留够坐姿间距，若被边缘夹紧则改为跑开）
+            let rawNoseX = mate.pos.x - side * Self.rompNoseDist * k
+            let noseX = min(max(rawNoseX, here.minX + 20 * k), here.maxX - 20 * k)
+            if abs(noseX - mate.pos.x) < Self.rompNoseDist * k - 8 * k {
+                rompFlee(from: mate, on: here, world: world)
+            } else if abs(noseX - pos.x) > 6 * k {
                 rompSitNext = true
-                activity = .walk(toX: min(max(noseX, here.minX + 20 * k), here.maxX - 20 * k), run: false)
+                activity = .walk(toX: noseX, run: false)
             } else {
+                rompFleeNext = true
                 facing = side
-                activity = .sit(remaining: 1.3 + CGFloat(random()) * 1.4)
+                activity = .sit(remaining: 1.2 + CGFloat(random()) * 1.1)
             }
         } else {
-            // 从它身边疯跑过去：它一看跑得快就追上来
-            let past = mate.pos.x + side * (200 + CGFloat(random()) * 200) * k
-            activity = .walk(toX: min(max(past, here.minX + 30 * k), here.maxX - 30 * k), run: true)
+            rompFlee(from: mate, on: here, world: world)
         }
     }
 
@@ -1691,6 +1868,7 @@ struct RoamDirector {
     private mutating func planGreetStep(to spot: RoamSignTarget, world: RoamWorld, events: inout [RoamEvent]) {
         guard travelStep(to: spot, world: world, belowIsFine: true) == .arrived else { return }
         greeted = true
+        greetingSit = true
         activity = .sit(remaining: 3.2)
         events.append(.greeted)
     }
@@ -1935,6 +2113,8 @@ struct RoamDirector {
         budget = 3 + Int(random() * 3)
         nappedThisTrip = false
         greeted = false
+        greetingSit = false
+        rompFleeNext = false
         stepsThisTrip = 0
         currentSpeed = 0
         runBlend = 0
@@ -2351,6 +2531,8 @@ struct RoamDirector {
         visiting = false
         romping = false
         rompSitNext = false
+        rompFleeNext = false
+        greetingSit = false
         cooldown = 60 + CGFloat(random() * 60)
         checkTimer = 5
     }

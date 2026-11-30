@@ -75,6 +75,7 @@ extension VisitCompanion {
             gone.urgentOverlay?.dismiss()
             gone.window.orderOut(nil)
             if replyingToVisitorID == gone.id { replyingToVisitorID = nil }
+            if playdatePartnerID == gone.id { playdatePartnerID = nil }
         }
         visitors.removeAll { visitor in left.contains { $0.window === visitor.window } }
         // 客人都走了：「这次来掷没掷过打不打」的记录清掉
@@ -138,9 +139,13 @@ extension VisitCompanion {
         let floor = host.floor
         let seatX = current.edge == .left ? floor.minX - 220 * unit : floor.maxX + 220 * unit
         if current.greetSpot == nil {
-            // 好几只一起来：一只挨一只排开，不叠在一起
-            let queue = visitors.prefix(index).filter { $0.edge == current.edge }.count
-            current.greetSpot = VisitGreeting.spot(host: host, hostCat: home.cat, from: current.edge, queue: queue)
+            let activeGreeting = visitors.prefix(index).filter {
+                !$0.leaving && $0.leash == nil && !$0.roam.hasFinishedGreeting
+            }
+            let existingSpots = activeGreeting.compactMap(\.greetSpot)
+            let queue = activeGreeting.filter { $0.edge == current.edge }.count
+            current.greetSpot = VisitGreeting.spot(host: host, hostCat: home.cat, from: current.edge,
+                                                   queue: queue, avoiding: existingSpots)
         }
         let now = CACurrentMediaTime()
         // 拴着的、或者主人正在给它写回话时不催着离开
@@ -179,20 +184,24 @@ extension VisitCompanion {
 
         var visitorSignLines: [String] = []
         if !current.leaving && current.leash == nil && look == nil {
+            let coopSlot = visitors.prefix(index).filter {
+                !$0.leaving && $0.leash == nil && !$0.roam.isHome
+            }.count
             if coop.canKickOnHomeScreen,
                let target = coop.fileKick?.kickTarget(for: current.id.uuidString, surfaces: coop.surfaces,
                                                       floor: coop.floor, scale: unit, from: current.roam.pos) {
                 world.kickTarget = target
             } else if let sign = coop.signTarget {
-                world.signTarget = Self.companionSpot(beside: sign, in: host, index: index, spacing: 96 * unit)
+                world.signTarget = VisitCoopSpot.spot(beside: sign, in: host, slot: coopSlot)
                 visitorSignLines = coop.isFocusSign
                     ? ["一起休息一下～", "\(current.profile.displayName) 也提醒你"]
                     : ["快去看看！", "\(current.profile.displayName) 一起催你"]
             } else if let focus = coop.focusSpot {
-                world.focusSpot = Self.companionSpot(beside: focus, in: host, index: index, spacing: 82 * unit)
+                world.focusSpot = VisitCoopSpot.spot(beside: focus, in: host, slot: coopSlot)
             } else if current.petHappyTimer > 0.3 && current.roam.pose != .curl {
                 world.holdStill = true
-            } else {
+            } else if current.id == playdatePartnerID
+                && (current.roam.hasFinishedGreeting || fightRequest?.id == current.id) {
                 world.playmate = home.playmate
             }
         }
@@ -298,19 +307,6 @@ extension VisitCompanion {
             }
         }
         current.lastPetCursor = mouse
-    }
-
-    /// 并排站位：在目标旁边错开一个身位，不遮挡主猫
-    private static func companionSpot(beside target: RoamSignTarget, in world: RoamWorld,
-                                      index: Int, spacing: CGFloat) -> RoamSignTarget {
-        let surface = world.surface(id: target.surfaceID) ?? world.floor
-        let minX = surface.minX + 30 * world.scale
-        let maxX = max(minX, surface.maxX - 30 * world.scale)
-        let step = CGFloat(index / 2 + 1) * spacing
-        let dir: CGFloat = index % 2 == 0 ? 1 : -1
-        var x = target.x + dir * step
-        if x < minX || x > maxX { x = target.x - dir * step }
-        return RoamSignTarget(surfaceID: target.surfaceID, x: min(max(x, minX), maxX))
     }
 
     private func updateVisitorBubble(_ current: inout Visitor, dt: CGFloat, host: RoamWorld,

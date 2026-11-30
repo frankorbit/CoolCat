@@ -191,6 +191,8 @@ final class VisitCompanion {
     var forcedFightOutcome: Bool?
     /// 客人来了，自家猫什么时候去陪它玩、什么时候回座位
     var playdate = PlaydateClock()
+    /// 当前这一轮陪玩锁定配对的单只客人猫（多客在场时 1 对 1 互动，其余客猫自由漫游）
+    var playdatePartnerID: UUID?
     /// 连进来的连接：自己存着，断了才放手（只靠回调里的弱引用，函数一返回连接就被释放，消息全收不到）
     var incoming: [ObjectIdentifier: VisitLink] = [:]
     /// 连进来还没敲门的连接是什么时候连上的：太久不敲门就关掉
@@ -588,6 +590,7 @@ extension VisitCompanion {
         visitors.removeAll()
         endFight()
         replyingToVisitorID = nil
+        playdatePartnerID = nil
         dismissHomeReply()
     }
 
