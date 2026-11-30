@@ -82,7 +82,7 @@ enum CatRenderer {
 
     /// 可爱化的口鼻白斑：嘴边一小块 + 额头一道细白线（代替从额头贯穿到胸口的大白条）
     /// 大白脸：额头一道细白线，往下在两眼之间张开，盖住眼睛下方、两颊和下巴
-    private static let whiteFaceMask: [CGPoint] = [
+    static let whiteFaceMask: [CGPoint] = [
         CGPoint(x: 0, y: -31), CGPoint(x: 3.2, y: -22), CGPoint(x: 6, y: -12), CGPoint(x: 10, y: -6),
         CGPoint(x: 19, y: 1), CGPoint(x: 30, y: 3), CGPoint(x: 38, y: 9), CGPoint(x: 37, y: 18),
         CGPoint(x: 29, y: 29), CGPoint(x: 18, y: 42), CGPoint(x: 0, y: 48), CGPoint(x: -18, y: 42),
@@ -90,7 +90,7 @@ enum CatRenderer {
         CGPoint(x: -19, y: 1), CGPoint(x: -10, y: -6), CGPoint(x: -6, y: -12), CGPoint(x: -3.2, y: -22)
     ]
 
-    private static let cuteMuzzle: [CGPoint] = [
+    static let cuteMuzzle: [CGPoint] = [
         CGPoint(x: 0, y: -24), CGPoint(x: 2.6, y: -14), CGPoint(x: 4.5, y: -6), CGPoint(x: 10.5, y: -2.5),
         CGPoint(x: 16.5, y: 3), CGPoint(x: 20, y: 11), CGPoint(x: 18, y: 20), CGPoint(x: 10, y: 27),
         CGPoint(x: 0, y: 30), CGPoint(x: -10, y: 27), CGPoint(x: -18, y: 20), CGPoint(x: -20, y: 11),
