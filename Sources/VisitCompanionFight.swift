@@ -87,6 +87,7 @@ extension VisitCompanion {
     private func settleFight(_ fight: VisitFight, visitorIndex index: Int) {
         let name = visitors[index].profile.displayName
         let hurt = FightInjury.describe(fight.injuries)
+        notebook.fought(won: fight.hostWins, guest: name)
         if fight.hostWins {
             visitors[index].injuries.formUnion(fight.injuries)
             onNotice?("🏆 你家猫打赢了！「\(name)」\(hurt)")
@@ -260,6 +261,7 @@ extension VisitCompanion {
         guard var current = trip, current.state == .away, current.fightResult == nil else { return }
         current.fightResult = won
         trip = current
+        notebook.fought(won: won, guest: nil)
         if won {
             // 之前吃过亏、纸条正贴着：纸条上会写打赢了，不再冒一样的气泡
             if !logTrip({ $0.recordFight(won: true, injuries: []) }) {

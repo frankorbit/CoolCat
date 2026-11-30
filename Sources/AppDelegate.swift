@@ -4,6 +4,8 @@ import IOKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
+    /// 小猫的小本本（开过一次就留着，下次直接摊开）
+    private var notebookWindow: NotebookWindow?
     private var overlayWindow: OverlayWindow!
     private var renderTimer: Timer?
     private var lastFrameTime: CFTimeInterval = CACurrentMediaTime()
@@ -1065,6 +1067,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
         setupFightDebugFlags()
+        // `--open-notebook`（调试用）：启动 2 秒后摊开小猫的小本本
+        if CommandLine.arguments.contains("--open-notebook") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.openNotebook() }
+        }
         // `--letter-demo`（调试用）：启动 2 秒后假装「阿橘」带着一句话来了（不走网络）
         if CommandLine.arguments.contains("--letter-demo") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.visits.demoLetter() }
@@ -1203,13 +1209,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return item
     }
 
-    /// 「📒 小猫的小本本」：记仇记恩、身上的伤、最近几趟串门遇到的事（串门开着才有）
+    /// 「📒 小猫的小本本…」：记仇记恩、身上的伤、来过的客人、打架战绩、串门日记（串门开着才有）
     private func appendNotebook(to submenu: NSMenu) {
         guard CatSettings.shared.visits else { return }
         submenu.addItem(.separator())
-        let notebook = NSMenuItem(title: "📒 小猫的小本本", action: nil, keyEquivalent: "")
-        notebook.submenu = visits.notebookMenu()
+        let notebook = NSMenuItem(title: "📒 小猫的小本本…", action: #selector(openNotebook), keyEquivalent: "")
+        notebook.target = self
         submenu.addItem(notebook)
+    }
+
+    @objc private func openNotebook() {
+        let window = notebookWindow ?? NotebookWindow()
+        window.pageProvider = { [weak self] in
+            self?.visits.notebookPage(catName: CatProfile.mine.displayName, at: Date())
+                ?? NotebookPage(catName: CatProfile.mine.displayName, date: Date())
+        }
+        notebookWindow = window
+        window.present()
     }
 
     @objc private func enableVisitsFromMenu() {

@@ -106,6 +106,8 @@ final class VisitCompanion {
     var tripNote: VisitTripNote?
     /// 最近几趟串门遇到的事（菜单小本本里看）
     var tripHistory: [VisitTripRecord] = []
+    /// 小本本：来过的客人（长什么样、遭遇了什么）、打架战绩
+    var notebook = VisitNotebook()
     /// 自家猫往哪条屏幕边走出去（给漫游世界的 visitExit）；nil = 不串门 / 回来了
     private(set) var exitEdge: RoamEdge?
     var isOut: Bool { trip != nil }
@@ -453,6 +455,7 @@ extension VisitCompanion {
                               noteStyle: effectiveStyle, version: version)
         // 名片上写着的伤：来的时候就带着
         visitor.injuries = Set((profile.injuries ?? []).compactMap(FightInjury.init(rawValue:)))
+        notebook.guestArrived(profile, at: Date())
         if let cleanedLetter {
             mailbox.receive(from: profile.displayName, text: cleanedLetter, at: Date())
             if effectiveStyle == .envelope {

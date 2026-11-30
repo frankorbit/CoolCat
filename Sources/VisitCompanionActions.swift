@@ -143,6 +143,7 @@ extension VisitCompanion {
             && ![.air, .climb, .peek].contains(roam.pose)
         guard grounded || visitor.leash != nil else { return }
         visitor.queued = nil
+        notebook.did(action, toGuest: visitor.profile.displayName)
         switch action {
         case .leash:
             var leash = VisitorLeash(stake: roam.pos, surfaceID: roam.surfaceID ?? 0,

@@ -84,5 +84,9 @@ struct VisitTripLog: Equatable {
 struct VisitTripRecord: Equatable {
     let date: Date
     let host: String
-    let summary: String
+    let lines: [String]
+    /// 吃亏了（日记上盖个红章）
+    let gotHurt: Bool
+
+    var summary: String { lines.joined(separator: "、") }
 }

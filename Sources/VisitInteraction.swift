@@ -301,22 +301,40 @@ struct VisitMemory {
         return nil
     }
 
-    /// 小本本里的一行：记着谁的仇还要气多久、吃过谁家几条鱼，后面是想去这家的劲头（正常 = 100%）。
-    /// 仇消了、也没吃过鱼的不写
-    func entries(at date: Date) -> [String] {
-        feelings.compactMap { host, feeling -> (String, String)? in
-            let name = feeling.name ?? "某位同事"
-            let urge = Int((weight(for: host, at: date) * 100).rounded())
-            if let until = feeling.grudgeUntil, until > date {
-                let minutes = max(1, Int((until.timeIntervalSince(date) / 60).rounded(.up)))
-                let fish = feeling.fish > 0 ? "，吃过的 \(feeling.fish) 条鱼也不管用" : ""
-                return (name, "😾 记恨「\(name)」：还要气 \(minutes) 分钟\(fish)（想去的劲头 \(urge)%）")
+    /// 小本本里的一位同事：记着仇还要气几分钟、吃过几条鱼、想去这家的劲头
+    struct Friend: Equatable {
+        let host: String
+        let name: String
+        /// 还要气几分钟（nil = 没在记仇）
+        let grudgeMinutes: Int?
+        let fish: Int
+        /// 想去这家的劲头（1 = 正常）
+        let urge: Double
+    }
+
+    /// 记着仇的、吃过鱼的同事（仇消了、也没吃过鱼的不算），记仇的在前、再按名字排
+    func friends(at date: Date) -> [Friend] {
+        feelings.compactMap { host, feeling -> Friend? in
+            let grudge = feeling.grudgeUntil.flatMap { until -> Int? in
+                until > date ? max(1, Int((until.timeIntervalSince(date) / 60).rounded(.up))) : nil
             }
-            guard feeling.fish > 0 else { return nil }
-            return (name, "🐟 「\(name)」喂过 \(feeling.fish) 条小鱼干，更爱去了（想去的劲头 \(urge)%）")
+            guard grudge != nil || feeling.fish > 0 else { return nil }
+            return Friend(host: host, name: feeling.name ?? "某位同事", grudgeMinutes: grudge, fish: feeling.fish,
+                          urge: weight(for: host, at: date))
         }
-        .sorted { $0.0 < $1.0 }
-        .map(\.1)
+        .sorted { ($0.grudgeMinutes != nil ? 0 : 1, $0.name) < ($1.grudgeMinutes != nil ? 0 : 1, $1.name) }
+    }
+
+    /// 小本本里的一行文字（测试、无障碍描述用）
+    func entries(at date: Date) -> [String] {
+        friends(at: date).map { friend in
+            let urge = Int((friend.urge * 100).rounded())
+            if let minutes = friend.grudgeMinutes {
+                let fish = friend.fish > 0 ? "，吃过的 \(friend.fish) 条鱼也不管用" : ""
+                return "😾 记恨「\(friend.name)」：还要气 \(minutes) 分钟\(fish)（想去的劲头 \(urge)%）"
+            }
+            return "🐟 「\(friend.name)」喂过 \(friend.fish) 条小鱼干，更爱去了（想去的劲头 \(urge)%）"
+        }
     }
 
     /// 菜单里名字后面的小标记：😾 记仇中、🐟×2 吃过鱼

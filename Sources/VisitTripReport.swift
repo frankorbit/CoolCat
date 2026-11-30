@@ -45,8 +45,8 @@ extension VisitCompanion {
         log.finish(at: Date())
         guard !log.isEmpty else { return }
         let lines = log.lines
-        tripHistory.insert(VisitTripRecord(date: Date(), host: ended.hostName, summary: lines.joined(separator: "、")),
-                           at: 0)
+        let record = VisitTripRecord(date: Date(), host: ended.hostName, lines: lines, gotHurt: log.gotHurt)
+        tripHistory.insert(record, at: 0)
         if tripHistory.count > Self.tripHistoryLimit { tripHistory.removeLast() }
         let header = log.gotHurt ? "🤕 从「\(ended.hostName)」家回来了" : "😋 从「\(ended.hostName)」家回来了"
         showTripNote(header: header, lines: lines, home: true,
@@ -111,36 +111,18 @@ extension VisitCompanion {
 
     // MARK: Notebook
 
-    /// 菜单「📒 小猫的小本本」：记着谁的仇、吃过谁家的鱼（自己挑去谁家时照这个），身上的伤，最近几趟串门遇到的事
-    func notebookMenu() -> NSMenu {
-        let menu = NSMenu()
-        func line(_ title: String) { menu.addItem(VisitActionItem(title: title, enabled: false) {}) }
-        let now = Date()
-        line("心里记着")
-        let entries = memory.entries(at: now)
-        if entries.isEmpty {
-            line("　还没记谁的仇，也没吃过谁家的鱼")
-        } else {
-            entries.forEach { line("　" + $0) }
-        }
-        line("　（记仇一小时；喂一条鱼就原谅了。自己去串门时照这个挑）")
-        let injuries = MyInjuries.shared.state.current(at: now)
-        if !injuries.isEmpty, let healAt = MyInjuries.shared.state.healAt {
-            menu.addItem(.separator())
-            let minutes = max(1, Int((healAt.timeIntervalSince(now) / 60).rounded(.up)))
-            let sorted = injuries.sorted { $0.rawValue < $1.rawValue }
-            line("🩹 身上的伤：\(FightInjury.describe(sorted))（还有 \(minutes) 分钟好）")
-        }
-        if !tripHistory.isEmpty {
-            menu.addItem(.separator())
-            line("最近串门")
-            let time = DateFormatter()
-            time.dateFormat = "HH:mm"
-            for record in tripHistory {
-                line("　\(time.string(from: record.date)) 去「\(record.host)」家：\(record.summary)")
-            }
-        }
-        return menu
+    /// 小本本这一刻的样子：自己的伤、记仇记恩、来过的客人、战绩、串门日记
+    func notebookPage(catName: String, at date: Date) -> NotebookPage {
+        let state = MyInjuries.shared.state
+        let injuries = state.current(at: date).sorted { $0.rawValue < $1.rawValue }
+        let heal = injuries.isEmpty ? nil
+            : state.healAt.map { max(1, Int(($0.timeIntervalSince(date) / 60).rounded(.up))) }
+        var looks: [String: CatProfile] = [:]
+        notebook.recentGuests.forEach { looks[$0.name] = $0.profile }
+        return NotebookPage(catName: catName, date: date, injuries: injuries, healMinutes: heal,
+                            friends: memory.friends(at: date), guests: notebook.recentGuests,
+                            fightsWon: notebook.fightsWon, fightsLost: notebook.fightsLost, diary: tripHistory,
+                            looks: looks)
     }
 }
 

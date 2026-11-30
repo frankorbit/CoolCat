@@ -52,6 +52,11 @@ if let idx = CommandLine.arguments.firstIndex(of: "--render-siamese-preview"),
 }
 
 // 打架效果图（调试用）
+if let idx = CommandLine.arguments.firstIndex(of: "--render-notebook"),
+   idx + 1 < CommandLine.arguments.count {
+    NotebookArt.renderPreview(toDirectory: CommandLine.arguments[idx + 1])
+    exit(0)
+}
 if let idx = CommandLine.arguments.firstIndex(of: "--render-fight-preview"),
    idx + 1 < CommandLine.arguments.count {
     FightPreview.render(toDirectory: CommandLine.arguments[idx + 1])
