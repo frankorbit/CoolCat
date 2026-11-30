@@ -260,24 +260,154 @@ struct VisitHostCat {
 }
 
 enum VisitGreeting {
+    /// 打招呼与协作站位的默认中心间距与最小不重叠间距（画布单位，乘 scale）
+    static let slotSpacing: CGFloat = 125
+    static let minSlotGap: CGFloat = 115
+
+    /// 在指定表面上找一个不与 taken 重叠的安全位置；放不下返回 nil
+    fileprivate static func pickOnSurface(_ surface: RoamSurface, margin: CGFloat, candidates: [CGFloat],
+                                          taken: [CGFloat], minGap: CGFloat) -> CGFloat? {
+        let minX = surface.minX + margin
+        let maxX = surface.maxX - margin
+        guard maxX >= minX else { return nil }
+        for raw in candidates {
+            let x = min(max(raw, minX), maxX)
+            if taken.allSatisfy({ abs(x - $0) >= minGap }) {
+                return x
+            }
+        }
+        return nil
+    }
+
     /// 进门先去哪儿打招呼：自家猫在座位上就去座位窗口旁边的地上；在外面就去它旁边，站在客人进来的那一侧。
-    /// 同一边进来的第二只、第三只往外再让一个身位
+    /// 若进门侧靠近屏幕或窗口边缘放不下，自动翻到另一侧或排到地面，避免多猫被 clamp 压在同一点。
     static func spot(host: RoamWorld, hostCat: (pos: CGPoint, surfaceID: Int)?, from edge: RoamEdge,
-                     queue: Int) -> RoamSignTarget {
+                     queue: Int, avoiding existing: [RoamSignTarget] = []) -> RoamSignTarget {
         let unit = host.scale
         let side: CGFloat = edge == .left ? -1 : 1
-        let extra = CGFloat(queue) * 85 * unit
+        let spacing = Self.slotSpacing * unit
+        let minGap = Self.minSlotGap * unit
+        let floor = host.floor
+
         guard let hostCat, let surface = host.surface(id: hostCat.surfaceID) else {
-            let floor = host.floor
-            // 离座位窗口留出大半个猫身，不压在键盘上
-            let gap = 110 * unit + extra
-            let spot = side > 0 ? host.homeRect.maxX + gap : host.homeRect.minX - gap
+            let blockLeft = min(host.homeRect.minX, host.seat.x - 40 * unit)
+            let blockRight = max(host.homeRect.maxX, host.seat.x + 40 * unit)
+            let taken = existing.filter { $0.surfaceID == floor.id }.map(\.x)
+            let leftAnchor = blockLeft - 95 * unit
+            let rightAnchor = blockRight + 95 * unit
+            let startRank = existing.isEmpty ? max(0, queue) : 0
+            let maxRank = max(queue, taken.count) + 4
+            var candidates: [CGFloat] = []
+            // 优先进门那一侧往外排，放不下再翻到主猫另一侧往外排
+            for dir in [side, -side] {
+                let start = dir > 0 ? rightAnchor : leftAnchor
+                for rank in startRank...maxRank {
+                    let x = start + dir * CGFloat(rank) * spacing
+                    if x >= floor.minX + 60 * unit && x <= floor.maxX - 60 * unit {
+                        candidates.append(x)
+                    }
+                }
+            }
+            if let x = pickOnSurface(floor, margin: 60 * unit, candidates: candidates, taken: taken, minGap: minGap) {
+                return RoamSignTarget(surfaceID: floor.id, x: x)
+            }
+            // 极端窄屏兜底：挑离主猫和已有客猫最远的地面点
+            let fallback = side > 0 ? leftAnchor : rightAnchor
             return RoamSignTarget(surfaceID: floor.id,
-                                  x: min(max(spot, floor.minX + 60 * unit), floor.maxX - 60 * unit))
+                                  x: min(max(fallback, floor.minX + 60 * unit), floor.maxX - 60 * unit))
         }
-        let spot = hostCat.pos.x + side * (90 * unit + extra)
-        return RoamSignTarget(surfaceID: surface.id,
-                              x: min(max(spot, surface.minX + 30 * unit), surface.maxX - 30 * unit))
+
+        let surfaceTaken = [hostCat.pos.x] + existing.filter { $0.surfaceID == surface.id }.map(\.x)
+        let startRank = existing.isEmpty ? max(0, queue) + 1 : 1
+        let maxRank = max(queue, surfaceTaken.count) + 3
+        var surfaceCandidates: [CGFloat] = []
+        for dir in [side, -side] {
+            for rank in startRank...maxRank {
+                let x = hostCat.pos.x + dir * CGFloat(rank) * spacing
+                if x >= surface.minX + 30 * unit && x <= surface.maxX - 30 * unit {
+                    surfaceCandidates.append(x)
+                }
+            }
+        }
+        if let x = pickOnSurface(surface, margin: 30 * unit, candidates: surfaceCandidates,
+                                 taken: surfaceTaken, minGap: minGap) {
+            return RoamSignTarget(surfaceID: surface.id, x: x)
+        }
+
+        // 窗口顶放不下：确定性溢出到主猫正下方的地面两侧
+        var floorTaken = existing.filter { $0.surfaceID == floor.id }.map(\.x)
+        if surface.id == floor.id { floorTaken.append(hostCat.pos.x) }
+        var floorCandidates: [CGFloat] = surface.id == floor.id ? [] : [hostCat.pos.x]
+        for rank in 1...(maxRank + 2) {
+            for dir in [side, -side] {
+                floorCandidates.append(hostCat.pos.x + dir * CGFloat(rank) * spacing)
+            }
+        }
+        if let x = pickOnSurface(floor, margin: 60 * unit, candidates: floorCandidates,
+                                 taken: floorTaken, minGap: minGap) {
+            return RoamSignTarget(surfaceID: floor.id, x: x)
+        }
+        return RoamSignTarget(surfaceID: floor.id,
+                              x: min(max(hostCat.pos.x, floor.minX + 60 * unit), floor.maxX - 60 * unit))
+    }
+}
+
+/// 举牌提醒 / 陪番茄钟时的协作并排站位：按活跃客猫的确定性槽位分配，窄窗口放不下时确定性溢出到地面
+enum VisitCoopSpot {
+    static func spot(beside target: RoamSignTarget, in world: RoamWorld,
+                     slot: Int, spacing: CGFloat = VisitGreeting.slotSpacing,
+                     avoiding blocked: [RoamSignTarget] = []) -> RoamSignTarget {
+        let unit = world.scale
+        let stepGap = spacing * unit
+        let minGap = min(stepGap - 10 * unit, VisitGreeting.minSlotGap * unit)
+        let surface = world.surface(id: target.surfaceID) ?? world.floor
+        let floor = world.floor
+        let isFloorTarget = surface.id == floor.id
+
+        var surfaceTaken: [CGFloat] = [target.x] + blocked.filter { $0.surfaceID == surface.id }.map(\.x)
+        var floorTaken: [CGFloat] = (isFloorTarget ? [target.x] : [])
+            + blocked.filter { $0.surfaceID == floor.id }.map(\.x)
+
+        for s in 0...max(0, slot) {
+            let preferredDir: CGFloat = s % 2 == 0 ? 1 : -1
+            let maxRing = s + 2
+            var surfaceCandidates: [CGFloat] = []
+            for ring in 1...maxRing {
+                let offset = CGFloat(ring) * stepGap
+                for dir in [preferredDir, -preferredDir] {
+                    let x = target.x + dir * offset
+                    if x >= surface.minX + 30 * unit && x <= surface.maxX - 30 * unit {
+                        surfaceCandidates.append(x)
+                    }
+                }
+            }
+            if let x = VisitGreeting.pickOnSurface(surface, margin: 30 * unit, candidates: surfaceCandidates,
+                                                   taken: surfaceTaken, minGap: minGap) {
+                surfaceTaken.append(x)
+                if isFloorTarget { floorTaken.append(x) }
+                if s == slot {
+                    return RoamSignTarget(surfaceID: surface.id, x: x)
+                }
+                continue
+            }
+
+            // 当前窗口顶放不下该槽位：确定性排到目标正下方的地面，不 clamp 回主猫位置
+            var floorCandidates: [CGFloat] = isFloorTarget ? [] : [target.x]
+            for ring in 1...(maxRing + 2) {
+                let offset = CGFloat(ring) * stepGap
+                for dir in [preferredDir, -preferredDir] {
+                    floorCandidates.append(target.x + dir * offset)
+                }
+            }
+            let x = VisitGreeting.pickOnSurface(floor, margin: 30 * unit, candidates: floorCandidates,
+                                                taken: floorTaken, minGap: minGap)
+                ?? min(max(target.x + preferredDir * stepGap, floor.minX + 30 * unit), floor.maxX - 30 * unit)
+            floorTaken.append(x)
+            if s == slot {
+                return RoamSignTarget(surfaceID: floor.id, x: x)
+            }
+        }
+        return target
     }
 }
 

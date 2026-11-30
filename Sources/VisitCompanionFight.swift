@@ -204,6 +204,11 @@ extension VisitCompanion {
 
 /// 自家猫陪客人玩（也管「打一架」时冲过去）
 extension VisitCompanion {
+    /// 这只客人猫是否已打完招呼、且此刻适合陪玩
+    private func isPlayableVisitor(_ visitor: Visitor) -> Bool {
+        !visitor.leaving && !visitor.roam.isHome && visitor.leash == nil && visitor.roam.hasFinishedGreeting
+    }
+
     /// 现在要不要让自家猫去陪客人玩（每帧问一次）
     /// - Parameters:
     ///   - canPlay: 现在方便玩（没开会、agent 没在等你、没开番茄钟、没在踢文件、自家猫没出门）
@@ -211,22 +216,39 @@ extension VisitCompanion {
     func updatePlaydate(now: CFTimeInterval, canPlay: Bool, userBusy: Bool) -> Bool {
         // 菜单里点了「打一架」、或者正在打：自家猫一定出来（冲过去 / 留在原地打完）
         if canPlay && (fightRequest != nil || fight != nil) { return true }
-        let hasGuest = visitors.contains { !$0.leaving && !$0.roam.isHome && $0.leash == nil }
-        return playdate.update(now: now, hasGuest: hasGuest, canPlay: canPlay, userBusy: userBusy)
+        let hasGuest = visitors.contains(where: isPlayableVisitor)
+        let playing = playdate.update(now: now, hasGuest: hasGuest, canPlay: canPlay, userBusy: userBusy)
+        if !playing {
+            playdatePartnerID = nil
+        } else if let partnerID = playdatePartnerID,
+                  !visitors.contains(where: { $0.id == partnerID && isPlayableVisitor($0) }) {
+            playdatePartnerID = nil
+        }
+        return playing
     }
 
-    /// 自家猫的玩伴：离它最近的那只客人猫（正要走的不算）
+    /// 自家猫的玩伴：点了「打一架」就冲那只去，不然本轮锁定单只已打完招呼的客人猫（1 对 1 互动）
     func playmateForHost(near cat: CGPoint) -> RoamPlaymate? {
-        let guests = visitors.filter { !$0.leaving && !$0.roam.isHome && $0.leash == nil }
-        // 点了「打一架」就冲那只去，不然找离得最近的
-        let requested = fightRequest.flatMap { request in guests.first { $0.id == request.id } }
-        let closest = guests.min { abs($0.roam.pos.x - cat.x) < abs($1.roam.pos.x - cat.x) }
-        guard let nearest = requested ?? closest else {
-            return nil
+        let partner: Visitor?
+        if let request = fightRequest,
+           let requested = visitors.first(where: {
+               $0.id == request.id && !$0.leaving && !$0.roam.isHome && $0.leash == nil
+           }) {
+            partner = requested
+            playdatePartnerID = requested.id
+        } else {
+            let guests = visitors.filter(isPlayableVisitor)
+            if let partnerID = playdatePartnerID, let existing = guests.first(where: { $0.id == partnerID }) {
+                partner = existing
+            } else {
+                partner = guests.min(by: { abs($0.roam.pos.x - cat.x) < abs($1.roam.pos.x - cat.x) })
+                playdatePartnerID = partner?.id
+            }
         }
-        let airborne = nearest.roam.pose == .air
-        return RoamPlaymate(pos: nearest.roam.pos, surfaceID: airborne ? nil : nearest.roam.surfaceID,
-                            speed: nearest.speed, homeAfter: true)
+        guard let partner else { return nil }
+        let airborne = partner.roam.pose == .air
+        return RoamPlaymate(pos: partner.roam.pos, surfaceID: airborne ? nil : partner.roam.surfaceID,
+                            speed: partner.speed, homeAfter: true, hunting: partner.roam.isHunting)
     }
 }
 

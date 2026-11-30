@@ -861,7 +861,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         lastRoamPos = roam.pos
         let hostMate = playing && catHere && !roam.isAwayVisiting
             ? RoamPlaymate(pos: roam.pos, surfaceID: roam.pose == .air ? nil : roam.surfaceID, speed: catSpeed,
-                           homeAfter: false) : nil
+                           homeAfter: false, hunting: roam.isHunting) : nil
         let homeCat = VisitHostCat(cat: catHere ? roam.surfaceID.map { (roam.pos, $0) } : nil,
                                    playmate: hostMate, keyIdle: keyIdle)
         let hostWorld = visitorHostWorld ?? world
