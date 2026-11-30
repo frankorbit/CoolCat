@@ -2062,7 +2062,7 @@ enum CatRenderer {
         }
     }
 
-    /// 头戴式耳机：头梁是投影到 2.5D 头部椭球上的一段弧，耳罩贴在两颊外侧。
+    /// 头戴式耳机：头梁贴合头部外轮廓画在背景层，耳罩贴在两颊外侧。
     /// headphonesOn < 1 时从头顶往下"戴上"（弹簧过冲 → 啪嗒一下）。
     private static func drawHeadphones(
         in ctx: CGContext,
@@ -2098,14 +2098,18 @@ enum CatRenderer {
             CGPoint(x: x * k, y: y * k)
         }
 
-        func cupState(sign: CGFloat) -> (anchor: CGPoint, normalZ: CGFloat, isFar: Bool) {
+        func cupState(sign: CGFloat) -> (anchor: CGPoint, center: CGPoint, faceOpen: CGFloat, isFar: Bool) {
             let p3d = projectHead3D(x: sign * 42.5 * headScale, y: -1.5, z: 0, yawRad: yawRad, pitchRad: pitchRad)
             // 耳罩朝外的法线 (sign,0,0) 经 yaw 后的 z 分量 > 0 表示朝向观众
             let normalZ = -sign * sin(yawRad)
             let isFar = p3d.z < -6 || normalZ < -0.28
-            let anchorX = sign * sideX + cheekShift * 0.4
-            let anchorY: CGFloat = -2.0 + pitch * 3.5
-            return (H(anchorX, anchorY), normalZ, isFar)
+            let faceOpen = max(0, normalZ) // 0 = 侧面看，1 = 正对外壳
+            let farHide = max(0, -normalZ) // 转过去时远侧略微内收，露出半边耳罩
+            let anchor = H(sign * sideX + cheekShift * 0.4, -2.0 + pitch * 3.5)
+            // 耳罩紧贴头两侧外缘：近侧微微朝脸前转出外壳，远侧略收进头后
+            let center = CGPoint(x: anchor.x + sign * (2.2 - faceOpen * 2.2 - farHide * 2.5) * k,
+                                 y: anchor.y + 1.5 * k)
+            return (anchor, center, faceOpen, isFar)
         }
 
         let leftState = cupState(sign: -1)
@@ -2152,13 +2156,11 @@ enum CatRenderer {
 
         for (sign, state) in [(-1 as CGFloat, leftState), (1 as CGFloat, rightState)] {
             guard (layer == .back) == state.isFar else { continue }
-            let faceOpen = max(0, state.normalZ) // 0 = 侧面看，1 = 正对外壳
-            let farHide = max(0, -state.normalZ) // 转过去时远侧略微内收，露出半边耳罩
+            let faceOpen = state.faceOpen
             let w: CGFloat = (12.5 + faceOpen * 8.5) * k
             let h: CGFloat = 25 * k
-            // 耳罩紧贴头两侧外缘：近侧微微朝脸前转出外壳，远侧略收进头后
-            let cx = state.anchor.x + sign * (2.2 - faceOpen * 2.2 - farHide * 2.5) * k
-            let cy = state.anchor.y + 1.5 * k
+            let cx = state.center.x
+            let cy = state.center.y
 
             // 连接头梁的小滑块
             let slider = CGPoint(x: state.anchor.x, y: state.anchor.y - 7.5 * k)
@@ -2212,10 +2214,7 @@ enum CatRenderer {
         // 麦克风杆：固定从左耳罩伸出，弹簧从下垂位置转到嘴边
         let boom = max(0, physics.boomMic.value)
         if layer == .front && boom > 0.02 {
-            let leftFace = max(0, leftState.normalZ)
-            let leftFar = max(0, -leftState.normalZ)
-            let root = CGPoint(x: leftState.anchor.x - (2.2 - leftFace * 2.2 - leftFar * 2.5) * k,
-                               y: leftState.anchor.y + 4.5 * k)
+            let root = CGPoint(x: leftState.center.x, y: leftState.center.y + 3.0 * k)
             let restTip = H(-sideX - 3 + cheekShift * 0.4, 30 + pitch * 3.5)
             let liveTip = projectHead3D(x: -10, y: 14.5, z: 30, yawRad: yawRad, pitchRad: pitchRad).pt
             let tip = CGPoint(x: restTip.x + (liveTip.x - restTip.x) * boom, y: restTip.y + (liveTip.y - restTip.y) * boom)
