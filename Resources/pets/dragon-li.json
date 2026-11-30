@@ -1,0 +1,13 @@
+{
+  "accent": "#3E352B",
+  "eye": "#C9D85A",
+  "id": "dragon-li",
+  "main": "#9C8A6E",
+  "name": "狸花猫",
+  "secondary": "#EFE6D6",
+  "shape": {
+    "earSize": 1.1,
+    "headWidth": 0.96
+  },
+  "style": "tabby"
+}

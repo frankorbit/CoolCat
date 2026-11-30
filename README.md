@@ -238,11 +238,12 @@ $CAT ctl status                     # 当前状态 JSON（实时写在 ~/Library
 $CAT ctl pet schema                 # 自定义猫 PetSpec 的 JSON Schema 和字段说明
 $CAT ctl pet list                   # 经典猫、内置猫、自定义猫，以及现在选中的是哪只
 $CAT ctl pet preview my-cat.json /tmp/my-cat.png   # 不开窗口画预览：坐着、侧头、打字、漫步、飞奔、打盹
-$CAT ctl pet save my-cat.json --select             # 校验并保存到 pets/<id>.json，顺手切过去
+$CAT ctl pet save my-cat.json --select              # 校验并保存到本机 pets/<id>.json，顺手切过去（默认 --target local）
+$CAT ctl pet save my-cat.json --target builtin      # 写入项目默认内置猫目录 Resources/pets/<id>.json（./build.sh 后生效）
 $CAT ctl appearance --name 阿橘 --accessory scarf --scale 1.2
 ```
 
-自定义猫存在 `~/Library/Application Support/CoolCat/pets/` 下，正在运行的 CoolCat 会马上热重载；`pet get / select / delete` 用来查看、切换、删除。命令行只读写本机文件，不联网。
+自定义猫存在 `~/Library/Application Support/CoolCat/pets/` 下，正在运行的 CoolCat 会马上热重载；项目内置猫同样以 JSON 存放在仓库 `Resources/pets/` 下，构建时打包进 App。`pet get / select / delete` 用来查看、切换、删除。命令行只读写本机文件，不联网。
 
 ## 🎄 冬天与圣诞
 

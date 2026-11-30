@@ -538,9 +538,18 @@ enum PetSpecSchema {
         var accessories: [String]
     }
 
+    struct SaveTargetDoc: Codable {
+        var name: String
+        var directory: String
+        var needsRebuild: Bool
+        var description: String
+    }
+
     struct Document: Codable {
         var schemaVersion: Int
         var storageDirectory: String
+        var builtInStorageDirectory: String
+        var saveTargets: [SaveTargetDoc]
         var fields: [FieldDoc]
         var shapeFields: [FieldDoc]
         var appearanceOptions: AppearanceOptionsDoc
@@ -548,9 +557,25 @@ enum PetSpecSchema {
     }
 
     static func build() -> Document {
-        Document(
+        let builtInDir = PetLibrary.findRepoBuiltInDirectory()?.path ?? "Resources/pets"
+        return Document(
             schemaVersion: 1,
             storageDirectory: PetLibrary.customDirectoryURL.path,
+            builtInStorageDirectory: builtInDir,
+            saveTargets: [
+                SaveTargetDoc(
+                    name: "local",
+                    directory: PetLibrary.customDirectoryURL.path,
+                    needsRebuild: false,
+                    description: "默认目标：保存到本机自定义目录，支持 --select 立即热重载，不改动仓库代码"
+                ),
+                SaveTargetDoc(
+                    name: "builtin",
+                    directory: builtInDir,
+                    needsRebuild: true,
+                    description: "写入项目默认内置猫目录 Resources/pets/<id>.json，需重新运行 ./build.sh 后生效"
+                ),
+            ],
             fields: [
                 FieldDoc(name: "id", type: "string", required: true, values: nil, range: "1...48 chars, ^[a-z0-9][a-z0-9_-]*$", defaultValue: nil,
                          description: "唯一标识符，同时用作文件名 <id>.json（不能与内置猫 ID 重复）"),
@@ -808,10 +833,13 @@ enum AgentControlCLI {
 
     private struct PetSaveResponse: Codable {
         var ok: Bool = true
+        var target: String
         var pet: PetSpec
         var path: String
         var selected: Bool
         var notifiedRunningApp: Bool
+        var needsRebuild: Bool
+        var note: String? = nil
     }
 
     private struct PetSelectResponse: Codable {
@@ -908,22 +936,74 @@ enum AgentControlCLI {
             exit(0)
 
         case "save":
+            let usage = "用法: CoolCat ctl pet save <file.json|-> [--target local|builtin] [--builtin-dir <dir>] [--select]"
             var fileArg: String?
             var selectAfter = false
-            for arg in rest {
-                if arg == "--select" {
+            var target = "local"
+            var builtinDirArg: String?
+            var idx = 0
+            while idx < rest.count {
+                let arg = rest[idx]
+                switch arg {
+                case "--select":
                     selectAfter = true
-                } else if arg.hasPrefix("-") && arg != "-" {
-                    fail("未知参数 '\(arg)'。用法: CoolCat ctl pet save <file.json|-> [--select]")
-                } else if fileArg == nil {
-                    fileArg = arg
-                } else {
-                    fail("参数过多：只能指定一个输入文件")
+                case "--target":
+                    idx += 1
+                    guard idx < rest.count else { fail("--target 缺少参数（local 或 builtin）。\(usage)") }
+                    target = rest[idx].lowercased()
+                    guard target == "local" || target == "builtin" else {
+                        fail("未知 --target '\(rest[idx])'（仅支持 local 或 builtin）。\(usage)")
+                    }
+                case "--builtin-dir":
+                    idx += 1
+                    guard idx < rest.count else { fail("--builtin-dir 缺少目录路径。\(usage)") }
+                    builtinDirArg = rest[idx]
+                default:
+                    if arg.hasPrefix("-") && arg != "-" {
+                        fail("未知参数 '\(arg)'。\(usage)")
+                    } else if fileArg == nil {
+                        fileArg = arg
+                    } else {
+                        fail("参数过多：只能指定一个输入文件")
+                    }
                 }
+                idx += 1
             }
-            guard let fileArg else { fail("用法: CoolCat ctl pet save <file.json|-> [--select]") }
+            guard let fileArg else { fail(usage) }
+            if target == "local", builtinDirArg != nil {
+                fail("--builtin-dir 仅配合 --target builtin 使用")
+            }
+            if target == "builtin", selectAfter {
+                fail("--target builtin 写入项目 Resources/pets/，需运行 ./build.sh 重新构建后才能选中；若想立即热重载使用请改用 --target local --select")
+            }
             let spec = decodePetSpec(from: fileArg)
             do {
+                if target == "builtin" {
+                    let targetDir: URL
+                    if let builtinDirArg {
+                        targetDir = URL(fileURLWithPath: builtinDirArg, isDirectory: true)
+                    } else if let envDir = ProcessInfo.processInfo.environment["COOLCAT_BUILTIN_PETS_DIR"], !envDir.isEmpty {
+                        targetDir = URL(fileURLWithPath: envDir, isDirectory: true)
+                    } else if let repoDir = PetLibrary.findRepoBuiltInDirectory() {
+                        targetDir = repoDir
+                    } else {
+                        fail("未找到项目内置猫目录 Resources/pets（请在 CoolCat 仓库目录内运行，或通过 --builtin-dir 指定目录）")
+                    }
+                    let url = try PetLibrary.shared.saveBuiltInPet(spec, in: targetDir)
+                    let saved = spec.normalizedForStorage()
+                    printJSON(PetSaveResponse(
+                        ok: true,
+                        target: "builtin",
+                        pet: saved,
+                        path: url.path,
+                        selected: false,
+                        notifiedRunningApp: false,
+                        needsRebuild: true,
+                        note: "已写入项目默认内置猫目录，运行 ./build.sh 重新构建后生效"
+                    ))
+                    exit(0)
+                }
+
                 let url = try PetLibrary.shared.saveCustomPet(spec)
                 let saved = PetLibrary.shared.pet(id: spec.id) ?? spec.normalizedForStorage()
                 let msg = AgentControlMessage(
@@ -943,7 +1023,15 @@ enum AgentControlCLI {
                         prefs.synchronize()
                     }
                 }
-                printJSON(PetSaveResponse(ok: true, pet: saved, path: url.path, selected: selectAfter, notifiedRunningApp: running))
+                printJSON(PetSaveResponse(
+                    ok: true,
+                    target: "local",
+                    pet: saved,
+                    path: url.path,
+                    selected: selectAfter,
+                    notifiedRunningApp: running,
+                    needsRebuild: false
+                ))
                 exit(0)
             } catch let error as PetLibraryError {
                 if case .validationFailed(let details) = error {
@@ -1212,8 +1300,9 @@ enum AgentControlCLI {
           CoolCat ctl pet preview <file.json|-> <out.png> [--accessory <acc>] [--keyboard <kb>]
               离屏渲染单只猫预览图（坐姿正脸/侧头/打字 + 漫步/飞奔/打盹）
 
-          CoolCat ctl pet save <file.json|-> [--select]
-              校验并保存自定义猫咪到 pets/<id>.json（可选立即切换），运行中的 CoolCat 会热重载
+          CoolCat ctl pet save <file.json|-> [--target local|builtin] [--builtin-dir <dir>] [--select]
+              校验并保存猫咪 JSON：默认 --target local 写入本机 pets/<id>.json（支持 --select 立即热重载）；
+              --target builtin 写入项目默认目录 Resources/pets/<id>.json（需重新运行 ./build.sh 后生效）
 
           CoolCat ctl pet select <id>
               切换到指定猫咪（PetSpec id 或经典猫 classicBlack/siamese/shorthair/orangeWhite）

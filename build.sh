@@ -13,6 +13,12 @@ mkdir -p "$MACOS_DIR" "$RES_DIR"
 
 cp "$ROOT/Resources/Info.plist" "$CONTENTS/Info.plist"
 
+if [ -d "$ROOT/Resources/pets" ]; then
+    rm -rf "$RES_DIR/pets"
+    mkdir -p "$RES_DIR/pets"
+    cp "$ROOT/Resources/pets/"*.json "$RES_DIR/pets/"
+fi
+
 if [ -f "$ROOT/Resources/AppIcon.icns" ]; then
     cp "$ROOT/Resources/AppIcon.icns" "$RES_DIR/AppIcon.icns"
 else

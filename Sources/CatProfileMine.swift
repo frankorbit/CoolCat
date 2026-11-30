@@ -29,7 +29,7 @@ extension CatProfile {
                           breed: pet?.name ?? settings.coatTheme.breedName,
                           coat: settings.coatTheme.rawValue, eye: settings.eyeTheme.rawValue, petID: pet?.id,
                           accessory: settings.accessory.rawValue,
-                          petSpec: pet.flatMap { PetLibrary.shared.isBuiltIn(id: $0.id) ? nil : $0 },
+                          petSpec: pet,
                           injuries: injuriesOnCard)
     }
 }

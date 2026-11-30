@@ -1,0 +1,13 @@
+{
+  "accent": "#6F747C",
+  "eye": "#E2B04A",
+  "id": "scottish-fold",
+  "main": "#C9CDD3",
+  "name": "折耳猫",
+  "secondary": "#F6F4F0",
+  "shape": {
+    "earStyle": "folded",
+    "headWidth": 1.08
+  },
+  "style": "tabby"
+}
