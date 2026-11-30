@@ -1,0 +1,14 @@
+{
+  "accent": "#C0702F",
+  "eye": "#7BC96F",
+  "id": "orange-tabby",
+  "main": "#E9A15B",
+  "name": "大橘",
+  "secondary": "#FBF3E6",
+  "shape": {
+    "bodyWidth": 1.14,
+    "headWidth": 1.1,
+    "tailWidth": 1.1
+  },
+  "style": "tabby"
+}

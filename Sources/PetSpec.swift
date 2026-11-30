@@ -283,39 +283,47 @@ final class PetLibrary {
         dataDirectoryURL.appendingPathComponent("pets", isDirectory: true)
     }
 
-    static let builtIns: [PetSpec] = [
-        PetSpec(id: "orange-tabby", name: "大橘", style: .tabby,
-                main: "#E9A15B", secondary: "#FBF3E6", accent: "#C0702F", eye: "#7BC96F",
-                shape: .init(bodyWidth: 1.14, tailWidth: 1.1, headWidth: 1.1)),
-        PetSpec(id: "dragon-li", name: "狸花猫", style: .tabby,
-                main: "#9C8A6E", secondary: "#EFE6D6", accent: "#3E352B", eye: "#C9D85A",
-                shape: .init(earSize: 1.1, headWidth: 0.96)),
-        PetSpec(id: "tuxedo", name: "奶牛猫", style: .bicolor,
-                main: "#232326", secondary: "#F7F5F0", accent: "#232326", eye: "#E9C84A"),
-        PetSpec(id: "calico", name: "三花", style: .bicolor,
-                main: "#E39A4F", secondary: "#FAF6EE", accent: "#2E2A28", eye: "#D9A43B", tricolor: true),
-        PetSpec(id: "british-blue", name: "英短蓝猫", style: .solid,
-                main: "#8C97A6", secondary: "#A9B2BE", accent: "#6E7887", eye: "#E8A13A",
-                shape: .init(earSize: 0.8, bodyWidth: 1.12, headWidth: 1.16)),
-        PetSpec(id: "scottish-fold", name: "折耳猫", style: .tabby,
-                main: "#C9CDD3", secondary: "#F6F4F0", accent: "#6F747C", eye: "#E2B04A",
-                shape: .init(earStyle: .folded, headWidth: 1.08)),
-        PetSpec(id: "ragdoll", name: "布偶猫", style: .colorpoint,
-                main: "#7E7280", secondary: "#F7F2EC", accent: "#5E5463", eye: "#5FA8F0",
-                shape: .init(bodyWidth: 1.06, tailWidth: 1.12)),
-        PetSpec(id: "white", name: "小白", style: .solid,
-                main: "#F4F1EB", secondary: "#FFFFFF", accent: "#D9D3C9", eye: "#7FC4F2", eye2: "#E8B64A"),
-        PetSpec(id: "golden", name: "金渐层", style: .solid,
-                main: "#DDB070", secondary: "#F1D9A8", accent: "#B98A4C", eye: "#6FB86A",
-                shape: .init(earSize: 0.9, bodyWidth: 1.08, headWidth: 1.06, fluffy: true)),
-        // 德文卷毛（黑白）：黑头顶黑耳朵、大白脸、深蓝灰大眼睛、超大招风耳、卷胡须、身上小卷毛
-        PetSpec(id: "devon-rex", name: "德文卷毛", style: .bicolor,
-                main: "#2A2527", secondary: "#FBF8F4", accent: "#2A2527", eye: "#4C6787",
-                shape: .init(earSize: 1.65, bodyWidth: 0.64, tailWidth: 0.78, headWidth: 1.0,
-                             earFlare: 0.62, eyeScale: 0.94, curlyWhiskers: true, wavyCoat: true, headSize: 0.84, limbWidth: 0.68, headShape: .wedge),
-                whiteFace: true, whiteLegs: true)
+    /// 保持既有 10 只内置猫在设置页与展示图里的顺序；新增内置猫按 id 排在后面
+    private static let defaultBuiltInOrder = [
+        "orange-tabby", "dragon-li", "tuxedo", "calico", "british-blue",
+        "scottish-fold", "ragdoll", "white", "golden", "devon-rex",
     ]
 
+    /// 定位仓库源码里的 Resources/pets 目录（用于 CLI `--target builtin` 或未打包运行）
+    static func findRepoBuiltInDirectory(startingAt path: String = FileManager.default.currentDirectoryPath) -> URL? {
+        let fm = FileManager.default
+        var current = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
+        while true {
+            let petsDir = current.appendingPathComponent("Resources/pets", isDirectory: true)
+            let marker = current.appendingPathComponent("Sources/PetSpec.swift")
+            var isDir: ObjCBool = false
+            if fm.fileExists(atPath: petsDir.path, isDirectory: &isDir), isDir.boolValue,
+               fm.fileExists(atPath: marker.path) {
+                return petsDir
+            }
+            let parent = current.deletingLastPathComponent()
+            if parent.path == current.path { return nil }
+            current = parent
+        }
+    }
+
+    static var builtInDirectoryURL: URL? {
+        let fm = FileManager.default
+        if let dir = ProcessInfo.processInfo.environment["COOLCAT_BUILTIN_PETS_DIR"], !dir.isEmpty {
+            return URL(fileURLWithPath: dir, isDirectory: true)
+        }
+        if let bundled = Bundle.main.resourceURL?.appendingPathComponent("pets", isDirectory: true) {
+            var isDir: ObjCBool = false
+            if fm.fileExists(atPath: bundled.path, isDirectory: &isDir), isDir.boolValue {
+                return bundled
+            }
+        }
+        return findRepoBuiltInDirectory()
+    }
+
+    static var builtIns: [PetSpec] { shared.builtInPets }
+
+    private(set) var builtInPets: [PetSpec] = []
     private(set) var customPets: [PetSpec] = []
     private var customFileURLs: [String: URL] = [:]
     /// 离屏单猫预览时的临时覆盖（不读写 CatSettings）
@@ -324,13 +332,14 @@ final class PetLibrary {
     }
 
     private init() {
+        reloadBuiltInPets()
         reloadCustomPets()
     }
 
-    var all: [PetSpec] { Self.builtIns + customPets }
+    var all: [PetSpec] { builtInPets + customPets }
 
     func isBuiltIn(id: String) -> Bool {
-        Self.builtIns.contains { $0.id == id }
+        builtInPets.contains { $0.id == id }
     }
 
     func customFileURL(id: String) -> URL {
@@ -339,19 +348,16 @@ final class PetLibrary {
 
     func pet(id: String) -> PetSpec? { all.first { $0.id == id } }
 
-    func reloadCustomPets() {
-        let dir = Self.customDirectoryURL
-        let fm = FileManager.default
-        guard let urls = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else {
-            customPets = []
-            customFileURLs = [:]
-            activeCache = nil
-            return
+    private static func loadSpecs(in dir: URL, excluding reservedIDs: Set<String> = []) -> ([PetSpec], [String: URL]) {
+        guard let urls = try? FileManager.default.contentsOfDirectory(
+            at: dir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
+        ) else {
+            return ([], [:])
         }
         let decoder = JSONDecoder()
         var loaded: [PetSpec] = []
         var fileMap: [String: URL] = [:]
-        var seenIDs = Set(Self.builtIns.map(\.id))
+        var seenIDs = reservedIDs
         for url in urls.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) where url.pathExtension.lowercased() == "json" {
             guard let data = try? Data(contentsOf: url),
                   let spec = try? decoder.decode(PetSpec.self, from: data),
@@ -361,9 +367,49 @@ final class PetLibrary {
             loaded.append(spec)
             fileMap[spec.id] = url
         }
+        return (loaded, fileMap)
+    }
+
+    func reloadBuiltInPets() {
+        guard let dir = Self.builtInDirectoryURL else {
+            builtInPets = []
+            activeCache = nil
+            return
+        }
+        let (loaded, _) = Self.loadSpecs(in: dir)
+        let orderIndex = Dictionary(uniqueKeysWithValues: Self.defaultBuiltInOrder.enumerated().map { ($1, $0) })
+        builtInPets = loaded.sorted { a, b in
+            let ia = orderIndex[a.id] ?? Int.max
+            let ib = orderIndex[b.id] ?? Int.max
+            return ia != ib ? ia < ib : a.id < b.id
+        }
+        activeCache = nil
+    }
+
+    func reloadCustomPets() {
+        let (loaded, fileMap) = Self.loadSpecs(in: Self.customDirectoryURL, excluding: Set(builtInPets.map(\.id)))
         customPets = loaded
         customFileURLs = fileMap
         activeCache = nil
+    }
+
+    private func writeSpec(_ spec: PetSpec, to url: URL) throws -> PetSpec {
+        let errors = spec.validate()
+        if !errors.isEmpty {
+            throw PetLibraryError.validationFailed(errors)
+        }
+        let normalized = spec.normalizedForStorage()
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            var data = try encoder.encode(normalized)
+            data.append(0x0A)
+            try data.write(to: url, options: .atomic)
+            return normalized
+        } catch {
+            throw PetLibraryError.ioError(error.localizedDescription)
+        }
     }
 
     @discardableResult
@@ -371,27 +417,19 @@ final class PetLibrary {
         if isBuiltIn(id: spec.id) {
             throw PetLibraryError.reservedBuiltInID(spec.id)
         }
-        let errors = spec.validate()
-        if !errors.isEmpty {
-            throw PetLibraryError.validationFailed(errors)
-        }
         let normalized = spec.normalizedForStorage()
-        let dir = Self.customDirectoryURL
-        do {
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            var data = try encoder.encode(normalized)
-            data.append(0x0A)
-            let url = customFileURL(id: normalized.id)
-            try data.write(to: url, options: .atomic)
-            reloadCustomPets()
-            return url
-        } catch let error as PetLibraryError {
-            throw error
-        } catch {
-            throw PetLibraryError.ioError(error.localizedDescription)
-        }
+        let url = customFileURL(id: normalized.id)
+        _ = try writeSpec(normalized, to: url)
+        reloadCustomPets()
+        return url
+    }
+
+    @discardableResult
+    func saveBuiltInPet(_ spec: PetSpec, in directory: URL) throws -> URL {
+        let normalized = spec.normalizedForStorage()
+        let url = directory.appendingPathComponent("\(normalized.id).json")
+        _ = try writeSpec(normalized, to: url)
+        return url
     }
 
     func deleteCustomPet(id: String) throws -> Bool {

@@ -1,0 +1,14 @@
+{
+  "accent": "#6E7887",
+  "eye": "#E8A13A",
+  "id": "british-blue",
+  "main": "#8C97A6",
+  "name": "英短蓝猫",
+  "secondary": "#A9B2BE",
+  "shape": {
+    "bodyWidth": 1.12,
+    "earSize": 0.8,
+    "headWidth": 1.16
+  },
+  "style": "solid"
+}

@@ -1,0 +1,15 @@
+{
+  "accent": "#B98A4C",
+  "eye": "#6FB86A",
+  "id": "golden",
+  "main": "#DDB070",
+  "name": "金渐层",
+  "secondary": "#F1D9A8",
+  "shape": {
+    "bodyWidth": 1.08,
+    "earSize": 0.9,
+    "fluffy": true,
+    "headWidth": 1.06
+  },
+  "style": "solid"
+}

@@ -1,0 +1,24 @@
+{
+  "accent": "#2A2527",
+  "eye": "#4C6787",
+  "id": "devon-rex",
+  "main": "#2A2527",
+  "name": "德文卷毛",
+  "secondary": "#FBF8F4",
+  "shape": {
+    "bodyWidth": 0.64,
+    "curlyWhiskers": true,
+    "earFlare": 0.62,
+    "earSize": 1.65,
+    "eyeScale": 0.94,
+    "headShape": "wedge",
+    "headSize": 0.84,
+    "headWidth": 1.0,
+    "limbWidth": 0.68,
+    "tailWidth": 0.78,
+    "wavyCoat": true
+  },
+  "style": "bicolor",
+  "whiteFace": true,
+  "whiteLegs": true
+}

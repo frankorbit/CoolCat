@@ -1,0 +1,13 @@
+{
+  "accent": "#5E5463",
+  "eye": "#5FA8F0",
+  "id": "ragdoll",
+  "main": "#7E7280",
+  "name": "布偶猫",
+  "secondary": "#F7F2EC",
+  "shape": {
+    "bodyWidth": 1.06,
+    "tailWidth": 1.12
+  },
+  "style": "colorpoint"
+}

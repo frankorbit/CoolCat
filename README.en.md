@@ -238,11 +238,12 @@ $CAT ctl status                     # current state as JSON (kept live in ~/Libr
 $CAT ctl pet schema                 # JSON Schema and field notes for a custom PetSpec cat
 $CAT ctl pet list                   # classic, built-in and custom cats, and which one is active
 $CAT ctl pet preview my-cat.json /tmp/my-cat.png   # offscreen preview: sitting, head turn, typing, walk, sprint, nap
-$CAT ctl pet save my-cat.json --select             # validate, save to pets/<id>.json and switch to it
+$CAT ctl pet save my-cat.json --select              # validate, save to local pets/<id>.json and switch to it (default: --target local)
+$CAT ctl pet save my-cat.json --target builtin      # save to repo built-ins in Resources/pets/<id>.json (rebuild via ./build.sh)
 $CAT ctl appearance --name Ginger --accessory scarf --scale 1.2
 ```
 
-Custom cats live in `~/Library/Application Support/CoolCat/pets/`, and a running CoolCat reloads them right away; `pet get / select / delete` look one up, switch to it or remove it. The command line only reads and writes local files and never touches the network.
+Custom cats live in `~/Library/Application Support/CoolCat/pets/`, and a running CoolCat reloads them right away; built-in cats live as JSON in `Resources/pets/` and are packaged into the app at build time. `pet get / select / delete` look one up, switch to it or remove it. The command line only reads and writes local files and never touches the network.
 
 ## 🎄 Winter & Christmas
 
