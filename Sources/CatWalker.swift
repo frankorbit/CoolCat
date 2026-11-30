@@ -89,6 +89,8 @@ extension CatRenderer {
         var eye: NSColor
         var earInner: NSColor?
         var cute: Bool
+        /// 尾巴上的两道环纹（和键盘前正脸猫同色；只有美短、橘白系有）
+        var tailBand: NSColor? = nil
     }
 
     static func walkerPalette(coat: CatCoatTheme, eyeTheme: EyeColorTheme) -> WalkerPalette {
@@ -104,7 +106,8 @@ extension CatRenderer {
             let belly = coatRGB(0xF2EEE4)
             return WalkerPalette(body: bodyColor(coat), belly: belly, back: nil, stripe: coatRGB(0x363536, 0.8), calico: nil,
                                  mask: nil, legs: bodyColor(coat), paws: belly, ears: earTailColor(coat), tail: earTailColor(coat),
-                                 outline: cuteOutline(coat), eye: eye, earInner: inner, cute: cute)
+                                 outline: cuteOutline(coat), eye: eye, earInner: inner, cute: cute,
+                                 tailBand: coatRGB(0x55595A, 0.5))
         case .orangeWhite:
             let patch = limbColor(coat)
             let white = bodyColor(coat)
@@ -112,7 +115,8 @@ extension CatRenderer {
             return WalkerPalette(body: white, belly: nil, back: patch, stripe: coatRGB(0xA57543, 0.55),
                                  calico: pet?.tricolor == true ? pet?.accentColor : nil, mask: nil,
                                  legs: legs, paws: pawColor(coat), ears: earTailColor(coat), tail: earTailColor(coat),
-                                 outline: cuteOutline(coat), eye: eye, earInner: inner, cute: cute)
+                                 outline: cuteOutline(coat), eye: eye, earInner: inner, cute: cute,
+                                 tailBand: coatRGB(0xA57543, 0.5))
         case .classicBlack:
             if pet != nil {
                 return WalkerPalette(body: bodyColor(coat), belly: nil, back: nil, stripe: nil, calico: nil, mask: nil,
@@ -227,6 +231,29 @@ extension CatRenderer {
         if pose.musicBeat != nil, pose.musicNotes, pose.pose == .stand || pose.pose == .sit {
             drawVisitorMusicNotes(in: ctx, pose: pose, color: pal.eye)
         }
+    }
+
+    /// 尾巴上两道环纹：和键盘前正脸猫一样落在尾巴一半和四分之三处，沿三次曲线的中线横着画，裁在尾巴里
+    private static func drawTailBands(in ctx: CGContext, tail: CGPath, from p0: CGPoint, _ c1: CGPoint, _ c2: CGPoint,
+                                      to p3: CGPoint, color: NSColor?) {
+        guard let color else { return }
+        ctx.saveGState()
+        ctx.addPath(tail); ctx.clip()
+        ctx.setStrokeColor(color.cgColor)
+        ctx.setLineWidth(3)
+        ctx.setLineCap(.butt)
+        for t: CGFloat in [0.50, 0.78] {
+            let u = 1 - t
+            let p = CGPoint(x: u * u * u * p0.x + 3 * u * u * t * c1.x + 3 * u * t * t * c2.x + t * t * t * p3.x,
+                            y: u * u * u * p0.y + 3 * u * u * t * c1.y + 3 * u * t * t * c2.y + t * t * t * p3.y)
+            let dx = 3 * u * u * (c1.x - p0.x) + 6 * u * t * (c2.x - c1.x) + 3 * t * t * (p3.x - c2.x)
+            let dy = 3 * u * u * (c1.y - p0.y) + 6 * u * t * (c2.y - c1.y) + 3 * t * t * (p3.y - c2.y)
+            let len = max(0.001, hypot(dx, dy)), nx = -dy / len * 8, ny = dx / len * 8
+            ctx.move(to: CGPoint(x: p.x + nx, y: p.y + ny))
+            ctx.addLine(to: CGPoint(x: p.x - nx, y: p.y - ny))
+        }
+        ctx.strokePath()
+        ctx.restoreGState()
     }
 
     /// 地面接触影：腾空时变窄变淡，增加跃动纵深感
@@ -619,6 +646,7 @@ extension CatRenderer {
         let tailShape = tail.copy(strokingWithWidth: tailW, lineCap: .round, lineJoin: .round, miterLimit: 10)
         ctx.setFillColor(pal.tail.cgColor)
         ctx.addPath(tailShape); ctx.fillPath()
+        drawTailBands(in: ctx, tail: tailShape, from: tailRoot, tailC1, tailC2, to: tailTip, color: pal.tailBand)
 
         // 近侧两条腿：先画，身体盖住腿的上端，接缝融进身体
         if pose.pose == .kick {
@@ -657,6 +685,10 @@ extension CatRenderer {
             let belW = halfLen * 1.9 * pTurn + torsoHalf * 1.55 * front
             let belMidX = halfLen * 0.20 * pTurn
             ctx.fillEllipse(in: CGRect(x: belMidX - belW / 2, y: bodyH * 0.15, width: belW, height: bodyH * 1.4))
+            // 胸口白围兜：和下巴的白连成一片，同键盘前正脸猫的奶白胸口
+            let bibW = chestW * 0.78
+            let bibMidX = (chestRect.midX + chestW * 0.30) * pTurn
+            ctx.fillEllipse(in: CGRect(x: bibMidX - bibW / 2, y: -bodyH * 0.70, width: bibW, height: bodyH * 1.9))
         }
         if let stripe = pal.stripe {
             ctx.setStrokeColor(stripe.cgColor)
@@ -1709,6 +1741,7 @@ extension CatRenderer {
         let tailShape = tail.copy(strokingWithWidth: tailW, lineCap: .round, lineJoin: .round, miterLimit: 10)
         ctx.setFillColor(pal.tail.cgColor)
         ctx.addPath(tailShape); ctx.fillPath()
+        drawTailBands(in: ctx, tail: tailShape, from: tailRoot, tailC1, tailC2, to: tailTip, color: pal.tailBand)
         strokeOuterOutline(in: ctx, [tailShape], color: pal.outline, width: 1.45, alsoOutside: [bodyPath])
 
         // 2. 远侧前腿：在身体后面探出前胸与地上
@@ -2029,6 +2062,7 @@ extension CatRenderer {
         // 尾巴最后画：睡着时绕到身前盖住后脚和前爪；尾巴根和身子之间不描线
         ctx.setFillColor(pal.tail.cgColor)
         ctx.addPath(tailShape); ctx.fillPath()
+        drawTailBands(in: ctx, tail: tailShape, from: tailRoot, tailC1, tailC2, to: tailEnd, color: pal.tailBand)
         ctx.saveGState()
         ctx.addRect(CGRect(x: -500, y: -500, width: 1200, height: 1200))
         ctx.addEllipse(in: CGRect(x: tailRoot.x - 11, y: tailRoot.y - 11, width: 22, height: 22))
