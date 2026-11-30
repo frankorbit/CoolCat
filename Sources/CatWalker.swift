@@ -610,11 +610,11 @@ extension CatRenderer {
         func lerpPt(_ a: CGPoint, _ b: CGPoint, _ k: CGFloat) -> CGPoint {
             CGPoint(x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k)
         }
+        let tailTip = lerpPt(standTip, runTip, rBlend)
+        let tailC1 = lerpPt(standC1, runC1, rBlend), tailC2 = lerpPt(standC2, runC2, rBlend)
         let tail = CGMutablePath()
         tail.move(to: tailRoot)
-        tail.addCurve(to: lerpPt(standTip, runTip, rBlend),
-                      control1: lerpPt(standC1, runC1, rBlend),
-                      control2: lerpPt(standC2, runC2, rBlend))
+        tail.addCurve(to: tailTip, control1: tailC1, control2: tailC2)
         let tailW = 9.0 * CGFloat(pet?.shape.tailWidth ?? 1)
         let tailShape = tail.copy(strokingWithWidth: tailW, lineCap: .round, lineJoin: .round, miterLimit: 10)
         ctx.setFillColor(pal.tail.cgColor)
@@ -1700,11 +1700,11 @@ extension CatRenderer {
         let sway = sin(pose.time * 2.0) * 5.0
         let tailRoot = CGPoint(x: feet.x - 28 * wk, y: feet.y - 12)
         let tailTip = CGPoint(x: feet.x - 51 * wk + sway * 0.45, y: feet.y - 45 + sway * 0.3)
+        let tailC1 = CGPoint(x: tailRoot.x - 16, y: tailRoot.y + 8)
+        let tailC2 = CGPoint(x: tailTip.x - 8 + sway * 0.5, y: tailTip.y + 18)
         let tail = CGMutablePath()
         tail.move(to: tailRoot)
-        tail.addCurve(to: tailTip,
-                      control1: CGPoint(x: tailRoot.x - 16, y: tailRoot.y + 8),
-                      control2: CGPoint(x: tailTip.x - 8 + sway * 0.5, y: tailTip.y + 18))
+        tail.addCurve(to: tailTip, control1: tailC1, control2: tailC2)
         let tailW = 8.0 * CGFloat(pet?.shape.tailWidth ?? 1)
         let tailShape = tail.copy(strokingWithWidth: tailW, lineCap: .round, lineJoin: .round, miterLimit: 10)
         ctx.setFillColor(pal.tail.cgColor)
@@ -1905,13 +1905,20 @@ extension CatRenderer {
         body.closeSubpath()
         let box = body.boundingBox
 
-        // 前爪：收在胸口底下，只露出两个爪尖（远侧那只在身子后面、颜色暗一点）
+        // 前腿：从胸口底下往前平伸、爪子搭在地上；睡着时往回收到下巴底下（远侧那条错后一点、颜色暗一点）
         let limb = CGFloat(pet?.shape.limbWidth ?? 1).squareRoot()
-        let pawW = 14 * limb
-        let nearPaw = CGPath(ellipseIn: CGRect(x: x0 + 31 * k, y: g - 8, width: pawW, height: 8.5), transform: nil)
-        let farPaw = CGPath(ellipseIn: CGRect(x: x0 + 39 * k, y: g - 8.5, width: pawW, height: 8.5), transform: nil)
+        let pawW = 13 * limb
+        func foreleg(offset: CGFloat) -> (limb: CGPath, paw: CGPath) {
+            let top = CGPoint(x: x0 + (16 + offset) * k, y: g - 13)
+            let end = CGPoint(x: x0 + (mix(42, 32) + offset) * k, y: g - 4.5)
+            let leg = taperedLimb(from: top, control: CGPoint(x: (top.x + end.x) / 2, y: g - 5), to: end,
+                                  startWidth: 13 * limb, endWidth: 9 * limb)
+            let paw = CGPath(ellipseIn: CGRect(x: end.x - pawW * 0.45, y: g - 8, width: pawW, height: 8), transform: nil)
+            return (leg, paw)
+        }
+        let farLeg = foreleg(offset: 7), nearLeg = foreleg(offset: 0)
         // 后腿折在肚子边：一道大腿弧线 + 底下露出的后脚
-        let hindPaw = CGRect(x: x0 - 20 * k, y: g - 7, width: pawW * 1.05, height: 7.5)
+        let hindPaw = CGRect(x: x0 - 20 * k, y: g - 7, width: pawW * 1.1, height: 7.5)
 
         // 尾巴：刚趴下时拖在身后、尾尖微翘；蜷到一半贴着屁股底下往前收；睡着时绕到身前，尾尖搭在前爪上。
         // 尾尖分三段插值，中间往下垂一点，转过来的途中不会打圈
@@ -1924,17 +1931,20 @@ extension CatRenderer {
             ? CGPoint(x: tucked.x + (wrapped.x - tucked.x) * rest, y: tucked.y + (wrapped.y - tucked.y) * rest)
             : CGPoint(x: behind.x + (tucked.x - behind.x) * half, y: behind.y + (tucked.y - behind.y) * half)
         let sag: CGFloat = 6
+        let tailC1 = CGPoint(x: tailRoot.x + (tailEnd.x - tailRoot.x) * 0.3, y: tailRoot.y + (tailEnd.y - tailRoot.y) * 0.3 + sag)
+        let tailC2 = CGPoint(x: tailRoot.x + (tailEnd.x - tailRoot.x) * 0.7, y: tailRoot.y + (tailEnd.y - tailRoot.y) * 0.7 + sag)
         let tail = CGMutablePath()
         tail.move(to: tailRoot)
-        tail.addCurve(to: tailEnd,
-                      control1: CGPoint(x: tailRoot.x + (tailEnd.x - tailRoot.x) * 0.3, y: tailRoot.y + (tailEnd.y - tailRoot.y) * 0.3 + sag),
-                      control2: CGPoint(x: tailRoot.x + (tailEnd.x - tailRoot.x) * 0.7, y: tailRoot.y + (tailEnd.y - tailRoot.y) * 0.7 + sag))
+        tail.addCurve(to: tailEnd, control1: tailC1, control2: tailC2)
         let tailShape = tail.copy(strokingWithWidth: 9 * CGFloat(pet?.shape.tailWidth ?? 1),
                                   lineCap: .round, lineJoin: .round, miterLimit: 10)
 
+        ctx.setFillColor(HexColor.mix(pal.legs, .black, 0.16).cgColor)
+        ctx.addPath(farLeg.limb); ctx.fillPath()
         ctx.setFillColor(HexColor.mix(pal.paws, .black, 0.16).cgColor)
-        ctx.addPath(farPaw); ctx.fillPath()
-        strokeOuterOutline(in: ctx, [farPaw], color: pal.outline, width: 1.2, alsoOutside: [body, nearPaw])
+        ctx.addPath(farLeg.paw); ctx.fillPath()
+        strokeOuterOutline(in: ctx, [farLeg.limb, farLeg.paw], color: pal.outline, width: 1.2,
+                           alsoOutside: [body, nearLeg.limb, nearLeg.paw])
 
         // 身子 + 花纹
         ctx.setFillColor(pal.body.cgColor)
@@ -1973,16 +1983,27 @@ extension CatRenderer {
         ctx.strokePath()
         ctx.restoreGState()
 
-        // 后脚、近侧前爪
+        // 后脚、近侧前腿；身子和前腿合起来只描外轮廓，前爪上两道趾缝
         ctx.setFillColor(pal.paws.cgColor)
         ctx.fillEllipse(in: hindPaw)
-        ctx.addPath(nearPaw); ctx.fillPath()
+        ctx.setFillColor(pal.legs.cgColor)
+        ctx.addPath(nearLeg.limb); ctx.fillPath()
+        ctx.setFillColor(pal.paws.cgColor)
+        ctx.addPath(nearLeg.paw); ctx.fillPath()
         ctx.setStrokeColor(pal.outline.withAlphaComponent(0.55).cgColor)
         ctx.setLineWidth(1.1)
         ctx.addArc(center: CGPoint(x: hindPaw.midX, y: hindPaw.maxY), radius: hindPaw.width * 0.5,
                    startAngle: .pi * 1.08, endAngle: .pi * 1.92, clockwise: false)
         ctx.strokePath()
-        strokeOuterOutline(in: ctx, [body, nearPaw], color: pal.outline, width: 1.5, alsoOutside: [tailShape])
+        strokeOuterOutline(in: ctx, [body, nearLeg.limb, nearLeg.paw], color: pal.outline, width: 1.5, alsoOutside: [tailShape])
+        let toes = nearLeg.paw.boundingBox
+        ctx.setStrokeColor(pal.outline.withAlphaComponent(0.55).cgColor)
+        ctx.setLineWidth(0.9)
+        for dx: CGFloat in [0.45, 0.7] {
+            ctx.move(to: CGPoint(x: toes.minX + toes.width * dx, y: toes.maxY - 0.5))
+            ctx.addLine(to: CGPoint(x: toes.minX + toes.width * dx, y: toes.maxY - 3.4))
+        }
+        ctx.strokePath()
 
         // 项圈 / 围巾：从脑后绕到下巴底下，头画在上面压住上沿
         let head = curledHeadCenter(curl: c)
