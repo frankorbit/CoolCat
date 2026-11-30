@@ -39,13 +39,11 @@ extension VisitCompanion {
     ///   - onGreet: 打招呼的那一刻（让自家猫冒个气泡）
     func stepVisitors(dt: CGFloat, host: RoamWorld, home: VisitHostCat, time: CGFloat,
                       coop: VisitCoopContext = VisitCoopContext(),
-                      onGreet: (CatProfile) -> Void) {
-        // 你不在时收到的信：回来一打字就提醒；开会时（可能在共享屏幕）不冒，信的内容别给别人看到
-        if home.keyIdle < 0.4, busyReason?() == nil, let notice = mailbox.takeUnreadNotice() { onNotice?(notice) }
+                      onGreet: (CatProfile, String?) -> Void) {
         var left: [Visitor] = []
         for index in visitors.indices {
             let events = stepVisitor(index, dt: dt, host: host, home: home, time: time, coop: coop)
-            if events.contains(.greeted) { onGreet(visitors[index].profile) }
+            if events.contains(.greeted) { onGreet(visitors[index].profile, visitors[index].letter) }
             for event in events {
                 switch event {
                 case .landed:
@@ -70,6 +68,7 @@ extension VisitCompanion {
             gone.link?.send(.bye(reply: gone.reply), thenClose: true)
             gone.bubble?.orderOut(nil)
             gone.noteOverlay?.dismiss()
+            gone.urgentOverlay?.dismiss()
             gone.window.orderOut(nil)
             if replyingToVisitorID == gone.id { replyingToVisitorID = nil }
         }
@@ -84,14 +83,6 @@ extension VisitCompanion {
             return
         }
         guard var current = homeReply else { return }
-        if !current.bubble.isHovered {
-            current.age += Double(dt)
-        }
-        if current.age >= Self.homeReplyDuration {
-            current.bubble.orderOut(nil)
-            homeReply = nil
-            return
-        }
         let headPoint: CGPoint
         let bounds: CGRect
         let edgeAlpha: CGFloat
@@ -111,6 +102,22 @@ extension VisitCompanion {
             bounds = homeScreen.visibleFrame
             edgeAlpha = 0
         }
+        guard edgeAlpha >= 0.95 || roam.isHome || current.age > 0 else {
+            if current.bubble.isVisible { current.bubble.orderOut(nil) }
+            current.bubble.setOpenProgress(0)
+            homeReply = current
+            return
+        }
+        if current.age < Self.bubbleRevealTotal || !current.bubble.isHovered {
+            current.age += Double(dt)
+        }
+        if current.age >= Self.homeReplyDuration {
+            current.bubble.orderOut(nil)
+            homeReply = nil
+            return
+        }
+        let openProgress = CGFloat(min(1, max(0, (current.age - Self.bubbleClosedHold) / Self.bubbleOpenDuration)))
+        current.bubble.setOpenProgress(openProgress)
         let timeAlpha = Self.timedBubbleAlpha(age: current.age, duration: Self.homeReplyDuration)
         current.bubble.place(aboveHead: headPoint, in: bounds, alpha: edgeAlpha * timeAlpha)
         homeReply = current
@@ -121,13 +128,13 @@ extension VisitCompanion {
     ///   - canPlay: 现在方便玩（没开会、agent 没在等你、没开番茄钟、没在踢文件、自家猫没出门）
     ///   - userBusy: 你正在打字：玩够最少的时间就回座位
     func updatePlaydate(now: CFTimeInterval, canPlay: Bool, userBusy: Bool) -> Bool {
-        let hasGuest = visitors.contains { !$0.leaving && !$0.roam.isHome && !$0.isCourier && $0.leash == nil }
+        let hasGuest = visitors.contains { !$0.leaving && !$0.roam.isHome && $0.leash == nil }
         return playdate.update(now: now, hasGuest: hasGuest, canPlay: canPlay, userBusy: userBusy)
     }
 
     /// 自家猫的玩伴：离它最近的那只客人猫（正要走的不算）
     func playmateForHost(near cat: CGPoint) -> RoamPlaymate? {
-        let guests = visitors.filter { !$0.leaving && !$0.roam.isHome && !$0.isCourier && $0.leash == nil }
+        let guests = visitors.filter { !$0.leaving && !$0.roam.isHome && $0.leash == nil }
         guard let nearest = guests.min(by: { abs($0.roam.pos.x - cat.x) < abs($1.roam.pos.x - cat.x) }) else {
             return nil
         }
@@ -144,7 +151,7 @@ extension VisitCompanion {
         let unit = host.scale
         let floor = host.floor
         let seatX = current.edge == .left ? floor.minX - 220 * unit : floor.maxX + 220 * unit
-        if current.greetSpot == nil && !current.isCourier {
+        if current.greetSpot == nil {
             // 好几只一起来：一只挨一只排开，不叠在一起
             let queue = visitors.prefix(index).filter { $0.edge == current.edge }.count
             current.greetSpot = VisitGreeting.spot(host: host, hostCat: home.cat, from: current.edge, queue: queue)
@@ -160,7 +167,7 @@ extension VisitCompanion {
         if current.leaving && !finishingKick {
             coop.fileKick?.releaseClaim(for: current.id.uuidString)
         }
-        updateVisitorPetting(&current, dt: dt, enabled: coop.petEnabled && !current.isCourier && look == nil)
+        updateVisitorPetting(&current, dt: dt, enabled: coop.petEnabled && look == nil)
 
         var world = host
         world.seat = CGPoint(x: seatX, y: floor.y)
@@ -172,9 +179,9 @@ extension VisitCompanion {
         world.needsAttention = false
         world.returnAfterTask = false
         world.visitExit = nil
-        world.knockAllowed = !current.leaving && !current.isCourier && current.leash == nil && look == nil && host.knockAllowed
+        world.knockAllowed = !current.leaving && current.leash == nil && look == nil && host.knockAllowed
         world.snowySurfaces = host.snowySurfaces
-        world.greetSpot = current.isCourier ? nil : current.greetSpot
+        world.greetSpot = current.greetSpot
         world.signTarget = nil
         world.focusSpot = nil
         world.kickTarget = nil
@@ -182,11 +189,7 @@ extension VisitCompanion {
         world.holdStill = false
 
         var visitorSignLines: [String] = []
-        if current.isCourier && !current.leaving {
-            // 送信：带话占满屏幕时到屏幕底边正中坐下（信纸铺满屏幕，猫坐在信纸前）；否则去你最前面那扇窗口顶上举牌
-            world.signTarget = CatSettings.shared.visitNoteFullScreen
-                ? RoamSignTarget(surfaceID: floor.id, x: floor.minX + floor.width / 2) : home.letterSpot
-        } else if !current.leaving && current.leash == nil && look == nil {
+        if !current.leaving && current.leash == nil && look == nil {
             if coop.canKickOnHomeScreen,
                let target = coop.fileKick?.kickTarget(for: current.id.uuidString, surfaces: coop.surfaces,
                                                       floor: coop.floor, scale: unit, from: current.roam.pos) {
@@ -205,27 +208,48 @@ extension VisitCompanion {
             }
         }
 
-        // 鼠标停在它身上：原地坐好等你点（不追着玩、不乱跑；被揍、拴着、送信、要走了的不管）
-        if current.window.walkerView.isHovered && !current.leaving && !current.isCourier
+        // 鼠标停在它身上：原地坐好等你点（不追着玩、不乱跑；被揍、拴着、要走了的不管）
+        if current.window.walkerView.isHovered && !current.leaving
             && current.leash == nil && look == nil {
             world.holdStill = true
             world.playmate = nil
         }
         let events = look == nil ? current.roam.update(dt: dt, world: world) : []
         current.speed = dt > 0 && look == nil ? (current.roam.pos.x - before.x) / dt : 0
-        checkLetter(&current, keyIdle: home.keyIdle, now: now)
-        updateNoteOverlay(&current)
-        // 占满屏幕时信写在大信纸上，牌子上只写是谁的信；信纸收起了（点了回话）牌子上照常写全
-        let courierSign = current.isCourier && current.roam.isHoldingSign
-            ? (CatSettings.shared.visitNoteFullScreen && !current.noteOverlayClosed
-                ? ["✉️ 「\(current.profile.displayName)」的信"]
-                : VisitLetter.signLines(from: current.profile.displayName, text: current.letter ?? "")) : []
-        let finalSign = courierSign.isEmpty ? visitorSignLines : courierSign
-        let courierCarrying: Trinket? = current.isCourier && !current.roam.isHoldingSign ? .letter : nil
-        let carriedTrinket = courierCarrying ?? current.roam.carriedTrinket.flatMap(Trinket.init(rawValue:))
+        if events.contains(.greeted) || look != nil || current.reply != nil {
+            current.bubbleRevealed = true
+        }
+        let anchorX = look.map { (current.leash?.stake.x ?? current.roam.pos.x) + $0.offset.x * unit } ?? current.roam.pos.x
+        let edgeAlpha = Self.edgeFadeAlpha(x: anchorX, minX: host.floor.minX, maxX: host.floor.maxX, unit: unit)
+        if !current.bubbleRevealed && current.letter != nil && !current.bubbleDismissed && !current.overlayClosed {
+            if edgeAlpha >= 0.6 {
+                current.onScreenAge += Double(dt)
+                if current.onScreenAge >= Self.bubbleRevealFallback {
+                    current.bubbleRevealed = true
+                }
+            }
+        }
+        let typingAck = current.bubbleAge >= 1.5 && home.keyIdle < 0.4 && replyingToVisitorID != current.id
+        if current.letter != nil && !current.readAckSent && !current.bubbleDismissed && !current.overlayClosed
+            && current.bubbleRevealed
+            && (current.bubble?.isHovered == true || typingAck) {
+            current.readAckSent = true
+            current.link?.send(.read)
+            if typingAck && current.noteStyle == .fullScreen {
+                current.overlayClosed = true
+                current.bubbleDismissed = true
+                current.noteOverlay?.dismiss()
+                current.noteOverlay = nil
+            }
+        }
+        let mouthLetter: Trinket? = (current.reply != nil
+            || (current.letter != nil && !current.bubbleDismissed && !current.overlayClosed
+                && (!current.bubbleRevealed || current.bubbleAge < 0.05)))
+            ? .letter : nil
+        let carriedTrinket = mouthLetter ?? current.roam.carriedTrinket.flatMap(Trinket.init(rawValue:))
         let tag = current.leash.map { " · 拴着 " + VisitorLeash.countdown($0.remaining(at: now)) } ?? ""
         let decor = VisitorDecor(
-            signLines: finalSign,
+            signLines: visitorSignLines,
             trinket: carriedTrinket,
             look: look,
             base: current.leash?.stake,
@@ -236,13 +260,14 @@ extension VisitCompanion {
             kickTime: current.roam.kickPose?.t ?? 0,
             kickAngle: current.roam.kickPose?.angle ?? 0,
             petting: min(1, current.petHappyTimer / 0.6),
-            musicBeat: (!current.roam.isNapping && look == nil && !current.isCourier) ? coop.musicBeat : nil,
+            musicBeat: (!current.roam.isNapping && look == nil) ? coop.musicBeat : nil,
             musicNotes: coop.musicNotes,
             headphones: coop.headphones
         )
         current.window.show(current.roam, as: current.profile, petScale: CatSettings.shared.scale, time: time,
                             decor: decor)
-        updateVisitorBubble(&current, dt: dt, host: host, screenBounds: coop.screenBounds)
+        updateVisitorBubble(&current, dt: dt, host: host, look: look, edgeAlpha: edgeAlpha, screenBounds: coop.screenBounds)
+        updateVisitorOverlay(&current, dt: dt)
         visitors[index] = current
         return events
     }
@@ -299,13 +324,20 @@ extension VisitCompanion {
     }
 
     private func updateVisitorBubble(_ current: inout Visitor, dt: CGFloat, host: RoamWorld,
-                                     screenBounds customScreenBounds: CGRect?) {
+                                     look: VisitorLook?, edgeAlpha: CGFloat, screenBounds customScreenBounds: CGRect?) {
         guard let bubble = current.bubble else { return }
         if current.bubbleDismissed || current.roam.isHome {
             if bubble.isVisible { bubble.orderOut(nil) }
             return
         }
-        if current.reply == nil && !bubble.isHovered && replyingToVisitorID != current.id {
+        if current.reply == nil && !current.bubbleRevealed {
+            if bubble.isVisible { bubble.orderOut(nil) }
+            bubble.setOpenProgress(0)
+            return
+        }
+        let unit = CatSettings.shared.scale * CatRenderer.walkerArtScale
+        if current.reply == nil && (current.bubbleAge < Self.bubbleRevealTotal
+            || (!bubble.isHovered && replyingToVisitorID != current.id)) {
             current.bubbleAge += Double(dt)
         }
         if current.reply == nil && current.bubbleAge >= Self.visitorBubbleDuration {
@@ -313,19 +345,83 @@ extension VisitCompanion {
             bubble.orderOut(nil)
             return
         }
-        let unit = CatSettings.shared.scale * CatRenderer.walkerArtScale
-        let headX = current.window.frame.minX + (CatRenderer.walkerFeet.x + current.roam.facing * 12) * unit
-        let tagTopCanvasY: CGFloat = (current.roam.pose == .curl ? 104 : 46) - 12
+        if current.reply == nil {
+            let openProgress = CGFloat(min(1, max(0, (current.bubbleAge - Self.bubbleClosedHold) / Self.bubbleOpenDuration)))
+            bubble.setOpenProgress(openProgress)
+        }
+        let renderedPose = look?.pose ?? current.roam.pose
+        let renderedFacing = look?.facing ?? current.roam.facing
+        let headX = current.window.frame.minX + (CatRenderer.walkerFeet.x + renderedFacing * 12) * unit
+        let tagTopCanvasY: CGFloat = (renderedPose == .curl ? 104 : 46) - 12
         let headTopY = current.window.frame.maxY - tagTopCanvasY * unit + 4
         let screenBounds = customScreenBounds
             ?? (current.window.screen ?? NSScreen.main)?.visibleFrame
             ?? CGRect(x: host.floor.minX, y: host.floor.y,
                       width: host.floor.width, height: max(400, host.screenTop - host.floor.y))
-        let edgeAlpha = Self.edgeFadeAlpha(x: current.roam.pos.x, minX: host.floor.minX, maxX: host.floor.maxX, unit: unit)
         let timeAlpha: CGFloat = current.reply != nil
             ? 1
             : Self.timedBubbleAlpha(age: current.bubbleAge, duration: Self.visitorBubbleDuration)
         bubble.place(aboveHead: CGPoint(x: headX, y: headTopY), in: screenBounds, alpha: edgeAlpha * timeAlpha)
+    }
+
+    /// 全屏大信纸 / 加急连弹气泡：等客人猫进屏打完招呼再弹出，超时或点「知道了 / 回话」后收起
+    private func updateVisitorOverlay(_ current: inout Visitor, dt: CGFloat) {
+        guard current.noteStyle != .envelope, let letter = current.letter else {
+            if let overlay = current.noteOverlay { overlay.dismiss(); current.noteOverlay = nil }
+            if let overlay = current.urgentOverlay { overlay.dismiss(); current.urgentOverlay = nil }
+            return
+        }
+        let showing = current.bubbleRevealed && !current.overlayClosed && !current.leaving
+            && current.reply == nil && busyReason?() == nil && !current.roam.isHome
+        guard showing else {
+            if let overlay = current.noteOverlay { overlay.dismiss(); current.noteOverlay = nil }
+            if let overlay = current.urgentOverlay { overlay.dismiss(); current.urgentOverlay = nil }
+            return
+        }
+        let visitorID = current.id
+        let targetScreen = NSScreen.screens.first { $0.frame.contains(current.roam.pos) }
+            ?? current.window.screen ?? NSScreen.main
+
+        switch current.noteStyle {
+        case .fullScreen:
+            if let urgent = current.urgentOverlay { urgent.dismiss(); current.urgentOverlay = nil }
+            if current.noteOverlay == nil, let screen = targetScreen {
+                let overlay = VisitNoteOverlay(sender: current.profile.displayName, text: letter,
+                                               canReply: current.reply == nil)
+                overlay.onAcknowledge = { [weak self] in self?.dismissNotePresentation(visitorID: visitorID) }
+                overlay.onReply = { [weak self] in self?.replyFromOverlay(visitorID: visitorID) }
+                overlay.present(on: screen)
+                current.window.orderFrontRegardless()
+                current.noteOverlay = overlay
+            }
+        case .urgent:
+            if let note = current.noteOverlay { note.dismiss(); current.noteOverlay = nil }
+            if current.urgentOverlay == nil, let screen = targetScreen {
+                let overlay = VisitUrgentOverlay(sender: current.profile.displayName, text: letter,
+                                                 canReply: current.reply == nil)
+                overlay.onAcknowledge = { [weak self] in self?.dismissNotePresentation(visitorID: visitorID) }
+                overlay.onReply = { [weak self] in self?.replyFromOverlay(visitorID: visitorID) }
+                overlay.present(on: screen)
+                current.window.orderFrontRegardless()
+                current.urgentOverlay = overlay
+            }
+            current.urgentOverlay?.step(age: current.bubbleAge)
+        case .envelope:
+            break
+        }
+
+        let paused = replyingToVisitorID == current.id || (current.urgentOverlay?.isControlHovered == true)
+        if !paused {
+            current.bubbleAge += Double(dt)
+        }
+        if current.bubbleAge >= Self.overlayMaxDuration {
+            current.overlayClosed = true
+            current.bubbleDismissed = true
+            current.noteOverlay?.dismiss()
+            current.noteOverlay = nil
+            current.urgentOverlay?.dismiss()
+            current.urgentOverlay = nil
+        }
     }
 
     private static func edgeFadeAlpha(x: CGFloat, minX: CGFloat, maxX: CGFloat, unit: CGFloat) -> CGFloat {
@@ -336,62 +432,8 @@ extension VisitCompanion {
     }
 
     private static func timedBubbleAlpha(age: CFTimeInterval, duration: CFTimeInterval) -> CGFloat {
-        let fadeIn = min(1, age / 0.25)
+        let fadeIn = min(1, age / 0.15)
         let fadeOut = max(0, min(1, (duration - age) / 0.6))
         return CGFloat(fadeIn * fadeOut)
-    }
-
-    /// 送信的猫举着牌：你看到了（举起来几秒后你一打字、或者点了大信纸）就告诉对方；举太久没人看、或者你开会了，信收进信箱。
-    /// 送完就回去。你正在给它写回话时打字不算看到（别打两个字它就走了，回话带不回去）；
-    /// 但开会、举太久、对方断了照样收进信箱
-    func checkLetter(_ visitor: inout Visitor, keyIdle: Double, now: CFTimeInterval) {
-        guard visitor.isCourier, let letter = visitor.letter else { return }
-        if visitor.roam.isHoldingSign, visitor.heldSince == nil { visitor.heldSince = now }
-        let held = visitor.heldSince.map { now - $0 } ?? 0
-        let typedAfterSign = held > Self.letterGrace && keyIdle < 0.4 && replyingToVisitorID != visitor.id
-        let seen = typedAfterSign || visitor.noteAcknowledged
-        let giveUp = held > Self.letterMaxHold || busyReason?() != nil || visitor.leaving
-        guard seen || giveUp else { return }
-        visitor.delivered = true
-        visitor.leaving = true
-        mailbox.receive(from: visitor.profile.displayName, text: letter, at: Date(), read: seen)
-        if seen { visitor.link?.send(.read) }
-    }
-
-    /// 带话占满屏幕：送信的猫坐下举牌那一刻铺开大信纸；送完、要走了、你点了「回话」就收起来
-    private func updateNoteOverlay(_ current: inout Visitor) {
-        let showing = current.isCourier && !current.leaving && current.roam.isHoldingSign
-            && CatSettings.shared.visitNoteFullScreen && !current.noteOverlayClosed
-        if showing, current.noteOverlay == nil {
-            let overlay = VisitNoteOverlay(sender: current.profile.displayName, text: current.letter ?? "",
-                                           canReply: current.reply == nil)
-            let visitorID = current.id
-            overlay.onAcknowledge = { [weak self] in self?.acknowledgeNote(visitorID: visitorID) }
-            overlay.onReply = { [weak self] in self?.replyFromNote(visitorID: visitorID) }
-            let pos = current.roam.pos
-            let screen = NSScreen.screens.first { $0.frame.contains(pos) } ?? current.window.screen ?? NSScreen.main
-            if let screen { overlay.present(on: screen) }
-            // 猫坐在信纸前面
-            current.window.orderFrontRegardless()
-            current.noteOverlay = overlay
-        } else if !showing, let overlay = current.noteOverlay {
-            overlay.dismiss()
-            current.noteOverlay = nil
-        }
-    }
-
-    /// 点了大信纸（「知道了」或者随便点哪）：算你看到了，下一帧告诉对方、猫回家
-    private func acknowledgeNote(visitorID: UUID) {
-        guard let index = visitors.firstIndex(where: { $0.id == visitorID }) else { return }
-        visitors[index].noteAcknowledged = true
-    }
-
-    /// 大信纸上点了「回话」：先把信纸收起来（别挡着写回话的框），再打开写回话
-    private func replyFromNote(visitorID: UUID) {
-        guard let index = visitors.firstIndex(where: { $0.id == visitorID }) else { return }
-        visitors[index].noteOverlayClosed = true
-        visitors[index].noteOverlay?.dismiss()
-        visitors[index].noteOverlay = nil
-        requestReply(visitorID: visitorID)
     }
 }

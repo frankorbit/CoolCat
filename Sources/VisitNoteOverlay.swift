@@ -146,11 +146,11 @@ final class VisitNoteView: NSView {
         let bodyFont: NSFont
     }
 
-    /// 信纸宽度随屏幕走，字号按字数挑：一句话最多 24 个字，短的写得更大
+    /// 信纸宽度随屏幕走，字号按字数挑：一句话最多 40 个字，短的写得更大
     private static func layout(in bounds: CGRect, text: String) -> Layout {
         let width = min(960, bounds.width * 0.72)
         let count = max(1, text.count)
-        let bodySize: CGFloat = count <= 8 ? 76 : (count <= 16 ? 60 : 48)
+        let bodySize: CGFloat = count <= 8 ? 76 : (count <= 16 ? 60 : (count <= 26 ? 48 : 38))
         let bodyFont = NSFont.systemFont(ofSize: bodySize, weight: .bold)
         let headerFont = NSFont.systemFont(ofSize: 24, weight: .semibold)
         let bodyHeight = bodyText(text, font: bodyFont).boundingRect(

@@ -26,14 +26,23 @@ protocol SettingsHost: AnyObject {
     /// 串门开关、小猫名字变了
     func visitSettingsChanged()
     /// 局域网里找到的同事的猫
-    var visitPeers: [(id: String, name: String)] { get }
+    var visitPeers: [VisitPeerSummary] { get }
     /// 局域网出了什么问题（没有本地网络权限……）；nil = 正常
     var visitProblem: String? { get }
     func visit(peerID: String)
+    func sendNote(peerID: String)
+}
+
+struct VisitPeerSummary: Identifiable, Equatable {
+    let id: String
+    let name: String
+    let acceptsLetters: Bool
+    let isClosedDoor: Bool
 }
 
 enum SettingsDemo {
-    case typing, life, meeting, claude, codex, agy, gift, roam, peek, nap, hop, holiday, sign, knock, visit
+    case typing, life, meeting, claude, codex, agy, gift, roam, peek, nap, hop, holiday, sign, knock
+    case visit, visitFullScreen, visitUrgent
 }
 
 // MARK: - Store
@@ -867,23 +876,39 @@ private struct InteractionPane: View {
                           isOn: store.binding(\.visits) { _ in store.host.visitSettingsChanged() })
                 if CatSettings.shared.visits {
                     RowDivider()
+                    ToggleRow(title: "🚪 关门模式（谢绝串门）",
+                              subtitle: "打开后不接收同事的猫来串门，对方列表里会显示「关门了」；自家猫仍可出门串门",
+                              isOn: store.binding(\.visitClosedDoor) { _ in store.host.visitSettingsChanged() })
+                    RowDivider()
                     let peers = store.host.visitPeers
                     if let problem = store.host.visitProblem {
                         InfoRow(title: "局域网", value: problem, valueColor: .orange)
                     } else if peers.isEmpty {
                         InfoRow(title: "局域网里的同事", value: "还没找到装了 CoolCat 的同事")
                     }
-                    ForEach(peers, id: \.id) { peer in
-                        ActionRow(title: "「\(peer.name)」", subtitle: "同事的猫", button: "去串门…") {
-                            store.host.visit(peerID: peer.id)
+                    ForEach(peers) { peer in
+                        if peer.isClosedDoor {
+                            InfoRow(title: "「\(peer.name)」", value: "🚪 关门了")
+                        } else {
+                            SettingsRow(title: "「\(peer.name)」", subtitle: "同事的猫") {
+                                HStack(spacing: 6) {
+                                    Button("去串门") { store.host.visit(peerID: peer.id) }
+                                    Button("带话…") { store.host.sendNote(peerID: peer.id) }
+                                        .disabled(!peer.acceptsLetters)
+                                }
+                            }
                         }
                     }
                     RowDivider()
                     VisitNotesSection(store: store)
                 }
                 RowDivider()
-                ActionRow(title: "客人预览", subtitle: "预览用：假装同事的猫「阿橘」带话来串门（不走网络，可试着点气泡回话）", button: "请进") {
-                    store.host.runDemo(.visit)
+                SettingsRow(title: "客人预览", subtitle: "预览用：假装「阿橘」带话来串门（不走网络）") {
+                    HStack(spacing: 6) {
+                        Button("💌 信封") { store.host.runDemo(.visit) }
+                        Button("📜 全屏") { store.host.runDemo(.visitFullScreen) }
+                        Button("🚨 加急") { store.host.runDemo(.visitUrgent) }
+                    }
                 }
             }
             SettingsCard(title: "键盘和鼠标") {
@@ -1165,11 +1190,17 @@ private struct VisitNotesSection: View {
                     .disabled(VisitLetter.cleanNonEmpty(draft) == nil)
             }
 
-            ToggleRow(
-                title: "带话占满屏幕",
-                subtitle: "同事的猫带话来时，整块屏幕铺开一张大信纸；关掉就是猫在你最前面的窗口顶上举小牌子",
-                isOn: store.binding(\.visitNoteFullScreen)
-            )
+            SettingsRow(title: "收到带话的默认样式",
+                        subtitle: "对方未指定样式（或老版本同事）时，按这里选的样式展示") {
+                Picker("", selection: store.binding(\.visitNoteDefaultStyle)) {
+                    ForEach(VisitNoteStyle.allCases, id: \.self) { style in
+                        Text(style.shortTitle).tag(style)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(SegmentedPickerStyle())
+                .frame(width: 228)
+            }
 
             ToggleRow(
                 title: "小猫自己串门时随机带一句",

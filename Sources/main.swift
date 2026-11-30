@@ -58,6 +58,13 @@ if let idx = CommandLine.arguments.firstIndex(of: "--render-note-overlay"),
     exit(0)
 }
 
+// 加急连弹气泡的样子：不开窗口直接画成一张图
+if let idx = CommandLine.arguments.firstIndex(of: "--render-urgent-overlay"),
+   idx + 1 < CommandLine.arguments.count {
+    VisitUrgentOverlayPreview.render(to: CommandLine.arguments[idx + 1])
+    exit(0)
+}
+
 // 串门互动的特效位置（揍、揪尾巴、喂鱼、拴住）：不开窗口直接画成一张图
 if let idx = CommandLine.arguments.firstIndex(of: "--render-visitor-looks"),
    idx + 1 < CommandLine.arguments.count {
@@ -1273,9 +1280,10 @@ private final class PreviewSettingsHost: SettingsHost {
     func feedPet() { physics.feed() }
     var roamPlatformStatus: String { "现在有 2 处能跳" }
     func visitSettingsChanged() {}
-    var visitPeers: [(id: String, name: String)] { [("demo", "小黑")] }
+    var visitPeers: [VisitPeerSummary] { [VisitPeerSummary(id: "demo", name: "小黑", acceptsLetters: true, isClosedDoor: false)] }
     var visitProblem: String? { nil }
     func visit(peerID: String) {}
+    func sendNote(peerID: String) {}
 }
 
 /// README 用的设置截图：在屏幕上开真实窗口（侧栏毛玻璃、选中态都正确），用 screencapture 按窗口截取

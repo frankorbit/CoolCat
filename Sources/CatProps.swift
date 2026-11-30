@@ -222,11 +222,19 @@ extension CatRenderer {
     /// 小鱼干：金黄鱼身 + 条纹 + 尾鳍 + 鱼眼；被咬掉的一端是一排圆弧缺口
     static func drawFishTreat(in ctx: CGContext, physics: CatPhysics) {
         guard let center = physics.fishPoint else { return }
-        let eaten = CGFloat(physics.fishBites) / 3        // 0..1 从鱼头一侧往后啃
+        drawFish(in: ctx, at: center, bites: physics.fishBites)
+    }
+
+    static func drawFish(in ctx: CGContext, at center: CGPoint, bites: Int,
+                         scale: CGFloat = 1, angle: CGFloat = -0.12, flipX: Bool = false) {
+        let eaten = CGFloat(bites) / 3        // 0..1 从鱼头一侧往后啃
         guard eaten < 0.99 else { return }
         ctx.saveGState()
         ctx.translateBy(x: center.x, y: center.y)
-        ctx.rotate(by: -0.12)
+        ctx.rotate(by: angle)
+        if flipX || scale != 1 {
+            ctx.scaleBy(x: flipX ? -scale : scale, y: scale)
+        }
         let length: CGFloat = 30, height: CGFloat = 12
         // 只保留没被吃掉的部分：左边界是三个向右鼓的咬痕
         if eaten > 0 {
