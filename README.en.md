@@ -35,7 +35,7 @@ Visit just to hang out, or pick “Note” to send a line (up to 40 characters, 
 
 ### 👊 Mess with guest cats: bop, tug, feed, tie up
 
-When a colleague's cat drops by, rest the pointer on it: it sits still and its name tag turns orange (“点击逗它”, click to play). Bop it and it sees stars, then runs home in tears; tug its tail and it puffs up; feed it a fish snack; or tie it to a little stake for up to 10 minutes. Its owner gets a bubble for each, and cats hold grudges and remember kindness. [How it works →](#-visiting)
+When a colleague's cat drops by, rest the pointer on it: it sits still and its name tag turns orange (“点击逗它”, click to play). Bop it and it sees stars, then runs home in tears; tug its tail and it puffs up; feed it a fish snack; or tie it to a little stake for up to 10 minutes. Its owner gets a bubble for each (plus a note pinned to the empty seat when their cat gets the worst of it), and cats hold grudges and remember kindness. [How it works →](#-visiting)
 
 <p align="center">
   <img src="assets/coolcat/pranks.en.png" alt="Guest cats: hover and click to bop, tug, feed or tie them up" />
@@ -150,7 +150,8 @@ Cats can visit each other between colleagues. It's on by default — no setup an
   <img src="assets/coolcat/fight-limp.en.gif" alt="Limping after a hurt leg" />
 </p>
 
-- **Grudges and kindness** — after being bopped, tugged or tied up at someone's place, your cat isn't keen on going back there for an hour and often just stays home; a fish snack makes it fonder of that place (and one fish is enough to forgive). The menu shows “😾” or “🐟×2” next to a colleague's name. All of this is in memory only and forgotten on quit.
+- **Grudges and kindness** — after being bopped, tugged or tied up at someone's place, your cat isn't keen on going back there for an hour and often just stays home; a fish snack makes it fonder of that place (and one fish is enough to forgive). The menu shows “😾” or “🐟×2” next to a colleague's name, and *🏠 串门 → 📒 小猫的小本本* (the cat's notebook) spells it out: who it's still sore at and for how many minutes, whose fish it has eaten, how keen it is on each place (100% is normal), when its injuries heal, and what happened on the last few visits. All of this is in memory only and forgotten on quit.
+- **Trip notes** — if your cat gets bopped, tugged, tied up or loses a fight at a colleague's place, a note saying “⚠️ 你家猫在「XX」家” is pinned to its empty seat right away, one line per thing that happened, updated as more happens; while it's tied up, the menu bar shows how long is left next to the cat icon (🪢 9:41). When it comes home, the note becomes a “🤕 从「XX」家回来了” report that follows it around for 10 minutes (paused while the pointer rests on it; click × to close), so you see it even after stepping away. Reports about just a fish snack or a won fight stay for 30 seconds.
 - **Comes back when needed** — a meeting, Claude Code / Codex waiting for approval, a file to kick, a pomodoro starting, or turning visiting off brings your cat home at once, and the guest on the other side leaves right away. If either Mac goes to sleep or drops off the network, both cats head home.
 - **Guests & Closed-Door mode** — several colleagues' cats can come over at once and line up to say hi, and your home still takes guests while your own cat is out. Normally a knock is only turned away during a meeting or when four guest cats are already on screen. Want quiet focus without guests? Turn on **“🚪 关门模式”** (Closed-Door mode) in the menu or *Settings → Interaction → 串门*: it politely sends current guests home, declines new knocks with “关门了” (and autonomous strolls skip closed-door colleagues), while still letting your own cat go out to visit or deliver notes.
 

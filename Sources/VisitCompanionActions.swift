@@ -221,8 +221,10 @@ extension VisitCompanion {
         // 松开不算「最后遇到的事」：回家时说的还是被拴了
         current.lastEvent = event == .unleash ? .leash : event
         trip = current
-        memory.record(event, host: current.hostID, at: Date())
-        onNotice?(event.guestNotice(host: current.hostName))
+        memory.record(event, host: current.hostID, name: current.hostName, at: Date())
+        let span = event == .leash ? current.leashedUntil.map { $0 - now } : nil
+        let noted = logTrip { $0.record(event, seconds: span, at: Date()) }
+        if !noted { onNotice?(event.guestNotice(host: current.hostName)) }
     }
 
     /// 家里有急事（开会、agent 等你批准、要踢文件、开番茄钟、关了串门）：被拴着也挣断绳子回来。

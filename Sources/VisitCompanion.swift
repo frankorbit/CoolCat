@@ -42,6 +42,8 @@ final class VisitCompanion {
     let network = VisitNetwork()
     /// 提示气泡
     var onNotice: ((String) -> Void)?
+    /// 贴出 / 换了串门小纸条（标题 + 内容）：外面收掉正冒着的气泡，别叠在一起
+    var onTripNote: ((String) -> Void)?
     /// 同事列表、网络状态变了（刷新菜单、设置）
     var onPeersChanged: (() -> Void)?
     /// 客人猫被点「回话」
@@ -90,11 +92,20 @@ final class VisitCompanion {
         var lastEventAt: CFTimeInterval = 0
         /// 绳子已经松开过了（到点时两边差着网络延迟，不能只看还剩没剩时间）
         var unleashed = false
+        /// 这趟遇到的事（攒成小纸条）
+        var log = VisitTripLog()
 
         func isLeashed(at now: CFTimeInterval) -> Bool { leashedUntil.map { now < $0 } ?? false }
     }
 
-    var trip: Trip?
+    var trip: Trip? {
+        // 一趟结束（回来了、断了、叫回来了）：整理成小报告
+        didSet { if trip == nil, let oldValue { tripFinished(oldValue) } }
+    }
+    /// 这趟串门遇到的事攒成的小纸条：吃了亏贴在空座位上，回家后跟着猫
+    var tripNote: VisitTripNote?
+    /// 最近几趟串门遇到的事（菜单小本本里看）
+    var tripHistory: [VisitTripRecord] = []
     /// 自家猫往哪条屏幕边走出去（给漫游世界的 visitExit）；nil = 不串门 / 回来了
     private(set) var exitEdge: RoamEdge?
     var isOut: Bool { trip != nil }
@@ -359,11 +370,13 @@ extension VisitCompanion {
     /// 这趟串门结束了（对方说走了、断了、超时了）：自家猫从屏幕边走回来
     func tripEnded(notice: String?) {
         guard let current = trip else { return }
+        // 这趟遇到过事：trip 清掉时会整理成小报告跟着猫回来，回家的气泡就不冒了（两个会叠在一起）
+        let reported = !current.log.isEmpty
         trip = nil
         exitEdge = nil
         current.link.onClose = nil
         current.link.close()
-        if let notice { onNotice?(notice) }
+        if let notice, !reported { onNotice?(notice) }
     }
 
     // MARK: Guests

@@ -82,34 +82,35 @@ extension VisitCompanion {
         if visitors.isEmpty { fightRolled.removeAll() }
     }
 
-    /// 推自家猫带回来的「回话」气泡（不管自家猫当前在漫游还是已经坐回键盘前）
+    /// 推自家猫带回来的「回话」气泡和「串门小纸条」（不管自家猫当前在漫游还是已经坐回键盘前）
     func stepHomeReply(dt: CGFloat, roam: RoamDirector, roamWindow: RoamWindow?, roamScreen: NSScreen,
                        homeRect: CGRect, homeScreen: NSScreen, scale: CGFloat, isPetVisible: Bool) {
         guard isPetVisible else {
             dismissHomeReply()
+            // 小纸条留着：小猫再出来时接着贴
+            tripNote?.bubble.orderOut(nil)
             return
         }
-        guard var current = homeReply else { return }
-        let headPoint: CGPoint
-        let bounds: CGRect
-        let edgeAlpha: CGFloat
+        let seat = HomeBubbleAnchor(point: CGPoint(x: homeRect.midX, y: homeRect.minY + homeRect.height * 0.86),
+                                    bounds: homeScreen.visibleFrame, edgeAlpha: 1)
+        let anchor: HomeBubbleAnchor
         if !roam.isHome && !roam.isAwayVisiting, let rw = roamWindow {
             let unit = scale * CatRenderer.walkerArtScale
             let headX = rw.frame.minX + (CatRenderer.walkerFeet.x + roam.facing * 12) * unit
             let headTopY = rw.frame.maxY - (roam.pose == .curl ? 92 : 34) * unit + 4
-            headPoint = CGPoint(x: headX, y: headTopY)
-            bounds = roamScreen.visibleFrame
-            edgeAlpha = Self.edgeFadeAlpha(x: roam.pos.x, minX: bounds.minX, maxX: bounds.maxX, unit: unit)
+            let bounds = roamScreen.visibleFrame
+            anchor = HomeBubbleAnchor(point: CGPoint(x: headX, y: headTopY), bounds: bounds,
+                                      edgeAlpha: Self.edgeFadeAlpha(x: roam.pos.x, minX: bounds.minX,
+                                                                    maxX: bounds.maxX, unit: unit))
         } else if roam.isHome {
-            headPoint = CGPoint(x: homeRect.midX, y: homeRect.minY + homeRect.height * 0.86)
-            bounds = homeScreen.visibleFrame
-            edgeAlpha = 1
+            anchor = seat
         } else {
-            headPoint = CGPoint(x: homeRect.midX, y: homeRect.midY)
-            bounds = homeScreen.visibleFrame
-            edgeAlpha = 0
+            anchor = HomeBubbleAnchor(point: CGPoint(x: homeRect.midX, y: homeRect.midY),
+                                      bounds: homeScreen.visibleFrame, edgeAlpha: 0)
         }
-        guard edgeAlpha >= 0.95 || roam.isHome || current.age > 0 else {
+        stepTripNote(elapsed: dt, anchor: anchor, seat: seat, catIsHome: roam.isHome, yieldToReply: homeReply != nil)
+        guard var current = homeReply else { return }
+        guard anchor.edgeAlpha >= 0.95 || roam.isHome || current.age > 0 else {
             if current.bubble.isVisible { current.bubble.orderOut(nil) }
             current.bubble.setOpenProgress(0)
             homeReply = current
@@ -126,7 +127,7 @@ extension VisitCompanion {
         let openProgress = CGFloat(min(1, max(0, (current.age - Self.bubbleClosedHold) / Self.bubbleOpenDuration)))
         current.bubble.setOpenProgress(openProgress)
         let timeAlpha = Self.timedBubbleAlpha(age: current.age, duration: Self.homeReplyDuration)
-        current.bubble.place(aboveHead: headPoint, in: bounds, alpha: edgeAlpha * timeAlpha)
+        current.bubble.place(aboveHead: anchor.point, in: anchor.bounds, alpha: anchor.edgeAlpha * timeAlpha)
         homeReply = current
     }
 
@@ -421,7 +422,7 @@ extension VisitCompanion {
         return min(1, max(0, (dist + margin) / (margin * 1.5)))
     }
 
-    private static func timedBubbleAlpha(age: CFTimeInterval, duration: CFTimeInterval) -> CGFloat {
+    static func timedBubbleAlpha(age: CFTimeInterval, duration: CFTimeInterval) -> CGFloat {
         let fadeIn = min(1, age / 0.15)
         let fadeOut = max(0, min(1, (duration - age) / 0.6))
         return CGFloat(fadeIn * fadeOut)

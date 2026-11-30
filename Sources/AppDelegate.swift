@@ -1000,6 +1000,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             self?.overlayWindow.catView.physics.showNotice(text)
         }
+        visits.onTripNote = { [weak self] text in
+            if logNotices {
+                print("[trip-note] \(text)")
+                fflush(stdout)
+            }
+            self?.overlayWindow.catView.physics.clearNotice()
+        }
         visits.onRequestReply = { [weak self] info in self?.presentVisitReply(for: info) }
         visits.onVisitorLanded = { [weak self] pos, surfID in
             self?.snowpack.puff(at: pos, surfaceID: surfID, affectHomePaw: false)
@@ -1179,6 +1186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 submenu.addItem(entry)
             }
         }
+        appendNotebook(to: submenu)
         let letters = visits.mailbox.letters
         if !letters.isEmpty {
             submenu.addItem(.separator())
@@ -1193,6 +1201,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         _ = add("我的猫叫「\(CatProfile.mine.displayName)」（在设置 → 外观里改名字）", nil)
         item.submenu = submenu
         return item
+    }
+
+    /// 「📒 小猫的小本本」：记仇记恩、身上的伤、最近几趟串门遇到的事（串门开着才有）
+    private func appendNotebook(to submenu: NSMenu) {
+        guard CatSettings.shared.visits else { return }
+        submenu.addItem(.separator())
+        let notebook = NSMenuItem(title: "📒 小猫的小本本", action: nil, keyEquivalent: "")
+        notebook.submenu = visits.notebookMenu()
+        submenu.addItem(notebook)
     }
 
     @objc private func enableVisitsFromMenu() {
@@ -1253,11 +1270,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         focus.startTicking()
     }
 
-    /// 菜单栏：番茄钟开着时在小猫图标右边显示倒计时（休息时带个 ☕）
+    /// 菜单栏：番茄钟开着时在小猫图标右边显示倒计时（休息时带个 ☕）；
+    /// 自家猫在同事家被拴着时显示还要拴多久（🪢）。每秒刷一次
     private func refreshFocusStatus() {
         guard let item = statusItem, let button = item.button else { return }
         let timer = focus.timer
-        guard timer.isRunning else {
+        let leash = visits.leashedLeft.map { " 🪢 " + VisitorLeash.countdown($0) }
+        guard timer.isRunning || leash != nil else {
             if item.length != NSStatusItem.squareLength {
                 item.length = NSStatusItem.squareLength
                 button.title = ""
@@ -1269,10 +1288,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         item.length = NSStatusItem.variableLength
         button.imagePosition = .imageLeft
         let resting = timer.phase == .resting
-        let text = (resting ? " ☕ " : " ") + FocusTimer.clock(focus.remaining)
+        let focusText = timer.isRunning ? (resting ? " ☕ " : " ") + FocusTimer.clock(focus.remaining) : ""
+        let text = (leash ?? "") + focusText
         let font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize - 1, weight: .medium)
-        button.attributedTitle = NSAttributedString(string: text, attributes: [.font: font])
-        button.toolTip = resting ? "休息中，到点小猫会叫你" : "专注中，小猫在你的窗口上陪你"
+        if button.attributedTitle.string != text {
+            button.attributedTitle = NSAttributedString(string: text, attributes: [.font: font])
+        }
+        if leash != nil {
+            button.toolTip = "小猫在同事家被拴住了，到点就跑回来"
+        } else {
+            button.toolTip = resting ? "休息中，到点小猫会叫你" : "专注中，小猫在你的窗口上陪你"
+        }
     }
 
     /// 菜单里的番茄钟：没开时选时长，专注 / 休息时显示还剩多久和能做的事

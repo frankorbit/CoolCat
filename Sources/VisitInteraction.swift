@@ -248,6 +248,8 @@ struct VisitMemory {
         var grudgeUntil: Date?
         /// 吃过几条小鱼干
         var fish = 0
+        /// 那位同事的猫叫什么（菜单里的小本本用；按编号记，名字可能会变）
+        var name: String?
     }
 
     /// 按同事的名字记
@@ -260,8 +262,9 @@ struct VisitMemory {
     static let fishWeight = 0.75
     static let fishCap = 4
 
-    mutating func record(_ event: VisitEvent, host: String, at date: Date) {
+    mutating func record(_ event: VisitEvent, host: String, name: String? = nil, at date: Date) {
         var feeling = feelings[host] ?? Feeling()
+        if let name { feeling.name = name }
         switch event {
         case .hit, .bully, .leash:
             feeling.grudgeUntil = date.addingTimeInterval(Self.grudgeSpan)
@@ -296,6 +299,24 @@ struct VisitMemory {
             target -= weight
         }
         return nil
+    }
+
+    /// 小本本里的一行：记着谁的仇还要气多久、吃过谁家几条鱼，后面是想去这家的劲头（正常 = 100%）。
+    /// 仇消了、也没吃过鱼的不写
+    func entries(at date: Date) -> [String] {
+        feelings.compactMap { host, feeling -> (String, String)? in
+            let name = feeling.name ?? "某位同事"
+            let urge = Int((weight(for: host, at: date) * 100).rounded())
+            if let until = feeling.grudgeUntil, until > date {
+                let minutes = max(1, Int((until.timeIntervalSince(date) / 60).rounded(.up)))
+                let fish = feeling.fish > 0 ? "，吃过的 \(feeling.fish) 条鱼也不管用" : ""
+                return (name, "😾 记恨「\(name)」：还要气 \(minutes) 分钟\(fish)（想去的劲头 \(urge)%）")
+            }
+            guard feeling.fish > 0 else { return nil }
+            return (name, "🐟 「\(name)」喂过 \(feeling.fish) 条小鱼干，更爱去了（想去的劲头 \(urge)%）")
+        }
+        .sorted { $0.0 < $1.0 }
+        .map(\.1)
     }
 
     /// 菜单里名字后面的小标记：😾 记仇中、🐟×2 吃过鱼

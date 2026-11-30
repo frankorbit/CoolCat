@@ -1232,6 +1232,11 @@ final class CatPhysics {
         toast = Toast(text: text, style: .habit)
     }
 
+    /// 收掉正冒着的提示气泡（串门小纸条贴出来时，别和它叠在一起；歌名、开会提醒不动）
+    func clearNotice() {
+        if case .habit = toast?.style { toast = nil }
+    }
+
     /// 舞步相位提前量（秒），抵消跳舞时弹簧的跟随延迟；由端到端测量标定
     static let danceSpringLead: CGFloat = 0.05
     /// 头部转动/俯仰弹簧更"肉"，比身体多滞后约 0.1 拍，再额外提前一点（由逐通道实测标定）

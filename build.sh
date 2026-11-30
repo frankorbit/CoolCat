@@ -107,6 +107,8 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/VisitCompanionFrame.swift"
     "$ROOT/Sources/VisitCompanionActions.swift"
     "$ROOT/Sources/VisitCompanionFight.swift"
+    "$ROOT/Sources/VisitTripLog.swift"
+    "$ROOT/Sources/VisitTripReport.swift"
     "$ROOT/Sources/VisitInteraction.swift"
     "$ROOT/Sources/VisitFight.swift"
     "$ROOT/Sources/VisitorEffectArt.swift"
