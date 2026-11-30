@@ -355,7 +355,8 @@ enum VisitGreeting {
 /// 举牌提醒 / 陪番茄钟时的协作并排站位：按活跃客猫的确定性槽位分配，窄窗口放不下时确定性溢出到地面
 enum VisitCoopSpot {
     static func spot(beside target: RoamSignTarget, in world: RoamWorld,
-                     slot: Int, spacing: CGFloat = VisitGreeting.slotSpacing) -> RoamSignTarget {
+                     slot: Int, spacing: CGFloat = VisitGreeting.slotSpacing,
+                     avoiding blocked: [RoamSignTarget] = []) -> RoamSignTarget {
         let unit = world.scale
         let stepGap = spacing * unit
         let minGap = min(stepGap - 10 * unit, VisitGreeting.minSlotGap * unit)
@@ -363,8 +364,9 @@ enum VisitCoopSpot {
         let floor = world.floor
         let isFloorTarget = surface.id == floor.id
 
-        var surfaceTaken: [CGFloat] = [target.x]
-        var floorTaken: [CGFloat] = isFloorTarget ? [target.x] : []
+        var surfaceTaken: [CGFloat] = [target.x] + blocked.filter { $0.surfaceID == surface.id }.map(\.x)
+        var floorTaken: [CGFloat] = (isFloorTarget ? [target.x] : [])
+            + blocked.filter { $0.surfaceID == floor.id }.map(\.x)
 
         for s in 0...max(0, slot) {
             let preferredDir: CGFloat = s % 2 == 0 ? 1 : -1

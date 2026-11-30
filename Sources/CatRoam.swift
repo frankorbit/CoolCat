@@ -657,6 +657,8 @@ struct RoamDirector {
     private var rompSitNext = false
     /// 扑击或碰鼻子后优先远离对方跑开，防止原地粘连
     private var rompFleeNext = false
+    /// 正在执行 rompFlee 跑离（贴边折返脱困时不被迎面刹停拦截）
+    private var rompFleeing = false
     /// 走到窗框旁边后要开始的那次攀爬；跳上窗框侧边后接着爬的那次
     private var pendingClimb: Climb?
     private var wallJumpClimb: Climb?
@@ -690,6 +692,7 @@ struct RoamDirector {
         lastFloor = world.floor
         lastScale = k
         if case .sit = activity {} else { greetingSit = false }
+        if case .walk = activity {} else { rompFleeing = false }
         if isHome {
             pos = world.seat
             cooldown = max(0, cooldown - dt)
@@ -860,15 +863,13 @@ struct RoamDirector {
                     || delivering || knockGoal != nil || keepingCompany || kicking || romping
                     || (world.greetSpot != nil && !greeted)
                 activity = run && !returning ? .land(duration: mustStopHere ? 0.3 : 0.38, skidding: !mustStopHere) : nil
-            } else if romping && !rompSitNext && !returning && !delivering && !keepingCompany && !kicking && !visiting
+            } else if romping && !rompSitNext && !rompFleeing && !returning && !delivering && !keepingCompany && !kicking && !visiting
                 && pendingJump == nil && pendingPeek == nil && pendingClimb == nil
                 && (world.greetSpot == nil || greeted),
                 let mate = world.playmate, mate.surfaceID == surfaceID {
                 let toMate = mate.pos.x - pos.x
-                let mateDist = abs(toMate)
-                // 迎面朝玩伴跑近时，一进入安全停靠距离即原地刹停，避免双方冲向旧坐标擦身重叠
-                if toMate * facing > 0, mateDist <= Self.rompApproachDist * k,
-                   abs(toX - mate.pos.x) <= Self.rompApproachDist * k * 1.2 {
+                // 迎面朝玩伴跑近时，一进入安全停靠距离即原地刹停，避免长距离冲向旧坐标擦身重叠
+                if toMate * facing > 0, abs(toMate) <= Self.rompApproachDist * k {
                     activity = run ? .land(duration: 0.24, skidding: false) : nil
                 }
             }
@@ -1698,6 +1699,7 @@ struct RoamDirector {
             rompHomeAfter = mate.homeAfter
             rompSitNext = false
             rompFleeNext = false
+            rompFleeing = false
             tripForced = true
             releaseTrinket()
             knockGoal = nil
@@ -1727,6 +1729,7 @@ struct RoamDirector {
             romping = false
             rompSitNext = false
             rompFleeNext = false
+            rompFleeing = false
             endPlay()
             if case .stalk = activity { activity = nil }
             guard rompHomeAfter, !returning, !kicking, !visiting, !delivering, !keepingCompany else { return }
@@ -1761,6 +1764,7 @@ struct RoamDirector {
             : pos.x - awayDir * max(runDist, safe * 2)
         let goal = min(max(rawGoal, minX), maxX)
         if abs(goal - pos.x) > 12 * k {
+            rompFleeing = true
             activity = .walk(toX: goal, run: true)
         } else {
             facing = mate.pos.x >= pos.x ? 1 : -1
@@ -2115,6 +2119,7 @@ struct RoamDirector {
         greeted = false
         greetingSit = false
         rompFleeNext = false
+        rompFleeing = false
         stepsThisTrip = 0
         currentSpeed = 0
         runBlend = 0
@@ -2532,6 +2537,7 @@ struct RoamDirector {
         romping = false
         rompSitNext = false
         rompFleeNext = false
+        rompFleeing = false
         greetingSit = false
         cooldown = 60 + CGFloat(random() * 60)
         checkTimer = 5

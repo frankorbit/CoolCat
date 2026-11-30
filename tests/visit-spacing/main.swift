@@ -79,6 +79,16 @@ do {
     assertTrue(abs(w1.x - wideTarget.x) >= 115 * unit - 0.5, "Slot 1 too close to host")
     assertTrue(abs(w0.x - w1.x) >= 115 * unit - 0.5, "Slot 0 and 1 overlapped")
 
+    // Leashing a visitor at slot 0 pushes the next active visitor past the occupied stake,
+    // while a visitor leashed far away leaves slot 0 beside the host untouched.
+    let avoidOccupied = VisitCoopSpot.spot(beside: wideTarget, in: world, slot: 0,
+                                           avoiding: [RoamSignTarget(surfaceID: wideWin.id, x: w0.x)])
+    assertTrue(abs(avoidOccupied.x - w0.x) >= 115 * unit - 0.5,
+               "Co-op slot overlapped leashed visitor at \(w0.x): got \(avoidOccupied.x)")
+    let avoidDistant = VisitCoopSpot.spot(beside: wideTarget, in: world, slot: 0,
+                                          avoiding: [RoamSignTarget(surfaceID: 0, x: 100)])
+    assertTrue(avoidDistant == w0, "Distant leashed visitor should not leave a gap beside host")
+
     let narrowTarget = RoamSignTarget(surfaceID: 3, x: 1260)
     var floorSpots: [RoamSignTarget] = []
     for slot in 0..<4 {
@@ -258,4 +268,78 @@ do {
     }
 }
 
-print("PASS: all 6 visit spacing & playdate regression scenarios passed.")
+// MARK: 7. Long-distance head-on approach (> 702 * k) brakes before crossing/overlapping
+do {
+    let scale: CGFloat = 1.25
+    let floor = RoamSurface(id: 0, minX: 0, maxX: 1440, y: 40)
+    var catA = RoamDirector(random: { 0.9 })
+    var catB = RoamDirector(random: { 0.9 })
+    catA.goOutNow()
+    catB.goOutNow()
+    var worldA = makeWorld(floor: floor, seat: CGPoint(x: 120, y: 40),
+                           homeRect: CGRect(x: 119, y: 40, width: 1, height: 1), scale: scale)
+    var worldB = makeWorld(floor: floor, seat: CGPoint(x: 1320, y: 40),
+                           homeRect: CGRect(x: 1319, y: 40, width: 1, height: 1), scale: scale)
+    worldA.returnAfterTask = false
+    worldB.returnAfterTask = false
+    // Let both land on floor at opposite ends (~1200pt apart > 702 * 1.25)
+    for _ in 0..<90 {
+        _ = catA.update(dt: 1.0 / 60.0, world: worldA)
+        _ = catB.update(dt: 1.0 / 60.0, world: worldB)
+    }
+    assertTrue(abs(catB.pos.x - catA.pos.x) > 702 * scale,
+               "Expected initial separation > 702*k, got \(abs(catB.pos.x - catA.pos.x))")
+
+    let dt: CGFloat = 1.0 / 60.0
+    var minDist = CGFloat.greatestFiniteMagnitude
+    var braked = false
+    for _ in 0..<300 {
+        worldA.playmate = RoamPlaymate(pos: catB.pos, surfaceID: catB.surfaceID, speed: 0, homeAfter: false)
+        worldB.playmate = RoamPlaymate(pos: catA.pos, surfaceID: catA.surfaceID, speed: 0, homeAfter: false)
+        _ = catA.update(dt: dt, world: worldA)
+        _ = catB.update(dt: dt, world: worldB)
+        let d = abs(catB.pos.x - catA.pos.x)
+        minDist = min(minDist, d)
+        if catA.pose == .land || catB.pose == .land {
+            braked = true
+            break
+        }
+    }
+    assertTrue(braked, "Long-distance head-on cats never braked")
+    assertTrue(minDist >= 115 * scale,
+               "Long-distance head-on cats crossed/overlapped before braking: minDist=\(minDist)")
+}
+
+// MARK: 8. Edge corner rompFlee turnaround escapes cleanly without brake-stutter loop
+do {
+    let scale: CGFloat = 1.25
+    let floor = RoamSurface(id: 0, minX: 0, maxX: 1440, y: 40)
+    var cat = RoamDirector(random: { 0.85 })
+    cat.goOutNow()
+    var world = makeWorld(floor: floor, seat: CGPoint(x: 45, y: 40),
+                          homeRect: CGRect(x: 44, y: 40, width: 1, height: 1), scale: scale)
+    world.returnAfterTask = false
+    // Land right near left edge (roomAhead < 120 * k)
+    for _ in 0..<60 { _ = cat.update(dt: 1.0 / 60.0, world: world) }
+    // Place stationary mate inside at dx = 88 * scale (triggers mandatory rompFlee turnaround)
+    let mateX = cat.pos.x + 88 * scale
+    world.playmate = RoamPlaymate(pos: CGPoint(x: mateX, y: 40), surfaceID: 0, speed: 0, homeAfter: false)
+
+    var landEntries = 0
+    var prevLand = false
+    var escaped = false
+    for _ in 0..<150 {
+        _ = cat.update(dt: 1.0 / 60.0, world: world)
+        let isLand = cat.pose == .land
+        if isLand && !prevLand { landEntries += 1 }
+        prevLand = isLand
+        if abs(cat.pos.x - mateX) >= 120 * scale && cat.pos.x > mateX {
+            escaped = true
+            break
+        }
+    }
+    assertTrue(escaped, "Cornered cat failed to escape past mate via rompFlee: pos=\(cat.pos.x), mate=\(mateX)")
+    assertTrue(landEntries <= 2, "Cornered rompFlee stuttered in brake loop (\(landEntries) lands)")
+}
+
+print("PASS: all 8 visit spacing & playdate regression scenarios passed.")

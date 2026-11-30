@@ -187,17 +187,21 @@ extension VisitCompanion {
             let coopSlot = visitors.prefix(index).filter {
                 !$0.leaving && $0.leash == nil && !$0.roam.isHome
             }.count
+            let leashedSpots = visitors.compactMap { visitor -> RoamSignTarget? in
+                guard !visitor.leaving, !visitor.roam.isHome, let leash = visitor.leash else { return nil }
+                return RoamSignTarget(surfaceID: leash.surfaceID, x: leash.stake.x)
+            }
             if coop.canKickOnHomeScreen,
                let target = coop.fileKick?.kickTarget(for: current.id.uuidString, surfaces: coop.surfaces,
                                                       floor: coop.floor, scale: unit, from: current.roam.pos) {
                 world.kickTarget = target
             } else if let sign = coop.signTarget {
-                world.signTarget = VisitCoopSpot.spot(beside: sign, in: host, slot: coopSlot)
+                world.signTarget = VisitCoopSpot.spot(beside: sign, in: host, slot: coopSlot, avoiding: leashedSpots)
                 visitorSignLines = coop.isFocusSign
                     ? ["一起休息一下～", "\(current.profile.displayName) 也提醒你"]
                     : ["快去看看！", "\(current.profile.displayName) 一起催你"]
             } else if let focus = coop.focusSpot {
-                world.focusSpot = VisitCoopSpot.spot(beside: focus, in: host, slot: coopSlot)
+                world.focusSpot = VisitCoopSpot.spot(beside: focus, in: host, slot: coopSlot, avoiding: leashedSpots)
             } else if current.petHappyTimer > 0.3 && current.roam.pose != .curl {
                 world.holdStill = true
             } else if current.id == playdatePartnerID
