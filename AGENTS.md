@@ -32,4 +32,4 @@ $CAT ctl pet save /tmp/<id>.json --target builtin
 ## 构建与校验
 
 - 构建 macOS App：`./build.sh`（自动将 `Resources/pets/*.json` 复制到 `CoolCat.app/Contents/Resources/pets/`）
-- 回归校验：`scripts/check-visit-spacing.sh`、`scripts/check-skins.sh`、`scripts/check-eye-closure.sh`
+- 串门回归校验：`scripts/check-visit-spacing.sh`
