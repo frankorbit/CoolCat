@@ -169,10 +169,6 @@ extension CatRenderer {
         ctx.setLineWidth(1)
         ctx.addPath(band)
         ctx.strokePath()
-        // 渗出来的一点红
-        ctx.setFillColor(swellRed.withAlphaComponent(0.7).cgColor)
-        ctx.fillEllipse(in: CGRect(x: rad * 0.18 * yaw - rad * 0.09, y: -rad * 0.66, width: rad * 0.18,
-                                   height: rad * 0.14))
         ctx.restoreGState()
         drawBandageKnot(rad: rad, yaw: yaw, in: ctx)
     }
