@@ -69,6 +69,7 @@ extension VisitCompanion {
             gone.link?.onClose = nil
             gone.link?.send(.bye(reply: gone.reply), thenClose: true)
             gone.bubble?.orderOut(nil)
+            gone.noteOverlay?.dismiss()
             gone.window.orderOut(nil)
             if replyingToVisitorID == gone.id { replyingToVisitorID = nil }
         }
@@ -182,8 +183,9 @@ extension VisitCompanion {
 
         var visitorSignLines: [String] = []
         if current.isCourier && !current.leaving {
-            // 送信：去你最前面那扇窗口顶上举牌
-            world.signTarget = home.letterSpot
+            // 送信：带话占满屏幕时到屏幕底边正中坐下（信纸铺满屏幕，猫坐在信纸前）；否则去你最前面那扇窗口顶上举牌
+            world.signTarget = CatSettings.shared.visitNoteFullScreen
+                ? RoamSignTarget(surfaceID: floor.id, x: floor.minX + floor.width / 2) : home.letterSpot
         } else if !current.leaving && current.leash == nil && look == nil {
             if coop.canKickOnHomeScreen,
                let target = coop.fileKick?.kickTarget(for: current.id.uuidString, surfaces: coop.surfaces,
@@ -206,8 +208,12 @@ extension VisitCompanion {
         let events = look == nil ? current.roam.update(dt: dt, world: world) : []
         current.speed = dt > 0 && look == nil ? (current.roam.pos.x - before.x) / dt : 0
         checkLetter(&current, keyIdle: home.keyIdle, now: now)
+        updateNoteOverlay(&current)
+        // 占满屏幕时信写在大信纸上，牌子上只写是谁的信；信纸收起了（点了回话）牌子上照常写全
         let courierSign = current.isCourier && current.roam.isHoldingSign
-            ? VisitLetter.signLines(from: current.profile.displayName, text: current.letter ?? "") : []
+            ? (CatSettings.shared.visitNoteFullScreen && !current.noteOverlayClosed
+                ? ["✉️ 「\(current.profile.displayName)」的信"]
+                : VisitLetter.signLines(from: current.profile.displayName, text: current.letter ?? "")) : []
         let finalSign = courierSign.isEmpty ? visitorSignLines : courierSign
         let courierCarrying: Trinket? = current.isCourier && !current.roam.isHoldingSign ? .letter : nil
         let carriedTrinket = courierCarrying ?? current.roam.carriedTrinket.flatMap(Trinket.init(rawValue:))
@@ -329,17 +335,57 @@ extension VisitCompanion {
         return CGFloat(fadeIn * fadeOut)
     }
 
-    /// 送信的猫举着牌：你看到了（举起来几秒后你一打字）就告诉对方；举太久没人看、或者你开会了，信收进信箱。送完就回去
+    /// 送信的猫举着牌：你看到了（举起来几秒后你一打字、或者点了大信纸）就告诉对方；举太久没人看、或者你开会了，信收进信箱。
+    /// 送完就回去。你正在给它写回话时打字不算看到（别打两个字它就走了，回话带不回去）；
+    /// 但开会、举太久、对方断了照样收进信箱
     func checkLetter(_ visitor: inout Visitor, keyIdle: Double, now: CFTimeInterval) {
         guard visitor.isCourier, let letter = visitor.letter else { return }
         if visitor.roam.isHoldingSign, visitor.heldSince == nil { visitor.heldSince = now }
         let held = visitor.heldSince.map { now - $0 } ?? 0
-        let seen = held > Self.letterGrace && keyIdle < 0.4
+        let typedAfterSign = held > Self.letterGrace && keyIdle < 0.4 && replyingToVisitorID != visitor.id
+        let seen = typedAfterSign || visitor.noteAcknowledged
         let giveUp = held > Self.letterMaxHold || busyReason?() != nil || visitor.leaving
         guard seen || giveUp else { return }
         visitor.delivered = true
         visitor.leaving = true
         mailbox.receive(from: visitor.profile.displayName, text: letter, at: Date(), read: seen)
         if seen { visitor.link?.send(.read) }
+    }
+
+    /// 带话占满屏幕：送信的猫坐下举牌那一刻铺开大信纸；送完、要走了、你点了「回话」就收起来
+    private func updateNoteOverlay(_ current: inout Visitor) {
+        let showing = current.isCourier && !current.leaving && current.roam.isHoldingSign
+            && CatSettings.shared.visitNoteFullScreen && !current.noteOverlayClosed
+        if showing, current.noteOverlay == nil {
+            let overlay = VisitNoteOverlay(sender: current.profile.displayName, text: current.letter ?? "",
+                                           canReply: current.reply == nil)
+            let visitorID = current.id
+            overlay.onAcknowledge = { [weak self] in self?.acknowledgeNote(visitorID: visitorID) }
+            overlay.onReply = { [weak self] in self?.replyFromNote(visitorID: visitorID) }
+            let pos = current.roam.pos
+            let screen = NSScreen.screens.first { $0.frame.contains(pos) } ?? current.window.screen ?? NSScreen.main
+            if let screen { overlay.present(on: screen) }
+            // 猫坐在信纸前面
+            current.window.orderFrontRegardless()
+            current.noteOverlay = overlay
+        } else if !showing, let overlay = current.noteOverlay {
+            overlay.dismiss()
+            current.noteOverlay = nil
+        }
+    }
+
+    /// 点了大信纸（「知道了」或者随便点哪）：算你看到了，下一帧告诉对方、猫回家
+    private func acknowledgeNote(visitorID: UUID) {
+        guard let index = visitors.firstIndex(where: { $0.id == visitorID }) else { return }
+        visitors[index].noteAcknowledged = true
+    }
+
+    /// 大信纸上点了「回话」：先把信纸收起来（别挡着写回话的框），再打开写回话
+    private func replyFromNote(visitorID: UUID) {
+        guard let index = visitors.firstIndex(where: { $0.id == visitorID }) else { return }
+        visitors[index].noteOverlayClosed = true
+        visitors[index].noteOverlay?.dismiss()
+        visitors[index].noteOverlay = nil
+        requestReply(visitorID: visitorID)
     }
 }

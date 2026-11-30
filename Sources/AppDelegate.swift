@@ -1063,7 +1063,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// 送信的猫去哪儿举牌：你最前面那扇窗口顶上；上不去就在它正下方，一扇窗口都没有就在屏幕底边中间。
     /// 没有送信的猫时不扫窗口
     private func courierSpot(on screen: NSScreen, now: CFTimeInterval) -> RoamSignTarget? {
-        guard visits.hasCourier else {
+        // 带话占满屏幕时送信的猫固定坐在屏幕底边正中，不用扫窗口
+        guard visits.hasCourier, !CatSettings.shared.visitNoteFullScreen else {
             letterSpot = nil
             return nil
         }

@@ -131,6 +131,10 @@ final class VisitCompanion {
         var letter: String?
         var heldSince: CFTimeInterval?
         var delivered = false
+        /// 带话占满屏幕时铺开的那张大信纸；点了「知道了」/ 点了「回话」把它收起来
+        var noteOverlay: VisitNoteOverlay?
+        var noteAcknowledged = false
+        var noteOverlayClosed = false
         /// 主人写的回话（非空时会一直举着直到离开带回去）
         var reply: String? = nil
         var bubble: VisitBubbleWindow? = nil
@@ -492,6 +496,7 @@ extension VisitCompanion {
             gone.link?.onClose = nil
             gone.link?.send(.bye(reply: gone.reply), thenClose: true)
             gone.bubble?.orderOut(nil)
+            gone.noteOverlay?.dismiss()
             gone.window.orderOut(nil)
             onVisitorGone?(gone.id.uuidString)
         }
@@ -512,6 +517,7 @@ extension VisitCompanion {
         for visitor in visitors {
             visitor.window.applyWindowLevelAndBehavior()
             visitor.bubble?.applyWindowLevelAndBehavior()
+            visitor.noteOverlay?.applyWindowLevelAndBehavior()
         }
         homeReply?.bubble.applyWindowLevelAndBehavior()
     }

@@ -51,6 +51,13 @@ if let idx = CommandLine.arguments.firstIndex(of: "--render-siamese-preview"),
     exit(0)
 }
 
+// 全屏带话的样子：不开窗口直接画成一张图
+if let idx = CommandLine.arguments.firstIndex(of: "--render-note-overlay"),
+   idx + 1 < CommandLine.arguments.count {
+    VisitNoteOverlayPreview.render(to: CommandLine.arguments[idx + 1])
+    exit(0)
+}
+
 // 串门互动的特效位置（揍、揪尾巴、喂鱼、拴住）：不开窗口直接画成一张图
 if let idx = CommandLine.arguments.firstIndex(of: "--render-visitor-looks"),
    idx + 1 < CommandLine.arguments.count {

@@ -108,6 +108,7 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/VisitCompanionActions.swift"
     "$ROOT/Sources/VisitInteraction.swift"
     "$ROOT/Sources/VisitorEffectArt.swift"
+    "$ROOT/Sources/VisitNoteOverlay.swift"
     "$ROOT/Sources/VisitBubbleWindow.swift"
     "$ROOT/Sources/VisitComposePanel.swift"
     "$ROOT/Sources/CatProfileMine.swift"

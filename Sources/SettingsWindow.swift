@@ -1166,6 +1166,12 @@ private struct VisitNotesSection: View {
             }
 
             ToggleRow(
+                title: "带话占满屏幕",
+                subtitle: "同事的猫带话来时，整块屏幕铺开一张大信纸；关掉就是猫在你最前面的窗口顶上举小牌子",
+                isOn: store.binding(\.visitNoteFullScreen)
+            )
+
+            ToggleRow(
                 title: "小猫自己串门时随机带一句",
                 subtitle: "闲着自己溜达去同事家时，随机从常用带话里挑一句带过去",
                 isOn: store.binding(\.autoVisitRandomNote)

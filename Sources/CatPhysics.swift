@@ -159,6 +159,10 @@ final class CatSettings {
     var autoVisitRandomNote: Bool {
         didSet { UserDefaults.standard.set(autoVisitRandomNote, forKey: "CoolCat.AutoVisitRandomNote") }
     }
+    /// 同事的猫带话来时整块屏幕铺开一张大信纸（默认开）；关掉就是猫在窗口顶上举小牌子
+    var visitNoteFullScreen: Bool {
+        didSet { UserDefaults.standard.set(visitNoteFullScreen, forKey: "CoolCat.VisitNoteFullScreen") }
+    }
     /// 亲密度解锁的装扮
     var accessory: CatAccessory {
         didSet { if persistChanges { UserDefaults.standard.set(accessory.rawValue, forKey: "CoolCat.Accessory") } }
@@ -265,6 +269,7 @@ final class CatSettings {
         visits = d.object(forKey: "CoolCat.Visits") as? Bool ?? true
         visitNotes = d.stringArray(forKey: "CoolCat.VisitNotes") ?? VisitLetter.defaultPresets
         autoVisitRandomNote = d.object(forKey: "CoolCat.AutoVisitRandomNote") as? Bool ?? false
+        visitNoteFullScreen = d.object(forKey: "CoolCat.VisitNoteFullScreen") as? Bool ?? true
         roaming = d.object(forKey: "CoolCat.Roaming") as? Bool ?? true
         lifeMorning = d.object(forKey: "CoolCat.LifeMorning") as? Bool ?? true
         lifeBattery = d.object(forKey: "CoolCat.LifeBattery") as? Bool ?? true
