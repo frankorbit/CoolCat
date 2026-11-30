@@ -1920,17 +1920,18 @@ extension CatRenderer {
         // 后腿折在肚子边：一道大腿弧线 + 底下露出的后脚
         let hindPaw = CGRect(x: x0 - 20 * k, y: g - 7, width: pawW * 1.1, height: 7.5)
 
-        // 尾巴：刚趴下时拖在身后、尾尖微翘；蜷到一半贴着屁股底下往前收；睡着时绕到身前，尾尖搭在前爪上。
-        // 尾尖分三段插值，中间往下垂一点，转过来的途中不会打圈
-        let tailRoot = CGPoint(x: x0 - 44 * k, y: g - 8)
+        // 尾巴从屁股后面长出来：刚趴下时拖在身后、尾尖微翘；蜷到一半顺着屁股垂下来往前收；
+        // 睡着时贴着地面绕到身前，尾尖搭在前爪上。尾尖分三段插值，中间往下垂一点，转过来的途中不会打圈；
+        // 尾巴下沿不低于地面，不然看着像身子底下的一道边
+        let tailRoot = CGPoint(x: x0 - 46 * k, y: g - 14)
         let flick = pose.asleep ? sin(pose.time * 0.9) * 1.5 : sin(pose.time * 2.4) * 3
-        let behind = CGPoint(x: x0 - 84, y: g - 14 + flick), tucked = CGPoint(x: x0 - 8 * k, y: g - 5)
-        let wrapped = CGPoint(x: x0 + 33 * k, y: g - 7 + flick * 0.5)
+        let behind = CGPoint(x: x0 - 84, y: g - 14 + flick), tucked = CGPoint(x: x0 - 8 * k, y: g - 6)
+        let wrapped = CGPoint(x: x0 + 31 * k, y: g - 10 + flick * 0.5)
         let half = min(1, c * 2), rest = max(0, c * 2 - 1)
         let tailEnd = rest > 0
             ? CGPoint(x: tucked.x + (wrapped.x - tucked.x) * rest, y: tucked.y + (wrapped.y - tucked.y) * rest)
             : CGPoint(x: behind.x + (tucked.x - behind.x) * half, y: behind.y + (tucked.y - behind.y) * half)
-        let sag: CGFloat = 6
+        let sag: CGFloat = 8
         let tailC1 = CGPoint(x: tailRoot.x + (tailEnd.x - tailRoot.x) * 0.3, y: tailRoot.y + (tailEnd.y - tailRoot.y) * 0.3 + sag)
         let tailC2 = CGPoint(x: tailRoot.x + (tailEnd.x - tailRoot.x) * 0.7, y: tailRoot.y + (tailEnd.y - tailRoot.y) * 0.7 + sag)
         let tail = CGMutablePath()
