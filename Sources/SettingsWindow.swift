@@ -37,7 +37,7 @@ struct VisitPeerSummary: Identifiable, Equatable {
     let id: String
     let name: String
     let acceptsLetters: Bool
-    let isClosedDoor: Bool
+    let door: VisitDoorMode
 }
 
 enum SettingsDemo {
@@ -876,19 +876,27 @@ private struct InteractionPane: View {
                           isOn: store.binding(\.visits) { _ in store.host.visitSettingsChanged() })
                 if CatSettings.shared.visits {
                     RowDivider()
-                    ToggleRow(title: "🚪 关门模式（谢绝串门）",
-                              subtitle: "打开后不接收同事的猫来串门，对方列表里会显示「关门了」；自家猫仍可出门串门",
-                              isOn: store.binding(\.visitClosedDoor) { _ in store.host.visitSettingsChanged() })
+                    SettingsRow(title: "门", subtitle: CatSettings.shared.visitDoorMode.detail) {
+                        Picker("", selection: store.binding(\.visitDoorMode) { _ in store.host.visitSettingsChanged() }) {
+                            ForEach(VisitDoorMode.allCases, id: \.self) { door in
+                                Text(door.shortTitle).tag(door)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(SegmentedPickerStyle())
+                        .frame(width: 228)
+                    }
                     RowDivider()
                     let peers = store.host.visitPeers
+                    let staysHome = CatSettings.shared.visitStaysHome
                     if let problem = store.host.visitProblem {
                         InfoRow(title: "局域网", value: problem, valueColor: .orange)
                     } else if peers.isEmpty {
                         InfoRow(title: "局域网里的同事", value: "还没找到装了 CoolCat 的同事")
                     }
                     ForEach(peers) { peer in
-                        if peer.isClosedDoor {
-                            InfoRow(title: "「\(peer.name)」", value: "🚪 关门了")
+                        if peer.door != .open {
+                            InfoRow(title: "「\(peer.name)」", value: "\(peer.door.icon) \(peer.door.peerStatus)")
                         } else {
                             SettingsRow(title: "「\(peer.name)」", subtitle: "同事的猫") {
                                 HStack(spacing: 6) {
@@ -896,6 +904,7 @@ private struct InteractionPane: View {
                                     Button("带话…") { store.host.sendNote(peerID: peer.id) }
                                         .disabled(!peer.acceptsLetters)
                                 }
+                                .disabled(staysHome)
                             }
                         }
                     }

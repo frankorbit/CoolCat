@@ -129,6 +129,64 @@ enum VisitMessage: Codable, Equatable {
     }
 }
 
+/// 串门的门：开门迎客；关门谢绝来访（自家猫照常出门）；不合群（不接客，自家猫也不出门）
+enum VisitDoorMode: String, CaseIterable {
+    case open
+    case closed
+    case antisocial
+
+    var icon: String {
+        switch self {
+        case .open: return "🏠"
+        case .closed: return "🚪"
+        case .antisocial: return "🙈"
+        }
+    }
+
+    var menuTitle: String {
+        switch self {
+        case .open: return "🏠 开门（欢迎串门）"
+        case .closed: return "🚪 关门（谢绝来访）"
+        case .antisocial: return "🙈 不合群（不接客，也不出门）"
+        }
+    }
+
+    var shortTitle: String {
+        switch self {
+        case .open: return "🏠 开门"
+        case .closed: return "🚪 关门"
+        case .antisocial: return "🙈 不合群"
+        }
+    }
+
+    /// 设置里选择器下面的说明
+    var detail: String {
+        switch self {
+        case .open: return "同事的猫可以来串门，自家猫闲着也会自己出门"
+        case .closed: return "不接收同事的猫来串门，对方列表里会显示「关门了」；自家猫仍可出门串门"
+        case .antisocial: return "不接收同事的猫来串门，自家猫也哪儿都不去；对方列表里会显示「不合群」"
+        }
+    }
+
+    /// 切过来时冒的气泡
+    var notice: String {
+        switch self {
+        case .open: return "🏠 开门迎客啦，欢迎同事的猫来串门"
+        case .closed: return "🚪 已开启关门模式，谢绝其他猫来串门"
+        case .antisocial: return "🙈 不合群模式：不接待客人，小猫也不出门了"
+        }
+    }
+
+    /// 同事家是这个状态时，列表里怎么说
+    var peerStatus: String {
+        switch self {
+        case .open: return "开着门"
+        case .closed: return "关门了"
+        case .antisocial: return "不合群"
+        }
+    }
+}
+
 /// 主人家为什么不方便
 enum VisitBusyReason: String {
     /// 在开会（可能在共享屏幕）
@@ -178,6 +236,8 @@ enum VisitService {
     static let nameKey = "name"
     static let idKey = "id"
     static let closedKey = "closed"
+    /// 不合群（同时也写着 closed=1：旧版本只认得关门）
+    static let antisocialKey = "antisocial"
 }
 
 // MARK: - Playdate

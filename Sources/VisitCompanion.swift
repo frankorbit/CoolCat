@@ -237,12 +237,16 @@ final class VisitCompanion {
 
     var peers: [VisitNetwork.Peer] { network.peers }
 
-    /// 设置里开关「串门」、改了名字或开关关门模式
-    func setEnabled(_ enabled: Bool, name: String, closedDoor: Bool = false) {
+    /// 设置里开关「串门」、改了名字或换了门的模式
+    func setEnabled(_ enabled: Bool, name: String, door: VisitDoorMode = .open) {
         if enabled {
-            network.start(name: name, closedDoor: closedDoor)
-            if closedDoor {
+            network.start(name: name, door: door)
+            if door != .open {
                 dismissGuests()
+            }
+            // 不合群：在外面的叫回来（被拴着就不挣，对方松绳后会送它回家）
+            if door == .antisocial {
+                recall()
             }
         } else {
             recall(force: true)
@@ -259,12 +263,12 @@ final class VisitCompanion {
 extension VisitCompanion {
 
     /// 去这位同事家串门（菜单里点的，或者溜达时自己想去）；可选带一句话
-    /// - Returns: 出发了没有（已经在外面串门就不重复出发）
+    /// - Returns: 出发了没有（已经在外面串门、不合群时不出发）
     @discardableResult
     func visit(_ peer: VisitNetwork.Peer, letter: String? = nil, style: VisitNoteStyle? = nil) -> Bool {
         let text = peer.acceptsLetters ? letter.flatMap(VisitLetter.cleanNonEmpty) : nil
         let sendStyle = text != nil ? (style ?? .envelope) : nil
-        guard trip == nil else { return false }
+        guard trip == nil, !CatSettings.shared.visitStaysHome else { return false }
         let link = network.connect(to: peer)
         trip = Trip(state: .knocking, link: link, hostName: peer.name, hostID: peer.id, since: CACurrentMediaTime(),
                     letter: text, noteStyle: sendStyle)
