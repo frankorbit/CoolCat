@@ -213,12 +213,13 @@ extension VisitCompanion {
     /// 现在要不要让自家猫去陪客人玩（每帧问一次）
     /// - Parameters:
     ///   - canPlay: 现在方便玩（没开会、agent 没在等你、没开番茄钟、没在踢文件、自家猫没出门）
+    ///   - autoPlay: 可以自己跳下座位去陪客人玩（专注模式时不去；点了「打一架」只看 canPlay）
     ///   - userBusy: 你正在打字：玩够最少的时间就回座位
-    func updatePlaydate(now: CFTimeInterval, canPlay: Bool, userBusy: Bool) -> Bool {
+    func updatePlaydate(now: CFTimeInterval, canPlay: Bool, autoPlay: Bool, userBusy: Bool) -> Bool {
         // 菜单里点了「打一架」、或者正在打：自家猫一定出来（冲过去 / 留在原地打完）
         if canPlay && (fightRequest != nil || fight != nil) { return true }
         let hasGuest = visitors.contains(where: isPlayableVisitor)
-        let playing = playdate.update(now: now, hasGuest: hasGuest, canPlay: canPlay, userBusy: userBusy)
+        let playing = playdate.update(now: now, hasGuest: hasGuest, canPlay: autoPlay, userBusy: userBusy)
         if !playing {
             playdatePartnerID = nil
         } else if let partnerID = playdatePartnerID,

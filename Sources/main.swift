@@ -1293,6 +1293,7 @@ private final class PreviewSettingsHost: SettingsHost {
     var roamPlatformStatus: String { "现在有 2 处能跳" }
     func visitSettingsChanged() {}
     func setVisitDoor(_ door: VisitDoorMode) { CatSettings.shared.visitDoorMode = door }
+    func setFocusMode(_ on: Bool) { CatSettings.shared.focusMode = on }
     var visitPeers: [VisitPeerSummary] { [VisitPeerSummary(id: "demo", name: "小黑", acceptsLetters: true, door: .open, canKnock: false)] }
     var visitProblem: String? { nil }
     func visit(peerID: String) {}
