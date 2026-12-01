@@ -139,6 +139,13 @@ final class CatSettings {
     var roaming: Bool {
         didSet { UserDefaults.standard.set(roaming, forKey: "CoolCat.Roaming") }
     }
+    /// 专注模式：小猫守在键盘前，不自己出门溜达、串门、陪客人玩、跑去举牌；你叫它做的事（踢文件、番茄钟、去串门）照常
+    var focusMode: Bool {
+        didSet { UserDefaults.standard.set(focusMode, forKey: "CoolCat.FocusMode") }
+    }
+    /// 菜单、设置里专注模式的说明
+    static let focusModeHint = "小猫守在键盘前：不自己出门溜达、串门、陪客人玩，agent 等你批准时也在键盘前挥爪；"
+        + "你叫它做的事（番茄钟、踢文件、去串门）照常"
     /// 正在用的自定义宠物（PetLibrary 里的 id）；nil = 内置猫
     var customPetID: String? {
         didSet { if persistChanges { UserDefaults.standard.set(customPetID, forKey: "CoolCat.CustomPetID") } }
@@ -278,6 +285,7 @@ final class CatSettings {
             ?? (d.bool(forKey: "CoolCat.VisitClosedDoor") ? .closed : .open)
         visitNoteDefaultStyle = d.string(forKey: "CoolCat.VisitNoteDefaultStyle").flatMap(VisitNoteStyle.init(rawValue:)) ?? .envelope
         roaming = d.object(forKey: "CoolCat.Roaming") as? Bool ?? true
+        focusMode = d.bool(forKey: "CoolCat.FocusMode")
         lifeMorning = d.object(forKey: "CoolCat.LifeMorning") as? Bool ?? true
         lifeBattery = d.object(forKey: "CoolCat.LifeBattery") as? Bool ?? true
         lifeWorkBreak = d.object(forKey: "CoolCat.LifeWorkBreak") as? Bool ?? true

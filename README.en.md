@@ -186,6 +186,7 @@ After 30 seconds without typing the cat leaves its keyboard and wanders around i
 </p>
 
 - **Comes back when needed** — typing sends it running home (a napping cat wakes with a start); it stays home during meetings or snacks, sticks to the keyboard dancing along while music plays (and gallops back if a song starts mid-walk), and comes back to remind you when Claude Code / Codex is waiting for your approval (or, if you're busy in another window, runs over and [holds up a sign](#-agent-sign)). After 10 minutes away from the keyboard it stops wandering and naps at its seat.
+- **🎯 Focus mode** — turn on “🎯 专注模式” from the menu bar / right-click menu or under *Settings → Interaction* and the cat stays at the keyboard: no wandering, no visiting colleagues on its own, no jumping down to play with guest cats, and when Claude Code / Codex is waiting it waves from the keyboard instead of running off to hold a sign; a cat that's out visiting is called back (if it's tied up, it comes home once released). Things you ask for still happen: the Pomodoro timer, file kicks, visits you start, and “打一架”. It stays on until you turn it off.
 
 Turn roaming (or just the knocking) off under *Settings → Interaction*, where preview buttons trigger a walk, a peek, window hops, a nap or a knock-off on demand.
 

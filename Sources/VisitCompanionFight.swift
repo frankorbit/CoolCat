@@ -218,7 +218,9 @@ extension VisitCompanion {
         // 菜单里点了「打一架」、或者正在打：自家猫一定出来（冲过去 / 留在原地打完）
         if canPlay && (fightRequest != nil || fight != nil) { return true }
         let hasGuest = visitors.contains(where: isPlayableVisitor)
-        let playing = playdate.update(now: now, hasGuest: hasGuest, canPlay: canPlay, userBusy: userBusy)
+        // 专注模式：不自己跳下座位陪客人玩（点了「打一架」照样冲过去，上面已经放行）
+        let playing = playdate.update(now: now, hasGuest: hasGuest, canPlay: canPlay && !CatSettings.shared.focusMode,
+                                      userBusy: userBusy)
         if !playing {
             playdatePartnerID = nil
         } else if let partnerID = playdatePartnerID,

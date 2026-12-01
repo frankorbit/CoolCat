@@ -27,6 +27,8 @@ protocol SettingsHost: AnyObject {
     func visitSettingsChanged()
     /// 换门的模式：开门 / 关门 / 不合群
     func setVisitDoor(_ door: VisitDoorMode)
+    /// 专注模式：小猫守在键盘前不四处走动
+    func setFocusMode(_ on: Bool)
     /// 局域网里找到的同事的猫
     var visitPeers: [VisitPeerSummary] { get }
     /// 局域网出了什么问题（没有本地网络权限……）；nil = 正常
@@ -831,6 +833,9 @@ private struct InteractionPane: View {
                           isOn: store.binding(\.cursorPlay))
                 RowDivider()
                 ToggleRow(title: "空闲时的小动作", subtitle: "打哈欠、伸懒腰、踩奶、慢眨眼……", isOn: store.binding(\.idleAnimations))
+                RowDivider()
+                ToggleRow(title: "专注模式 🎯", subtitle: CatSettings.focusModeHint,
+                          isOn: store.binding(get: { CatSettings.shared.focusMode }, set: { store.host.setFocusMode($0) }))
                 RowDivider()
                 ToggleRow(title: "满屏漫游 🐾",
                           subtitle: "30 秒没打字就自己跳下键盘溜达、跳上窗口顶、躲到屏幕边偷看；"

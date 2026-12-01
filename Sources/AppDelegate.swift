@@ -462,6 +462,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         feedItem.target = self
         menu.addItem(feedItem)
 
+        let focusModeItem = NSMenuItem(title: "🎯 专注模式", action: #selector(toggleFocusModeFromMenu), keyEquivalent: "")
+        focusModeItem.target = self
+        focusModeItem.state = settings.focusMode ? .on : .off
+        focusModeItem.toolTip = CatSettings.focusModeHint
+        menu.addItem(focusModeItem)
         menu.addItem(focusMenuItem())
         let kickItem = NSMenuItem(title: "👟 小猫踢飞文件（移到废纸篓）…", action: #selector(kickFileFromMenu),
                                   keyEquivalent: "")
@@ -614,7 +619,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         // 送牌路上你打字了：你已经在回应了，这次等待不再送
         if roam.delivering && keyIdle < 0.4 && !demo { signEpisodeDone = true }
-        guard CatSettings.shared.agentSign, !signEpisodeDone, !physics.isInMeeting,
+        // 专注模式：守在键盘前挥爪提醒，不跑过去（预览照样跑）
+        guard CatSettings.shared.agentSign, demo || !CatSettings.shared.focusMode, !signEpisodeDone, !physics.isInMeeting,
               demo || keyIdle >= 3 || roam.delivering else { return nil }
         if now - lastFrontScan > 0.5 {
             let wasNone = frontWindow == nil && !roam.delivering
@@ -801,7 +807,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // 串门时什么时候回来由串门那边决定（上面已经按开会、agent 等你叫回来了）
             mustStayHome: holdKick || (kickTarget != nil || visits.exitEdge != nil || playmate != nil ? false
                 : (signTarget != nil || focusSpot != nil ? physics.isInMeeting : physics.prefersStayingHome)),
-            wanderAllowed: settings.roaming && !physics.agentNeedsYou && focus.timer.phase != .focusing,
+            wanderAllowed: settings.roaming && !settings.focusMode && !physics.agentNeedsYou && focus.timer.phase != .focusing,
             needsAttention: physics.agentNeedsYou,
             // 走路速度、跳跃距离跟着侧身小猫的体型放大
             scale: k * CatRenderer.walkerArtScale,
@@ -846,7 +852,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 // 自己出门溜达（不是送牌、陪专注、踢文件、串门叫出去的）：偶尔顺路去同事家串个门
                 let plainWander = signTarget == nil && focusSpot == nil && kickTarget == nil && visits.exitEdge == nil
                     && playmate == nil
-                if settings.visits && plainWander && Double.random(in: 0..<1) < 0.2 { visits.visitSomeone() }
+                if settings.visits && !settings.focusMode && plainWander && Double.random(in: 0..<1) < 0.2 {
+                    visits.visitSomeone()
+                }
             case .wentVisiting: visits.catWentAway()
             case .backFromVisit, .greeted: break
             case .arrivedHome: physics.landBackInSeat()
@@ -1372,6 +1380,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         item.submenu = menu
         return item
     }
+
+    @objc private func toggleFocusModeFromMenu() { setFocusMode(!CatSettings.shared.focusMode) }
 
     @objc private func startFocusFromMenu(_ sender: NSMenuItem) {
         focus.startFocus(minutes: sender.tag > 0 ? sender.tag : FocusTimer.choices[0])
@@ -2075,6 +2085,21 @@ extension AppDelegate: SettingsHost {
         // 被拴着叫不回来：说清楚它松了绳才回家
         let leashed = door.staysHome && visits.leashedLeft != nil
         overlayWindow.catView.physics.showNotice(leashed ? "🙈 不合群模式：小猫被拴着呢，松了绳就回家，之后不再出门" : door.notice)
+    }
+
+    /// 专注模式开关（菜单、设置里）：打开时在外面串门的叫回来（被拴着就等松了绳），冒个气泡
+    func setFocusMode(_ on: Bool) {
+        guard on != CatSettings.shared.focusMode else { return }
+        CatSettings.shared.focusMode = on
+        let notice: String
+        if !on {
+            notice = "🎯 专注模式关了"
+        } else if visits.recall() {
+            notice = "🎯 专注模式：小猫守在键盘前陪你"
+        } else {
+            notice = "🎯 专注模式：小猫被拴着呢，松了绳就回来守着键盘"
+        }
+        overlayWindow.catView.physics.showNotice(notice)
     }
 
     /// 局域网出了什么问题（没权限……）；nil = 正常
