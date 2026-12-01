@@ -1248,12 +1248,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func setDoorFromMenu(_ sender: NSMenuItem) {
-        guard let door = sender.representedObject as? VisitDoorMode, door != CatSettings.shared.visitDoorMode else { return }
-        CatSettings.shared.visitDoorMode = door
-        applyVisitSettings()
-        // 被拴着叫不回来：说清楚它松了绳才回家
-        let leashed = door.staysHome && visits.leashedLeft != nil
-        overlayWindow.catView.physics.showNotice(leashed ? "🙈 不合群模式：小猫被拴着呢，松了绳就回家，之后不再出门" : door.notice)
+        guard let door = sender.representedObject as? VisitDoorMode else { return }
+        setVisitDoor(door)
     }
 
     @objc private func recallFromMenu() { visits.recall(byUser: true) }
@@ -2064,6 +2060,16 @@ extension AppDelegate: SettingsHost {
         let work = DispatchWorkItem { [weak self] in self?.applyVisitSettings() }
         pendingVisitApply = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
+    }
+
+    /// 换门的模式（菜单、设置里）：马上生效，冒个气泡
+    func setVisitDoor(_ door: VisitDoorMode) {
+        guard door != CatSettings.shared.visitDoorMode else { return }
+        CatSettings.shared.visitDoorMode = door
+        applyVisitSettings()
+        // 被拴着叫不回来：说清楚它松了绳才回家
+        let leashed = door.staysHome && visits.leashedLeft != nil
+        overlayWindow.catView.physics.showNotice(leashed ? "🙈 不合群模式：小猫被拴着呢，松了绳就回家，之后不再出门" : door.notice)
     }
 
     /// 局域网出了什么问题（没权限……）；nil = 正常

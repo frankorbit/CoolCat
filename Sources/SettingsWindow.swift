@@ -25,6 +25,8 @@ protocol SettingsHost: AnyObject {
     var roamPlatformStatus: String { get }
     /// 串门开关、小猫名字变了
     func visitSettingsChanged()
+    /// 换门的模式：开门 / 关门 / 不合群
+    func setVisitDoor(_ door: VisitDoorMode)
     /// 局域网里找到的同事的猫
     var visitPeers: [VisitPeerSummary] { get }
     /// 局域网出了什么问题（没有本地网络权限……）；nil = 正常
@@ -877,7 +879,8 @@ private struct InteractionPane: View {
                 if CatSettings.shared.visits {
                     RowDivider()
                     SettingsRow(title: "门", subtitle: CatSettings.shared.visitDoorMode.detail) {
-                        Picker("", selection: store.binding(\.visitDoorMode) { _ in store.host.visitSettingsChanged() }) {
+                        Picker("", selection: Binding(get: { CatSettings.shared.visitDoorMode },
+                                                      set: { store.host.setVisitDoor($0); store.refresh() })) {
                             ForEach(VisitDoorMode.allCases, id: \.self) { door in
                                 Text(door.shortTitle).tag(door)
                             }
