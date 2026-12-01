@@ -195,10 +195,17 @@ lipo -info "$MACOS_DIR/$APP_NAME"
 # Keep a consistent signing identity across builds so macOS can match privacy grants.
 # Switching identities can require granting Input Monitoring again. Order of preference:
 #   1. $COOLCAT_SIGN_IDENTITY (CI imports the shared certificate and sets this)
-#   2. Developer ID Application / Apple Development certificate in the keychain
-#   3. Self-signed "CoolCat Code Signing" certificate (create once: scripts/create-macos-signing-cert.sh)
-#   4. Ad-hoc (last resort — permission will be lost on every update)
+#   2. The release Developer ID (team $COOLCAT_RELEASE_TEAM_ID), so local builds match published releases
+#   3. Any other Developer ID Application / Apple Development certificate in the keychain
+#   4. Self-signed "CoolCat Code Signing" certificate (create once: scripts/create-macos-signing-cert.sh)
+#   5. Ad-hoc (last resort — permission will be lost on every update)
+# 发布用的 Developer ID 团队：本机有这张证书时优先用它，和 release 包签名一致，升级不丢权限
+COOLCAT_RELEASE_TEAM_ID="${COOLCAT_RELEASE_TEAM_ID:-93T872K3AM}"
 SIGN_IDENTITY="${COOLCAT_SIGN_IDENTITY:-}"
+if [ -z "$SIGN_IDENTITY" ]; then
+    SIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null \
+        | awk -F'"' -v team="($COOLCAT_RELEASE_TEAM_ID)" '/Developer ID Application:/ && index($2, team) {print $2; exit}')"
+fi
 if [ -z "$SIGN_IDENTITY" ]; then
     SIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Developer ID Application:/{print $2; exit}')"
 fi
