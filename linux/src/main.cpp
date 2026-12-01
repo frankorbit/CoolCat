@@ -28,16 +28,18 @@
 #include <fcntl.h>
 #include <glib-unix.h>
 
-#define KUROCAT_VERSION_STR "1.3.5"
-static constexpr const char* APP_VERSION = KUROCAT_VERSION_STR;
-// Other KuroCat builds scan installed binaries for this marker (see readBinaryVersion) to find the
-// newest copy WITHOUT executing it. Always derived from KUROCAT_VERSION_STR.
-__attribute__((used)) static const char kVersionMarker[] = "KUROCAT_VERSION=" KUROCAT_VERSION_STR;
-static constexpr const char* UPDATE_PAGE_URL = "https://kurocat-download.app.workbuddy.host/?sharecode=JVAABIVZ7L";
+#define COOLCAT_VERSION_STR "1.0.0"
+static constexpr const char* APP_VERSION = COOLCAT_VERSION_STR;
+// Other CoolCat builds scan installed binaries for this marker (see readBinaryVersion) to find the
+// newest copy WITHOUT executing it. Always derived from COOLCAT_VERSION_STR.
+__attribute__((used)) static const char kVersionMarker[] = "COOLCAT_VERSION=" COOLCAT_VERSION_STR;
+static constexpr const char* UPDATE_PAGE_URL = "https://github.com/frankorbit/CoolCat/releases";
+// CoolCat 的 Linux 版暂时不发安装包：不自动检查更新，菜单里「检查更新」直接打开 release 页面
+static constexpr bool kUpdateChecksEnabled = false;
 #if defined(__aarch64__) || defined(_M_ARM64)
-static constexpr const char* UPDATE_TAR_URL = "https://kurocat-download.app.workbuddy.host/downloads/KuroCat-Linux-arm64.tar.gz?sharecode=JVAABIVZ7L";
+static constexpr const char* UPDATE_TAR_URL = "https://github.com/frankorbit/CoolCat/releases/latest/download/CoolCat-Linux-arm64.tar.gz";
 #else
-static constexpr const char* UPDATE_TAR_URL = "https://kurocat-download.app.workbuddy.host/downloads/KuroCat-Linux-x86_64.tar.gz?sharecode=JVAABIVZ7L";
+static constexpr const char* UPDATE_TAR_URL = "https://github.com/frankorbit/CoolCat/releases/latest/download/CoolCat-Linux-x86_64.tar.gz";
 #endif
 
 struct LinuxApp {
@@ -92,9 +94,8 @@ static int versionToNumber(const std::string& v) {
     return parts[0] * 10000 + parts[1] * 100 + parts[2];
 }
 
-/// Reads the version baked into a kurocat binary without running it (0 = unknown / not kurocat).
-/// New builds carry "KUROCAT_VERSION=x.y.z"; builds up to 1.3.2 only contain "KuroCat/x.y.z"
-/// (their HTTP User-Agent).
+/// Reads the version baked into a coolcat binary without running it (0 = unknown / not coolcat).
+/// Every CoolCat build carries "COOLCAT_VERSION=x.y.z".
 static int readBinaryVersion(const std::string& path) {
     struct stat st{};
     if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 || st.st_size > 64 * 1024 * 1024) return 0;
@@ -114,9 +115,7 @@ static int readBinaryVersion(const std::string& path) {
         }
         return 0;
     };
-    int v = scan(std::string("KUROCAT_") + "VERSION=");
-    if (v == 0) v = scan(std::string("KuroCat") + "/");
-    return v;
+    return scan(std::string("COOLCAT_") + "VERSION=");
 }
 
 static std::string homeDir() {
@@ -125,7 +124,7 @@ static std::string homeDir() {
 }
 
 static std::string userLocalBinPath() {
-    return homeDir() + "/.local/bin/kurocat";
+    return homeDir() + "/.local/bin/coolcat";
 }
 
 static std::string resolvedPath(const std::string& p) {
@@ -144,7 +143,7 @@ static void redirectToNewestInstalledCopy(char** argv) {
     std::string self = n > 0 ? std::string(selfBuf, (size_t)n) : std::string();
     int best = versionToNumber(APP_VERSION);
     std::string bestPath;
-    const std::string candidates[] = { userLocalBinPath(), "/usr/bin/kurocat", "/usr/local/bin/kurocat" };
+    const std::string candidates[] = { userLocalBinPath(), "/usr/bin/coolcat", "/usr/local/bin/coolcat" };
     for (const auto& c : candidates) {
         if (access(c.c_str(), X_OK) != 0) continue;
         std::string real = resolvedPath(c);
@@ -153,7 +152,7 @@ static void redirectToNewestInstalledCopy(char** argv) {
         if (v > best) { best = v; bestPath = real; }
     }
     if (bestPath.empty()) return;
-    setenv("KUROCAT_NO_REDIRECT", "1", 1);
+    setenv("COOLCAT_NO_REDIRECT", "1", 1);
     execv(bestPath.c_str(), argv);
     // exec failed: keep running this copy
 }
@@ -161,7 +160,7 @@ static void redirectToNewestInstalledCopy(char** argv) {
 static std::string lockFilePath() {
     const char* rt = std::getenv("XDG_RUNTIME_DIR");
     std::string dir = (rt && rt[0] && access(rt, W_OK) == 0) ? std::string(rt) : std::string("/tmp");
-    return dir + "/kurocat-" + std::to_string((long)getuid()) + ".lock";
+    return dir + "/coolcat-" + std::to_string((long)getuid()) + ".lock";
 }
 
 static bool waitForPidExit(pid_t pid, int timeoutMs) {
@@ -174,7 +173,7 @@ static bool waitForPidExit(pid_t pid, int timeoutMs) {
 
 /// Builds <= 1.3.2 had no single-instance lock at all, so a freshly installed version would run
 /// NEXT to the old one (two cats, and the old one still nagging about updates). Find them via
-/// /proc (same user, process name "kurocat") and stop them.
+/// /proc (same user, process name "coolcat") and stop them.
 static void terminateLegacyInstances() {
     pid_t self = getpid();
     uid_t uid = getuid();
@@ -190,7 +189,7 @@ static void terminateLegacyInstances() {
             std::ifstream comm(base + "/comm");
             std::string name;
             std::getline(comm, name);
-            if (name == "kurocat") victims.push_back(pid);
+            if (name == "coolcat") victims.push_back(pid);
         }
         closedir(d);
     }
@@ -211,7 +210,7 @@ static bool claimLock(int fd) {
     return true;
 }
 
-/// Returns false when this process should exit because an equal/newer KuroCat is already running
+/// Returns false when this process should exit because an equal/newer CoolCat is already running
 /// (that one is woken up instead: shown again, click-through cancelled, menu opened).
 static bool acquireSingleInstance() {
     int fd = open(lockFilePath().c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
@@ -231,7 +230,7 @@ static bool acquireSingleInstance() {
         close(fd);
         return false;
     }
-    kill((pid_t)otherPid, SIGTERM); // older KuroCat: replace it
+    kill((pid_t)otherPid, SIGTERM); // older CoolCat: replace it
     for (int i = 0; i < 50; ++i) {
         usleep(100 * 1000);
         if (claimLock(fd)) {
@@ -261,7 +260,7 @@ static std::string getAutostartDir() {
 }
 
 static std::string getAutostartFilePath() {
-    return getAutostartDir() + "/kurocat.desktop";
+    return getAutostartDir() + "/coolcat.desktop";
 }
 
 static std::string getSelfExePath() {
@@ -271,7 +270,7 @@ static std::string getSelfExePath() {
         buf[len] = '\0';
         return std::string(buf);
     }
-    return "kurocat";
+    return "coolcat";
 }
 
 static bool isAutoStartEnabled() {
@@ -291,11 +290,11 @@ static bool setAutoStartEnabled(bool enable) {
     if (!f.is_open()) return false;
     f << "[Desktop Entry]\n"
       << "Type=Application\n"
-      << "Name=KuroCat\n"
-      << "Name[zh_CN]=KuroCat 黑猫桌宠\n"
+      << "Name=CoolCat\n"
+      << "Name[zh_CN]=CoolCat 黑猫桌宠\n"
       << "Comment=Native desktop keyboard & mouse cat pet\n"
       << "Exec=\"" << exe << "\"\n"
-      << "Icon=kurocat\n"
+      << "Icon=coolcat\n"
       << "Terminal=false\n"
       << "X-GNOME-Autostart-enabled=true\n";
     return f.good();
@@ -449,7 +448,7 @@ static std::string extractVersionFromHtml(const std::string& html) {
 }
 
 static std::string fetchUrlBody(const char* url) {
-    std::string cmd = std::string("curl -fsSL --max-time 8 -A KuroCat/") + APP_VERSION + " '" + url +
+    std::string cmd = std::string("curl -fsSL --max-time 8 -A CoolCat/") + APP_VERSION + " '" + url +
         "' 2>/dev/null || wget -qO- --timeout=8 '" + url + "' 2>/dev/null";
     std::string body;
     if (FILE* fp = popen(cmd.c_str(), "r")) {
@@ -463,12 +462,16 @@ static std::string fetchUrlBody(const char* url) {
 static void startInAppUpdate();
 
 static void startAsyncUpdateCheck(bool manual, int delayMs = 0) {
+    if (!kUpdateChecksEnabled) {
+        if (manual) openUrlInBrowser(UPDATE_PAGE_URL);
+        return;
+    }
     std::thread([manual, delayMs]() {
         if (delayMs > 0) usleep((useconds_t)delayMs * 1000);
         auto* res = new LinuxUpdateResult();
         res->manual = manual;
 
-        std::string body = fetchUrlBody("https://kurocat-download.app.workbuddy.host/version.json?sharecode=JVAABIVZ7L");
+        std::string body = fetchUrlBody("https://api.github.com/repos/frankorbit/CoolCat/releases/latest");
         std::string tag = extractJsonField(body, "tag_name");
         std::string url = extractJsonField(body, "html_url");
 
@@ -491,7 +494,7 @@ static void startAsyncUpdateCheck(bool manual, int delayMs = 0) {
                 g_app->availableUpdateUrl = r->releaseUrl;
                 GtkWidget* dlg = gtk_message_dialog_new(
                     nullptr, GTK_DIALOG_MODAL, GTK_MESSAGE_INFO, GTK_BUTTONS_YES_NO,
-                    "发现 KuroCat 新版本 %s", r->latestTag.c_str());
+                    "发现 CoolCat 新版本 %s", r->latestTag.c_str());
                 gtk_message_dialog_format_secondary_text(
                     GTK_MESSAGE_DIALOG(dlg),
                     "当前版本：v%s\n最新版本：%s\n\n是否立即在软件内自动下载并更新重启？",
@@ -532,15 +535,15 @@ static std::string shQuote(const std::string& s) {
 static void writeUserDesktopEntry(const std::string& exePath) {
     std::string dir = homeDir() + "/.local/share/applications";
     g_mkdir_with_parents(dir.c_str(), 0755);
-    std::ofstream f(dir + "/kurocat.desktop");
+    std::ofstream f(dir + "/coolcat.desktop");
     if (!f.is_open()) return;
     f << "[Desktop Entry]\n"
-      << "Name=KuroCat\n"
-      << "Name[zh_CN]=KuroCat 黑猫键盘桌宠\n"
+      << "Name=CoolCat\n"
+      << "Name[zh_CN]=CoolCat 黑猫键盘桌宠\n"
       << "Comment=Full-state keyboard & mouse desktop cat pet\n"
       << "Comment[zh_CN]=打字/游戏全状态监听键盘小黑猫桌宠\n"
       << "Exec=\"" << exePath << "\"\n"
-      << "Icon=kurocat\n"
+      << "Icon=coolcat\n"
       << "Terminal=false\n"
       << "Type=Application\n"
       << "Categories=Utility;Amusement;\n"
@@ -563,9 +566,9 @@ static void startInAppUpdate() {
         }
         std::string targetPath = exePath;
 
-        std::string workDir = "/tmp/kurocat_upd_" + std::to_string((long)getpid());
+        std::string workDir = "/tmp/coolcat_upd_" + std::to_string((long)getpid());
         std::string tarPath = workDir + "/update.tar.gz";
-        std::string newBin = workDir + "/kurocat";
+        std::string newBin = workDir + "/coolcat";
 
         if (!exePath.empty()) {
             std::string dlCmd = "mkdir -p " + shQuote(workDir) + " && (curl -fsSL --max-time 60 -o " + shQuote(tarPath) +
@@ -594,8 +597,8 @@ static void startInAppUpdate() {
                         if (perUser) {
                             writeUserDesktopEntry(targetPath);
                             std::string iconDir = homeDir() + "/.local/share/icons/hicolor/scalable/apps";
-                            std::string iconCmd = "[ -f " + shQuote(workDir + "/kurocat.svg") + " ] && mkdir -p " + shQuote(iconDir) +
-                                " && cp -f " + shQuote(workDir + "/kurocat.svg") + " " + shQuote(iconDir + "/kurocat.svg");
+                            std::string iconCmd = "[ -f " + shQuote(workDir + "/coolcat.svg") + " ] && mkdir -p " + shQuote(iconDir) +
+                                " && cp -f " + shQuote(workDir + "/coolcat.svg") + " " + shQuote(iconDir + "/coolcat.svg");
                             (void)std::system(iconCmd.c_str());
                         }
                     }
@@ -867,7 +870,7 @@ static void showPopupMenu(LinuxApp& app, GdkEventButton* evt) {
         }));
     }
     addSep();
-    addAction("退出 KuroCat", G_CALLBACK(+[](GtkMenuItem*, gpointer) {
+    addAction("退出 CoolCat", G_CALLBACK(+[](GtkMenuItem*, gpointer) {
         releaseSingleInstance();
         gtk_main_quit();
     }));
@@ -1077,7 +1080,7 @@ static gboolean onQuitSignal(gpointer) {
     return G_SOURCE_REMOVE;
 }
 
-/// SIGUSR1 = "KuroCat was launched again": show the cat, cancel full click-through, open the menu.
+/// SIGUSR1 = "CoolCat was launched again": show the cat, cancel full click-through, open the menu.
 static gboolean onWakeSignal(gpointer) {
     if (!g_app || !g_app->window) return G_SOURCE_CONTINUE;
     if (g_app->settings.fullClickThrough) {
@@ -1095,11 +1098,11 @@ static gboolean onWakeSignal(gpointer) {
 
 int main(int argc, char** argv) {
     if (argc > 1 && (std::strcmp(argv[1], "--version") == 0 || std::strcmp(argv[1], "-v") == 0)) {
-        std::printf("KuroCat %s\n", APP_VERSION);
+        std::printf("CoolCat %s\n", APP_VERSION);
         return 0;
     }
-    if (!std::getenv("KUROCAT_NO_REDIRECT")) redirectToNewestInstalledCopy(argv);
-    unsetenv("KUROCAT_NO_REDIRECT");
+    if (!std::getenv("COOLCAT_NO_REDIRECT")) redirectToNewestInstalledCopy(argv);
+    unsetenv("COOLCAT_NO_REDIRECT");
 
     // The XInput2 reader runs on its own thread with its own Display. libX11 < 1.8 (统信 UOS 20,
     // 麒麟 V10, Debian 10/11) is not thread-safe unless this is called before any other Xlib call.
@@ -1124,7 +1127,7 @@ int main(int argc, char** argv) {
 
     app.settings.load();
     if (isAutoStartEnabled()) {
-        // Keep Exec path updated if user moved portable kurocat binary
+        // Keep Exec path updated if user moved portable coolcat binary
         setAutoStartEnabled(true);
     }
 
@@ -1133,7 +1136,7 @@ int main(int argc, char** argv) {
     app.input.start();
 
     app.window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-    gtk_window_set_title(GTK_WINDOW(app.window), "KuroCat");
+    gtk_window_set_title(GTK_WINDOW(app.window), "CoolCat");
     gtk_window_set_decorated(GTK_WINDOW(app.window), FALSE);
     gtk_window_set_skip_taskbar_hint(GTK_WINDOW(app.window), TRUE);
     gtk_window_set_skip_pager_hint(GTK_WINDOW(app.window), TRUE);
@@ -1175,7 +1178,7 @@ int main(int argc, char** argv) {
     G_GNUC_BEGIN_IGNORE_DEPRECATIONS
     if (GdkPixbuf* pb = createCatTrayPixbuf()) {
         app.trayIcon = gtk_status_icon_new_from_pixbuf(pb);
-        gtk_status_icon_set_tooltip_text(app.trayIcon, "KuroCat 黑猫键盘桌宠 (右键设置)");
+        gtk_status_icon_set_tooltip_text(app.trayIcon, "CoolCat 黑猫键盘桌宠 (右键设置)");
         g_signal_connect(app.trayIcon, "popup-menu", G_CALLBACK(+[](GtkStatusIcon*, guint, guint, gpointer) {
             showPopupMenu(*g_app, nullptr);
         }), nullptr);

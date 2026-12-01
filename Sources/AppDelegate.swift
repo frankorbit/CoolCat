@@ -62,7 +62,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var lastStateCheck: CFTimeInterval = 0
 
     private var currentAppVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.5.0"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
+    }
+
+    /// 构建号（CFBundleVersion）：对外版本号从 1.0.0 重新开始了，但构建号一直往上涨（1.5.0 是 150），
+    /// 所以判断「哪个副本更新」要比构建号，不然 1.0.0 会把自己让给还在跑的旧 1.5.0
+    private var currentBuildNumber: String {
+        Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0"
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -302,8 +308,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         for other in others {
             guard let otherURL = other.bundleURL?.standardizedFileURL, otherURL != myURL,
-                  let otherVersion = Self.shortVersion(ofAppAt: otherURL) else { continue }
-            if isVersion(otherVersion, newerThan: currentAppVersion) {
+                  let otherInfo = Self.versions(ofAppAt: otherURL) else { continue }
+            if isVersion(otherInfo.build, newerThan: currentBuildNumber) {
                 isHandingOverToNewerCopy = true
                 _ = other.activate(options: [])
                 NSApp.terminate(nil)
@@ -320,11 +326,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return false
     }
 
-    /// Reads CFBundleShortVersionString straight from disk (Bundle(url:) may return cached info).
-    private static func shortVersion(ofAppAt url: URL) -> String? {
+    /// 直接从磁盘读对外版本号和构建号（Bundle(url:) 可能拿到缓存）
+    private static func versions(ofAppAt url: URL) -> (short: String, build: String)? {
         let plistURL = url.appendingPathComponent("Contents/Info.plist")
-        guard let dict = NSDictionary(contentsOf: plistURL) as? [String: Any] else { return nil }
-        return dict["CFBundleShortVersionString"] as? String
+        guard let dict = NSDictionary(contentsOf: plistURL) as? [String: Any],
+              let short = dict["CFBundleShortVersionString"] as? String else { return nil }
+        // 很老的包可能没写构建号：当作 0，永远不算更新
+        return (short, dict["CFBundleVersion"] as? String ?? "0")
     }
 
     /// A newer CoolCat.app that is already on disk (e.g. downloaded to ~/Downloads but never
@@ -332,7 +340,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func newestDownloadedCopy() -> (url: URL, version: String)? {
         guard let bundleID = Bundle.main.bundleIdentifier else { return nil }
         let myURL = Bundle.main.bundleURL.standardizedFileURL
-        var best: (url: URL, version: String)?
+        var best: (url: URL, version: String, build: String)?
         let appURLs: [URL]
         if #available(macOS 12.0, *) {
             appURLs = NSWorkspace.shared.urlsForApplications(withBundleIdentifier: bundleID)
@@ -342,11 +350,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for url in appURLs {
             let std = url.standardizedFileURL
             guard std != myURL, !std.path.contains("/.Trash/"),
-                  let v = Self.shortVersion(ofAppAt: std),
-                  isVersion(v, newerThan: best?.version ?? currentAppVersion) else { continue }
-            best = (std, v)
+                  let info = Self.versions(ofAppAt: std),
+                  isVersion(info.build, newerThan: best?.build ?? currentBuildNumber) else { continue }
+            best = (std, info.short, info.build)
         }
-        return best
+        return best.map { ($0.url, $0.version) }
     }
 
     private func switchToDownloadedCopy(_ url: URL) {
@@ -1682,11 +1690,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: - Auto Update Checker & In-App Self-Updater
 
-    /// 更新检查开关。下面的地址是上游 KuroCat 的发布站，CoolCat 有自己的发布地址后再打开并替换
+    /// 更新检查开关：地址已经指向 CoolCat 自己的 GitHub release。
+    /// 打开前要先核对：下载的包名和 release 上的一致（现在是带版本号的 CoolCat-x.y.z-macOS.zip），解析 GitHub API 的返回也要验过
     private static let updateChecksEnabled = false
-    private static let updatePageURLString = "https://kurocat-download.app.workbuddy.host/?sharecode=JVAABIVZ7L"
-    private static let updateVersionJSONURLString = "https://kurocat-download.app.workbuddy.host/version.json?sharecode=JVAABIVZ7L"
-    private static let defaultMacAssetURLString = "https://kurocat-download.app.workbuddy.host/downloads/KuroCat-macOS-universal.zip?sharecode=JVAABIVZ7L"
+    private static let updatePageURLString = "https://github.com/frankorbit/CoolCat/releases"
+    private static let updateVersionJSONURLString = "https://api.github.com/repos/frankorbit/CoolCat/releases/latest"
+    private static let defaultMacAssetURLString =
+        "https://github.com/frankorbit/CoolCat/releases/latest/download/CoolCat-macOS-universal.zip"
 
     @objc private func manualCheckForUpdates() {
         checkForUpdates(manual: true)

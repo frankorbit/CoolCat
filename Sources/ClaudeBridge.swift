@@ -800,7 +800,7 @@ struct AgentHookInstaller {
     }
 
     private func isOurCommand(_ command: String) -> Bool {
-        // 也认改名前的 KuroCat hook，这样升级后能自动替换掉旧路径
+        // 也认改名前旧版留下的 hook，这样升级后能自动替换掉旧路径
         command.contains(relayArgument)
             && (command.contains("CoolCat") || command.contains(LegacyMigration.legacyName))
     }
@@ -854,7 +854,7 @@ struct AgentHookInstaller {
             try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             // 只保留第一次修改前的原始文件；之后的安装/卸载不再覆盖它
             let backup = url.appendingPathExtension("coolcat-backup")
-            // 改名前已经留过 KuroCat 时期的原始备份，就不再另存（那份才是最原始的）
+            // 改名前的旧版已经留过原始备份，就不再另存（那份才是最原始的）
             let legacyBackup = url.appendingPathExtension(LegacyMigration.legacyName.lowercased() + "-backup")
             if fm.fileExists(atPath: url.path) && !fm.fileExists(atPath: backup.path)
                 && !fm.fileExists(atPath: legacyBackup.path) {

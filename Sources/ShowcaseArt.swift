@@ -814,8 +814,6 @@ enum ShowcaseArt {
             text(chip, at: CGPoint(x: cx + 13, y: cy + 7), size: 14, weight: .semibold, color: .white, in: ctx)
             cx += w + 10
         }
-        text("基于 chanke17/KuroCat 魔改 · MIT", at: CGPoint(x: left, y: 530), size: 13, weight: .medium,
-             color: NSColor(calibratedWhite: 1, alpha: 0.45), in: ctx)
         return ctx.makeImage()
     }
 

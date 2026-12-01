@@ -1,10 +1,10 @@
-KuroCat 黑猫键盘桌宠 · Linux 安装说明（统信 UOS / 银河麒麟 / 深度 / Ubuntu / Debian）
+CoolCat 黑猫键盘桌宠 · Linux 安装说明（统信 UOS / 银河麒麟 / 深度 / Ubuntu / Debian）
 
 一、推荐：免密码安装（不需要开机密码 / 管理员权限）
   1. 解压这个压缩包。
   2. 在解压出来的文件夹空白处右键 →「在终端中打开」。
   3. 输入：bash install.sh   回车。
-  安装后小猫会自动出现，以后在「启动器 / 开始菜单」搜索 KuroCat 即可打开。
+  安装后小猫会自动出现，以后在「启动器 / 开始菜单」搜索 CoolCat 即可打开。
   卸载：在同一个文件夹里运行 bash uninstall.sh
 
 二、.deb 安装包

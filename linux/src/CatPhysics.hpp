@@ -54,10 +54,10 @@ struct CatSettings {
     static std::string configPath() {
         const char* xdg = std::getenv("XDG_CONFIG_HOME");
         std::string dir;
-        if (xdg && xdg[0]) dir = std::string(xdg) + "/kurocat";
+        if (xdg && xdg[0]) dir = std::string(xdg) + "/coolcat";
         else {
             const char* home = std::getenv("HOME");
-            dir = std::string(home ? home : "/tmp") + "/.config/kurocat";
+            dir = std::string(home ? home : "/tmp") + "/.config/coolcat";
         }
         return dir;
     }

@@ -2265,7 +2265,7 @@ func renderCustomShowcaseVideo(bgPath: String, outDir: String) {
     }
 }
 
-// 从改名前的 KuroCat 迁移设置（必须早于任何 CatSettings / InputEngine 读取偏好）
+// 从改名前的旧版迁移设置（必须早于任何 CatSettings / InputEngine 读取偏好）
 LegacyMigration.runIfNeeded()
 
 let app = NSApplication.shared

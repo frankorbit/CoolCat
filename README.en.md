@@ -10,11 +10,6 @@
 
 A little cat that lives in the corner of your Mac desktop. It types along with you, puts on headphones and dances to the beat of your music, keeps an eye on every Claude Code session, roams your whole screen, drops by your colleagues' cats — and every now and then pushes a small gift onto your desk.
 
-> 🙏 **Credits**: CoolCat is a heavily modified fork of **[chanke17/KuroCat](https://github.com/chanke17/KuroCat)**.
-> The full-state keyboard/mouse capture, 2.5D head tracking, four coat skins and the whole procedural CoreGraphics renderer come from the original project — huge thanks to [@chanke17](https://github.com/chanke17)!
-> The original is MIT licensed; this repository stays MIT and keeps the original copyright notice in [LICENSE](LICENSE).
-> The chibi redesign of the roaming cat (3/4 view, bouncy sprint, skid stops and 2.5D turns), visit replies and all the ways guest cats join in, and the command line with custom JSON cats are by [LuoYangcan](https://github.com/LuoYangcan) — thank you!
-
 ## ✨ The fun parts
 
 ### 🏠 Cats visit each other between colleagues
@@ -310,4 +305,8 @@ For beat diagnostics, launch with `open -a CoolCat --args --beat-log <file>` to 
 
 ## 📄 License
 
-[MIT License](LICENSE), keeping the original copyright notice of [chanke17/KuroCat](https://github.com/chanke17/KuroCat).
+[MIT License](LICENSE)
+
+The chibi redesign of the roaming cat, visit replies and guest-cat companionship, and the command line with custom JSON cats are by [LuoYangcan](https://github.com/LuoYangcan) — thank you!
+
+Based on [chanke17/KuroCat](https://github.com/chanke17/KuroCat) — thanks to the original author.

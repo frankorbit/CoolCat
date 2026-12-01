@@ -5,7 +5,7 @@ windows/*.exe
 windows/build/
 windows/*.obj
 windows/*.pdb
-linux/kurocat
+linux/coolcat
 linux/*.deb
 linux/*.tar.gz
 preview.png

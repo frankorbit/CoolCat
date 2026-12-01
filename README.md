@@ -10,11 +10,6 @@
 
 一只住在你 Mac 桌面角落的小猫：你打字，它跟着按键；你听歌，它戴上耳机跟着鼓点跳舞；你用 Claude Code，它帮你盯着每一个会话；你闲下来，它会满屏溜达、跑去同事家串门，还会悄悄送你一份礼物。
 
-> 🙏 **致谢**：CoolCat 基于 **[chanke17/KuroCat](https://github.com/chanke17/KuroCat)** 魔改而来。
-> 键盘鼠标全状态捕获、2.5D 球面头部追踪、四种毛色和整套 CoreGraphics 程序化绘制，这些地基都来自原作者，非常感谢 [@chanke17](https://github.com/chanke17) 的开源！
-> 原项目以 MIT 协议开源，本仓库沿用 MIT，并在 [LICENSE](LICENSE) 中保留原作者的版权声明。
-> 漫游小猫的 Q 版重绘（3/4 侧脸大头、轻快飞奔、急刹和 2.5D 转身）、串门回话和客人猫的各种陪伴、命令行与自定义 JSON 猫来自 [LuoYangcan](https://github.com/LuoYangcan)，谢谢！
-
 ## ✨ 最好玩的几件事
 
 ### 🏠 和同事的猫互相串门
@@ -313,8 +308,6 @@ COOLCAT_NOTARY_PROFILE=<notarytool 钥匙串配置名，可省略> \
 scripts/package-macos.sh
 ```
 
-从 KuroCat 升级：首次启动会自动迁移设置、开机自启和 Claude Code hook；因为包标识改为 `ai.today.coolcat`，需要重新授权「输入监控」和「录制系统音频」。
-
 ## 🔒 隐私
 
 - 键盘鼠标事件只驱动动画和统计次数，不记录、不上传任何输入内容。
@@ -354,4 +347,8 @@ swiftc -swift-version 5 -O -framework AppKit -framework SwiftUI -framework IOKit
 
 ## 📄 License
 
-[MIT License](LICENSE)，并保留原作者 [chanke17/KuroCat](https://github.com/chanke17/KuroCat) 的版权声明。
+[MIT License](LICENSE)
+
+漫游小猫的 Q 版重绘、串门回话和客人猫的陪伴、命令行与自定义 JSON 猫来自 [LuoYangcan](https://github.com/LuoYangcan)，谢谢！
+
+基于 [chanke17/KuroCat](https://github.com/chanke17/KuroCat) 魔改，感谢原作者。
