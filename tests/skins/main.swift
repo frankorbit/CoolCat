@@ -1,13 +1,9 @@
 import AppKit
 import CoreGraphics
-final class RenderSettings {
- static let shared = RenderSettings()
- var coatTheme = CatCoatTheme.classicBlack
- var eyeTheme = EyeColorTheme.neonChartreuse
- var keyboardTheme = KeyboardTheme.classicMilk
- let showKeyBadges = false
- let showKeyLegends = false
-}
+// 直接用 app 自己的 CatSettings，只是不写回 UserDefaults；把会影响画面的设置固定下来
+CatSettings.shared.persistChanges = false
+CatSettings.shared.keyboardTheme = .classicMilk
+CatSettings.shared.accessory = .none
 let output = URL(fileURLWithPath: CommandLine.arguments[1])
 try! FileManager.default.createDirectory(at:output,withIntermediateDirectories:true)
 func frame(_ coat: CatCoatTheme,_ eye:EyeColorTheme,_ state:Int,_ legacy:Bool = false,_ pose:Int = 0)->CGContext {
@@ -40,17 +36,18 @@ func frame(_ coat: CatCoatTheme,_ eye:EyeColorTheme,_ state:Int,_ legacy:Bool = 
  case 7:p.huntIntensity.value=1;p.pupilScale.value=1.12;p.eyeGaze.x.value=0.7;p.eyeGaze.y.value = -0.4
  default:break
  }
- let s=RenderSettings.shared;s.coatTheme=coat;s.eyeTheme=eye
+ let s=CatSettings.shared;s.coatTheme=coat;s.eyeTheme=eye
  let ctx=CGContext(data:nil,width:720,height:640,bitsPerComponent:8,bytesPerRow:720*4,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!
  ctx.translateBy(x:0,y:640);ctx.scaleBy(x:2,y:-2)
- if legacy {LegacyRenderer.draw(in:ctx,physics:p,showPermissionPill:false)} else {CurrentRenderer.draw(in:ctx,physics:p,showPermissionPill:false)}
+ if legacy {LegacyRenderer.draw(in:ctx,physics:p,showPermissionPill:false)} else {CatRenderer.draw(in:ctx,physics:p,showPermissionPill:false)}
  return ctx
 }
 func pixels(_ c:CGContext)->[UInt8] {Array(UnsafeBufferPointer(start:c.data!.assumingMemoryBound(to:UInt8.self),count:720*640*4))}
 func save(_ c:CGContext,_ name:String){let rep=NSBitmapImageRep(cgImage:c.makeImage()!);try! rep.representation(using:.png,properties:[:])!.write(to:output.appendingPathComponent(name))}
 var n=0
 let catRegionBytes = 720 * 460 * 4 // Cat silhouette/head/body above the keyboard (y < 230pt)
-for coat in [CatCoatTheme.classicBlack,.shorthair] {
+// 只比黑猫：短毛、橘白等浅色猫在 6912b79 里有意换了萌系脸，和旧版渲染器本来就不一样
+for coat in [CatCoatTheme.classicBlack] {
  for eye in [EyeColorTheme.neonChartreuse,.warmAmber,.iceCyan] {
   for state in [0,1,2,4,5,6,7] {
    let cur = pixels(frame(coat,eye,state))
@@ -125,9 +122,17 @@ for pose in 1...8 {
  let yaw:CGFloat=pose % 2 == 0 ? -1 : 1,tilt:CGFloat=pose % 2 == 0 ? -0.15 : 0.15
  let pitch:CGFloat=pose % 4 < 2 ? -1 : 1,roll:CGFloat=pose % 2 == 0 ? -0.18 : 0.18
  let cx=184+tilt*36+yaw*7.5,cy=126+14+pitch*4.8
- let x = -yaw*38,y:CGFloat = -8
+ // 36pt：萌系脸（6912b79）头型更窄、带同色描边，原来的 38pt 已经落在描边上（36pt 在 8 个姿势下整块都是橘色）
+ let x = -yaw*36,y:CGFloat = -8
  let px=Int((cx+x*cos(roll)-y*sin(roll))*2),py=Int((cy+x*sin(roll)+y*cos(roll))*2)
- let offset=(py*720+px)*4
- for channel in 0..<4 {precondition(abs(Int(buffer[offset+channel])-Int(ginger[channel])) <= 2,"Orange-white rear head exposed in pose \(pose)")}
+ // 看采样点周围 5×5，不被单根胡须、描边像素误伤；后脑勺真露出来时整块都会变色
+ var gingerCount=0
+ for dy in -2...2 {
+  for dx in -2...2 {
+   let offset=((py+dy)*720+px+dx)*4
+   if (0..<4).allSatisfy({abs(Int(buffer[offset+$0])-Int(ginger[$0])) <= 2}) {gingerCount+=1}
+  }
+ }
+ precondition(gingerCount >= 13,"Orange-white rear head exposed in pose \(pose)")
 }
 print("PASS: orange-white rear head remains orange through left/right, pitch and roll poses")

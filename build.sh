@@ -147,6 +147,7 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/RoamWindow.swift"
     "$ROOT/Sources/SettingsWindow.swift"
     "$ROOT/Sources/ShowcaseArt.swift"
+    "$ROOT/Sources/MacCursorArt.swift"
     "$ROOT/Sources/ShowcaseArtFocusKick.swift"
     "$ROOT/Sources/ShowcaseArtVisits.swift"
     "$ROOT/Sources/ShowcaseArtPranks.swift"
