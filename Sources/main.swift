@@ -1292,7 +1292,8 @@ private final class PreviewSettingsHost: SettingsHost {
     func feedPet() { physics.feed() }
     var roamPlatformStatus: String { "现在有 2 处能跳" }
     func visitSettingsChanged() {}
-    var visitPeers: [VisitPeerSummary] { [VisitPeerSummary(id: "demo", name: "小黑", acceptsLetters: true, isClosedDoor: false)] }
+    func setVisitDoor(_ door: VisitDoorMode) { CatSettings.shared.visitDoorMode = door }
+    var visitPeers: [VisitPeerSummary] { [VisitPeerSummary(id: "demo", name: "小黑", acceptsLetters: true, door: .open, canKnock: false)] }
     var visitProblem: String? { nil }
     func visit(peerID: String) {}
     func sendNote(peerID: String) {}

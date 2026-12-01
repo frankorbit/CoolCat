@@ -25,6 +25,8 @@ protocol SettingsHost: AnyObject {
     var roamPlatformStatus: String { get }
     /// 串门开关、小猫名字变了
     func visitSettingsChanged()
+    /// 换门的模式：开门 / 关门 / 不合群
+    func setVisitDoor(_ door: VisitDoorMode)
     /// 局域网里找到的同事的猫
     var visitPeers: [VisitPeerSummary] { get }
     /// 局域网出了什么问题（没有本地网络权限……）；nil = 正常
@@ -37,7 +39,9 @@ struct VisitPeerSummary: Identifiable, Equatable {
     let id: String
     let name: String
     let acceptsLetters: Bool
-    let isClosedDoor: Bool
+    let door: VisitDoorMode
+    /// 关着门但等得了敲门（对方版本够新）
+    let canKnock: Bool
 }
 
 enum SettingsDemo {
@@ -876,9 +880,17 @@ private struct InteractionPane: View {
                           isOn: store.binding(\.visits) { _ in store.host.visitSettingsChanged() })
                 if CatSettings.shared.visits {
                     RowDivider()
-                    ToggleRow(title: "🚪 关门模式（谢绝串门）",
-                              subtitle: "打开后不接收同事的猫来串门，对方列表里会显示「关门了」；自家猫仍可出门串门",
-                              isOn: store.binding(\.visitClosedDoor) { _ in store.host.visitSettingsChanged() })
+                    SettingsRow(title: "门", subtitle: CatSettings.shared.visitDoorMode.detail) {
+                        Picker("", selection: Binding(get: { CatSettings.shared.visitDoorMode },
+                                                      set: { store.host.setVisitDoor($0); store.refresh() })) {
+                            ForEach(VisitDoorMode.allCases, id: \.self) { door in
+                                Text(door.shortTitle).tag(door)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(SegmentedPickerStyle())
+                        .frame(width: 228)
+                    }
                     RowDivider()
                     let peers = store.host.visitPeers
                     if let problem = store.host.visitProblem {
@@ -887,15 +899,16 @@ private struct InteractionPane: View {
                         InfoRow(title: "局域网里的同事", value: "还没找到装了 CoolCat 的同事")
                     }
                     ForEach(peers) { peer in
-                        if peer.isClosedDoor {
-                            InfoRow(title: "「\(peer.name)」", value: "🚪 关门了")
+                        if peer.door.isShut && !peer.canKnock {
+                            InfoRow(title: "「\(peer.name)」", value: "\(peer.door.icon) \(peer.door.peerStatus)")
                         } else {
-                            SettingsRow(title: "「\(peer.name)」", subtitle: "同事的猫") {
+                            SettingsRow(title: "「\(peer.name)」", subtitle: peer.canKnock ? "🚪 关着门，要先敲门" : "同事的猫") {
                                 HStack(spacing: 6) {
-                                    Button("去串门") { store.host.visit(peerID: peer.id) }
+                                    Button(peer.canKnock ? "敲门" : "去串门") { store.host.visit(peerID: peer.id) }
                                     Button("带话…") { store.host.sendNote(peerID: peer.id) }
                                         .disabled(!peer.acceptsLetters)
                                 }
+                                .disabled(CatSettings.shared.visitDoorMode.staysHome)
                             }
                         }
                     }

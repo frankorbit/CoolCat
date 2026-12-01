@@ -768,6 +768,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                             || focus.timer.phase == .focusing || !settings.visits) {
             visits.recallUrgently()
         }
+        // 门口有猫在敲门时开起会来了（可能在共享屏幕）：不开了，告诉对方在开会
+        if physics.isInMeeting && visits.knockRequest != nil {
+            visits.answerKnock(open: false, reason: .meeting)
+        }
         let signTarget = updateSignTarget(screen: screen, keyIdle: keyIdle, now: now)
         let focusSpot = focus.focusSpot(surfaces: roamSurfaces, screen: screen, now: now)
         let floor = RoamSurface(id: 0, minX: visible.minX, maxX: visible.maxX, y: visible.minY + 2)
@@ -1122,7 +1126,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             onSubmit: { [weak self] text, style in
                 guard let self else { return }
                 if !self.visits.visit(peer, letter: text, style: style) {
-                    self.overlayWindow.catView.physics.showNotice("🏠 小猫正在外面串门，回来再去吧")
+                    self.overlayWindow.catView.physics.showNotice(
+                        CatSettings.shared.visitDoorMode.staysHome ? "🙈 不合群中，小猫不出门" : "🏠 小猫正在外面串门，回来再去吧"
+                    )
                 }
             }
         )
@@ -1146,20 +1152,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         visits.replyingToVisitorID = info.id
     }
 
-    /// 串门开关、关门模式、名字变了：开 / 关局域网发现，重新登记 TXT 记录
+    /// 串门开关、门的模式、名字变了：开 / 关局域网发现，重新登记 TXT 记录
     private func applyVisitSettings() {
         visits.setEnabled(CatSettings.shared.visits, name: CatProfile.mine.displayName,
-                          closedDoor: CatSettings.shared.visitClosedDoor)
+                          door: CatSettings.shared.visitDoorMode)
     }
 
-    /// 菜单「🏠 串门」：关门模式、去哪位同事家、给同事带话、叫小猫回来
+    /// 菜单「🏠 串门」：开门 / 关门 / 不合群、去哪位同事家、给同事带话、叫小猫回来
     private func visitMenuItem() -> NSMenuItem {
         let item = NSMenuItem(title: "🏠 串门", action: nil, keyEquivalent: "")
         let submenu = NSMenu()
-        func add(_ title: String, _ action: Selector?, peer: Any? = nil) -> NSMenuItem {
+        func add(_ title: String, _ action: Selector?, object: Any? = nil) -> NSMenuItem {
             let entry = NSMenuItem(title: title, action: action, keyEquivalent: "")
             entry.target = self
-            entry.representedObject = peer
+            entry.representedObject = object
             entry.isEnabled = action != nil
             submenu.addItem(entry)
             return entry
@@ -1167,25 +1173,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !CatSettings.shared.visits {
             _ = add("打开串门（和局域网里同事的猫互相串门）", #selector(enableVisitsFromMenu))
         } else {
-            let closedItem = add("🚪 关门模式（谢绝串门）", #selector(toggleClosedDoorFromMenu))
-            closedItem.state = CatSettings.shared.visitClosedDoor ? .on : .off
+            for door in VisitDoorMode.allCases {
+                let doorItem = add(door.menuTitle, #selector(setDoorFromMenu(_:)), object: door)
+                doorItem.state = CatSettings.shared.visitDoorMode == door ? .on : .off
+            }
             submenu.addItem(.separator())
             if let left = visits.leashedLeft {
                 _ = add("🪢 小猫在同事家被拴住了，还有 \(VisitorLeash.countdown(left))", nil)
             } else if visits.isOut {
                 _ = add("叫小猫回来", #selector(recallFromMenu))
+            } else if CatSettings.shared.visitDoorMode.staysHome {
+                _ = add("🙈 不合群中，小猫哪儿也不去", nil)
             } else if visits.peers.isEmpty {
                 _ = add("局域网里还没找到同事的猫", nil)
             } else {
                 for peer in visits.peers {
-                    if peer.isClosedDoor {
-                        _ = add("🚪 「\(peer.name)」关门了", nil)
+                    if !peer.canVisit {
+                        _ = add("\(peer.door.icon) 「\(peer.name)」\(peer.door.peerStatus)", nil)
                     } else {
                         // 记仇 😾 / 吃过鱼 🐟×n：小猫自己挑去谁家时会照这个
-                        _ = add("去「\(peer.name)」家串门" + visits.memory.badge(for: peer.id, at: Date()),
-                                #selector(visitFromMenu(_:)), peer: peer.id)
+                        let go = peer.canKnock ? "🚪 去「\(peer.name)」家敲门" : "去「\(peer.name)」家串门"
+                        _ = add(go + visits.memory.badge(for: peer.id, at: Date()),
+                                #selector(visitFromMenu(_:)), object: peer.id)
                         _ = add(peer.acceptsLetters ? "　💌 给「\(peer.name)」带话…" : "　💌 「\(peer.name)」的版本太旧，收不了带话",
-                                peer.acceptsLetters ? #selector(noteFromMenu(_:)) : nil, peer: peer.id)
+                                peer.acceptsLetters ? #selector(noteFromMenu(_:)) : nil, object: peer.id)
                     }
                 }
             }
@@ -1241,12 +1252,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         applyVisitSettings()
     }
 
-    @objc private func toggleClosedDoorFromMenu() {
-        CatSettings.shared.visitClosedDoor.toggle()
-        applyVisitSettings()
-        overlayWindow.catView.physics.showNotice(
-            CatSettings.shared.visitClosedDoor ? "🚪 已开启关门模式，谢绝其他猫来串门" : "🏠 开门迎客啦，欢迎同事的猫来串门"
-        )
+    @objc private func setDoorFromMenu(_ sender: NSMenuItem) {
+        guard let door = sender.representedObject as? VisitDoorMode else { return }
+        setVisitDoor(door)
     }
 
     @objc private func recallFromMenu() { visits.recall(byUser: true) }
@@ -2059,23 +2067,34 @@ extension AppDelegate: SettingsHost {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
     }
 
+    /// 换门的模式（菜单、设置里）：马上生效，冒个气泡
+    func setVisitDoor(_ door: VisitDoorMode) {
+        guard door != CatSettings.shared.visitDoorMode else { return }
+        CatSettings.shared.visitDoorMode = door
+        applyVisitSettings()
+        // 被拴着叫不回来：说清楚它松了绳才回家
+        let leashed = door.staysHome && visits.leashedLeft != nil
+        overlayWindow.catView.physics.showNotice(leashed ? "🙈 不合群模式：小猫被拴着呢，松了绳就回家，之后不再出门" : door.notice)
+    }
+
     /// 局域网出了什么问题（没权限……）；nil = 正常
     var visitProblem: String? { visits.network.problem }
 
     /// 设置里显示：找到了哪几位同事
     var visitPeers: [VisitPeerSummary] {
         visits.peers.map {
-            VisitPeerSummary(id: $0.id, name: $0.name, acceptsLetters: $0.acceptsLetters, isClosedDoor: $0.isClosedDoor)
+            VisitPeerSummary(id: $0.id, name: $0.name, acceptsLetters: $0.acceptsLetters, door: $0.door,
+                             canKnock: $0.canKnock)
         }
     }
 
     func visit(peerID: String) {
-        guard let peer = visits.peers.first(where: { $0.id == peerID && !$0.isClosedDoor }) else { return }
+        guard let peer = visits.peers.first(where: { $0.id == peerID && $0.canVisit }) else { return }
         visits.visit(peer)
     }
 
     func sendNote(peerID: String) {
-        guard let peer = visits.peers.first(where: { $0.id == peerID && !$0.isClosedDoor }) else { return }
+        guard let peer = visits.peers.first(where: { $0.id == peerID && $0.canVisit }) else { return }
         presentVisitCompose(for: peer)
     }
 

@@ -91,8 +91,11 @@ final class VisitNetwork {
         let endpoint: NWEndpoint
         /// 对方的串门协议版本（第 1 版的登记里没写，当 1）
         var version: Int = 1
-        /// 对方开启了关门模式
-        var isClosedDoor: Bool = false
+        /// 对方的门：开着直接去；关门要先敲门（对方够新才等得了敲门）；不合群不能去
+        var door: VisitDoorMode = .open
+
+        var canKnock: Bool { door == .closed && version >= VisitService.knockSince }
+        var canVisit: Bool { door == .open || canKnock }
 
         /// 收得了信
         var acceptsLetters: Bool { version >= VisitService.lettersSince }
@@ -114,23 +117,23 @@ final class VisitNetwork {
     private var listener: NWListener?
     private var browser: NWBrowser?
     private var advertisedName = ""
-    private var advertisedClosedDoor = false
+    private var advertisedDoor = VisitDoorMode.open
 
     var isRunning: Bool { listener != nil }
 
-    func start(name: String, closedDoor: Bool = false) {
+    func start(name: String, door: VisitDoorMode) {
         guard listener == nil else {
-            updateAdvertisement(name: name, closedDoor: closedDoor)
+            updateAdvertisement(name: name, door: door)
             return
         }
         advertisedName = name
-        advertisedClosedDoor = closedDoor
+        advertisedDoor = door
         // 上次的监听坏了、搜索还留着：先关掉，不然两个搜索同时往同事列表里写
         browser?.cancel()
         browser = nil
         do {
             let listener = try NWListener(using: .tcp)
-            listener.service = makeService(name: name, closedDoor: closedDoor)
+            listener.service = makeService(name: name, door: door)
             listener.newConnectionHandler = { [weak self] connection in
                 DispatchQueue.main.async {
                     let link = VisitLink(connection: connection)
@@ -206,12 +209,12 @@ final class VisitNetwork {
         return "局域网暂时用不了：\(error.localizedDescription)"
     }
 
-    /// 改了名字或关门状态：重新登记一下，同事那边的菜单里马上生效
-    func updateAdvertisement(name: String, closedDoor: Bool) {
-        guard let listener, name != advertisedName || closedDoor != advertisedClosedDoor else { return }
+    /// 改了名字或门的模式：重新登记一下，同事那边的菜单里马上生效
+    func updateAdvertisement(name: String, door: VisitDoorMode) {
+        guard let listener, name != advertisedName || door != advertisedDoor else { return }
         advertisedName = name
-        advertisedClosedDoor = closedDoor
-        listener.service = makeService(name: name, closedDoor: closedDoor)
+        advertisedDoor = door
+        listener.service = makeService(name: name, door: door)
     }
 
     /// 连到一位同事（去串门）
@@ -221,12 +224,13 @@ final class VisitNetwork {
         return link
     }
 
-    private func makeService(name: String, closedDoor: Bool) -> NWListener.Service {
+    private func makeService(name: String, door: VisitDoorMode) -> NWListener.Service {
         var txt = NWTXTRecord()
         txt[VisitService.nameKey] = name
         txt[VisitService.idKey] = myID
         txt[VisitService.versionKey] = String(VisitService.protocolVersion)
-        txt[VisitService.closedKey] = closedDoor ? "1" : "0"
+        txt[VisitService.closedKey] = door.isShut ? "1" : "0"
+        txt[VisitService.antisocialKey] = door == .antisocial ? "1" : "0"
         return NWListener.Service(name: "CoolCat-\(myID)", type: VisitService.type, domain: nil, txtRecord: txt)
     }
 
@@ -242,9 +246,10 @@ final class VisitNetwork {
             // 名字是局域网里别人登记的：清理、截断，空了就叫「同事的猫」
             let name = CatProfile.cleanName(txt[VisitService.nameKey] ?? "")
             let version = txt[VisitService.versionKey].flatMap { Int($0) } ?? 1
-            let isClosedDoor = txt[VisitService.closedKey] == "1"
+            let door: VisitDoorMode = txt[VisitService.antisocialKey] == "1" ? .antisocial
+                : (txt[VisitService.closedKey] == "1" ? .closed : .open)
             found.append(Peer(id: id, name: name.isEmpty ? "同事的猫" : name, endpoint: result.endpoint,
-                              version: version, isClosedDoor: isClosedDoor))
+                              version: version, door: door))
         }
         found.sort { $0.name < $1.name }
         guard found != peers else { return }

@@ -11,8 +11,9 @@ extension VisitCompanion {
         if let current = trip {
             let waited = now - current.since
             switch current.state {
-            case .knocking where waited > Self.knockTimeout:
-                tripEnded(notice: "「\(current.hostName)」没开门，下次再去")
+            case .knocking where waited > (current.answering ? Self.answerTimeout : Self.knockTimeout):
+                tripEnded(notice: current.answering ? VisitBusyReason.noAnswer.notice(host: current.hostName)
+                                                    : "「\(current.hostName)」没开门，下次再去")
             case .going where waited > Self.goingTimeout:
                 recall()
             // 被拴住了：拴到点再多等 90 秒（松开后还要跑出对方的屏幕）
@@ -21,6 +22,10 @@ extension VisitCompanion {
             default:
                 break
             }
+        }
+        // 有猫在敲门，一直没点开不开：告诉对方没人应门
+        if let request = knockRequest, now - request.guest.since > Self.answerWindow {
+            answerKnock(open: false, reason: .noAnswer)
         }
         for (key, pending) in pendingGuests where now - pending.since > Self.enterTimeout {
             pending.link.close()
@@ -111,8 +116,11 @@ extension VisitCompanion {
             anchor = HomeBubbleAnchor(point: CGPoint(x: homeRect.midX, y: homeRect.midY),
                                       bounds: homeScreen.visibleFrame, edgeAlpha: 0)
         }
+        // 问你开不开门的气泡：猫在屏幕边上、出门了就摆在座位上，免得看不见
+        let followsCat = anchor.edgeAlpha >= 0.95
+        stepKnockRequest(dt: dt, anchor: followsCat ? anchor : seat, above: followsCat ? homeReply?.bubble : nil)
         stepTripNote(elapsed: dt, anchor: roam.isHome ? noteSeat : anchor, seat: noteSeat, catIsHome: roam.isHome,
-                     yieldToReply: homeReply != nil)
+                     yieldToReply: homeReply != nil || knockRequest != nil)
         guard var current = homeReply else { return }
         guard anchor.edgeAlpha >= 0.95 || roam.isHome || current.age > 0 else {
             if current.bubble.isVisible { current.bubble.orderOut(nil) }
@@ -133,6 +141,18 @@ extension VisitCompanion {
         let timeAlpha = Self.timedBubbleAlpha(age: current.age, duration: Self.homeReplyDuration)
         current.bubble.place(aboveHead: anchor.point, in: anchor.bounds, alpha: anchor.edgeAlpha * timeAlpha)
         homeReply = current
+    }
+
+    /// 摆好问你开不开门的气泡；回话气泡也在猫头顶时叠在它上面
+    private func stepKnockRequest(dt: CGFloat, anchor: HomeBubbleAnchor, above other: VisitBubbleWindow?) {
+        guard var request = knockRequest else { return }
+        request.age += Double(dt)
+        let openProgress = CGFloat(min(1, max(0, (request.age - Self.bubbleClosedHold) / Self.bubbleOpenDuration)))
+        request.bubble.setOpenProgress(openProgress)
+        var point = anchor.point
+        if let other, other.isVisible { point.y = max(point.y, other.frame.maxY + 4) }
+        request.bubble.place(aboveHead: point, in: anchor.bounds, alpha: anchor.edgeAlpha)
+        knockRequest = request
     }
 
     /// 推一只客人猫走一帧，交出这一帧的事件（打了招呼、跳出屏幕了）
