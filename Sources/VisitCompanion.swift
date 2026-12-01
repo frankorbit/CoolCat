@@ -479,9 +479,8 @@ extension VisitCompanion {
         guard CatSettings.shared.visits else { return .off }
         if door == .antisocial || (door == .closed && guest.version < VisitService.knockSince) { return .closed }
         if let busy = busyReason?() { return busy }
-        let knocking = knockRequest == nil ? 0 : 1
-        if visitors.count + pendingGuests.count + knocking >= Self.maxGuests { return .full }
         if door == .closed && knockRequest != nil { return .queued }
+        if visitors.count + pendingGuests.count >= Self.maxGuests { return .full }
         return nil
     }
 
@@ -704,6 +703,7 @@ extension VisitCompanion {
             visitor.urgentOverlay?.applyWindowLevelAndBehavior()
         }
         homeReply?.bubble.applyWindowLevelAndBehavior()
+        knockRequest?.bubble.applyWindowLevelAndBehavior()
     }
 
     /// 给在场且没在离开的客人猫也喂一条小鱼干（不额外扣主猫今天的 6 条上限）
