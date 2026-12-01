@@ -15,7 +15,7 @@ func render(_ original: Bool, _ coat: CatCoatTheme, _ closure: CGFloat, _ left: 
         ctx.translateBy(x:64,y:64)
         ctx.scaleBy(x:2,y:2)
         if original { OriginalRenderer.drawEye3D(in:ctx,isLeft:left,yawRad:0,pitchRad:0,physics:physics,eyeTheme:theme,coat:coat) }
-        else { FixedRenderer.drawEye3D(in:ctx,isLeft:left,yawRad:0,pitchRad:0,physics:physics,eyeTheme:theme,coat:coat) }
+        else { CatRenderer.drawEye3D(in:ctx,isLeft:left,yawRad:0,pitchRad:0,physics:physics,eyeTheme:theme,coat:coat) }
     }
     return Array(UnsafeBufferPointer(start:ctx.data!.assumingMemoryBound(to:UInt8.self),count:size*size*4))
 }
@@ -37,7 +37,10 @@ for coat in CatCoatTheme.allCases {
                     }
                 }
             }
-            if closure == 0 { precondition(new == old,"Open-eye appearance changed") }
+            // 睁眼只比黑猫和暹罗：浅色猫在 6912b79 里有意换了萌系眼睛（圆瞳孔、高光）
+            if closure == 0 && [CatCoatTheme.classicBlack, .siamese].contains(coat) {
+                precondition(new == old,"Open-eye appearance changed: coat=\(coat), left=\(left)")
+            }
             if closure == 1 { precondition(new == baseline,"Fully closed eye leaves pixels") }
         }
     }
