@@ -135,6 +135,11 @@ enum VisitDoorMode: String, CaseIterable {
     case closed
     case antisocial
 
+    /// 谢绝同事的猫来串门（关门、不合群都算）
+    var refusesGuests: Bool { self != .open }
+    /// 自家猫也不出门
+    var staysHome: Bool { self == .antisocial }
+
     var icon: String {
         switch self {
         case .open: return "🏠"
@@ -153,9 +158,9 @@ enum VisitDoorMode: String, CaseIterable {
 
     var shortTitle: String {
         switch self {
-        case .open: return "🏠 开门"
-        case .closed: return "🚪 关门"
-        case .antisocial: return "🙈 不合群"
+        case .open: return "开门"
+        case .closed: return "关门"
+        case .antisocial: return "不合群"
         }
     }
 

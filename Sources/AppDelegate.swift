@@ -1123,7 +1123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 guard let self else { return }
                 if !self.visits.visit(peer, letter: text, style: style) {
                     self.overlayWindow.catView.physics.showNotice(
-                        CatSettings.shared.visitStaysHome ? "🙈 不合群中，小猫不出门" : "🏠 小猫正在外面串门，回来再去吧"
+                        CatSettings.shared.visitDoorMode.staysHome ? "🙈 不合群中，小猫不出门" : "🏠 小猫正在外面串门，回来再去吧"
                     )
                 }
             }
@@ -1158,10 +1158,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func visitMenuItem() -> NSMenuItem {
         let item = NSMenuItem(title: "🏠 串门", action: nil, keyEquivalent: "")
         let submenu = NSMenu()
-        func add(_ title: String, _ action: Selector?, peer: Any? = nil) -> NSMenuItem {
+        func add(_ title: String, _ action: Selector?, object: Any? = nil) -> NSMenuItem {
             let entry = NSMenuItem(title: title, action: action, keyEquivalent: "")
             entry.target = self
-            entry.representedObject = peer
+            entry.representedObject = object
             entry.isEnabled = action != nil
             submenu.addItem(entry)
             return entry
@@ -1170,7 +1170,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             _ = add("打开串门（和局域网里同事的猫互相串门）", #selector(enableVisitsFromMenu))
         } else {
             for door in VisitDoorMode.allCases {
-                let doorItem = add(door.menuTitle, #selector(setDoorFromMenu(_:)), peer: door.rawValue)
+                let doorItem = add(door.menuTitle, #selector(setDoorFromMenu(_:)), object: door)
                 doorItem.state = CatSettings.shared.visitDoorMode == door ? .on : .off
             }
             submenu.addItem(.separator())
@@ -1178,7 +1178,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 _ = add("🪢 小猫在同事家被拴住了，还有 \(VisitorLeash.countdown(left))", nil)
             } else if visits.isOut {
                 _ = add("叫小猫回来", #selector(recallFromMenu))
-            } else if CatSettings.shared.visitStaysHome {
+            } else if CatSettings.shared.visitDoorMode.staysHome {
                 _ = add("🙈 不合群中，小猫哪儿也不去", nil)
             } else if visits.peers.isEmpty {
                 _ = add("局域网里还没找到同事的猫", nil)
@@ -1189,9 +1189,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     } else {
                         // 记仇 😾 / 吃过鱼 🐟×n：小猫自己挑去谁家时会照这个
                         _ = add("去「\(peer.name)」家串门" + visits.memory.badge(for: peer.id, at: Date()),
-                                #selector(visitFromMenu(_:)), peer: peer.id)
+                                #selector(visitFromMenu(_:)), object: peer.id)
                         _ = add(peer.acceptsLetters ? "　💌 给「\(peer.name)」带话…" : "　💌 「\(peer.name)」的版本太旧，收不了带话",
-                                peer.acceptsLetters ? #selector(noteFromMenu(_:)) : nil, peer: peer.id)
+                                peer.acceptsLetters ? #selector(noteFromMenu(_:)) : nil, object: peer.id)
                     }
                 }
             }
@@ -1248,12 +1248,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func setDoorFromMenu(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String, let door = VisitDoorMode(rawValue: raw),
-              door != CatSettings.shared.visitDoorMode else { return }
+        guard let door = sender.representedObject as? VisitDoorMode, door != CatSettings.shared.visitDoorMode else { return }
         CatSettings.shared.visitDoorMode = door
         applyVisitSettings()
         // 被拴着叫不回来：说清楚它松了绳才回家
-        let leashed = door == .antisocial && visits.leashedLeft != nil
+        let leashed = door.staysHome && visits.leashedLeft != nil
         overlayWindow.catView.physics.showNotice(leashed ? "🙈 不合群模式：小猫被拴着呢，松了绳就回家，之后不再出门" : door.notice)
     }
 

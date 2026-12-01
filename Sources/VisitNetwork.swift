@@ -94,7 +94,7 @@ final class VisitNetwork {
         /// 对方的门：关门 / 不合群都不能去
         var door: VisitDoorMode = .open
 
-        var isClosedDoor: Bool { door != .open }
+        var isClosedDoor: Bool { door.refusesGuests }
 
         /// 收得了信
         var acceptsLetters: Bool { version >= VisitService.lettersSince }
@@ -120,7 +120,7 @@ final class VisitNetwork {
 
     var isRunning: Bool { listener != nil }
 
-    func start(name: String, door: VisitDoorMode = .open) {
+    func start(name: String, door: VisitDoorMode) {
         guard listener == nil else {
             updateAdvertisement(name: name, door: door)
             return
@@ -228,7 +228,7 @@ final class VisitNetwork {
         txt[VisitService.nameKey] = name
         txt[VisitService.idKey] = myID
         txt[VisitService.versionKey] = String(VisitService.protocolVersion)
-        txt[VisitService.closedKey] = door != .open ? "1" : "0"
+        txt[VisitService.closedKey] = door.refusesGuests ? "1" : "0"
         txt[VisitService.antisocialKey] = door == .antisocial ? "1" : "0"
         return NWListener.Service(name: "CoolCat-\(myID)", type: VisitService.type, domain: nil, txtRecord: txt)
     }

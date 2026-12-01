@@ -238,14 +238,14 @@ final class VisitCompanion {
     var peers: [VisitNetwork.Peer] { network.peers }
 
     /// 设置里开关「串门」、改了名字或换了门的模式
-    func setEnabled(_ enabled: Bool, name: String, door: VisitDoorMode = .open) {
+    func setEnabled(_ enabled: Bool, name: String, door: VisitDoorMode) {
         if enabled {
             network.start(name: name, door: door)
-            if door != .open {
+            if door.refusesGuests {
                 dismissGuests()
             }
             // 不合群：在外面的叫回来（被拴着就不挣，对方松绳后会送它回家）
-            if door == .antisocial {
+            if door.staysHome {
                 recall()
             }
         } else {
@@ -266,9 +266,9 @@ extension VisitCompanion {
     /// - Returns: 出发了没有（已经在外面串门、不合群时不出发）
     @discardableResult
     func visit(_ peer: VisitNetwork.Peer, letter: String? = nil, style: VisitNoteStyle? = nil) -> Bool {
+        guard trip == nil, !CatSettings.shared.visitDoorMode.staysHome else { return false }
         let text = peer.acceptsLetters ? letter.flatMap(VisitLetter.cleanNonEmpty) : nil
         let sendStyle = text != nil ? (style ?? .envelope) : nil
-        guard trip == nil, !CatSettings.shared.visitStaysHome else { return false }
         let link = network.connect(to: peer)
         trip = Trip(state: .knocking, link: link, hostName: peer.name, hostID: peer.id, since: CACurrentMediaTime(),
                     letter: text, noteStyle: sendStyle)
@@ -418,7 +418,7 @@ extension VisitCompanion {
             // 不用谁点同意：只有关了串门、开了关门模式、小猫藏起来了、在开会（可能在共享屏幕）、屏幕上已经挤满客人时才婉拒
             let crowded = visitors.count + pendingGuests.count >= Self.maxGuests
             let reason: VisitBusyReason? = !CatSettings.shared.visits ? .off
-                : (CatSettings.shared.visitClosedDoor ? .closed
+                : (CatSettings.shared.visitDoorMode.refusesGuests ? .closed
                    : (busyReason?() ?? (crowded ? .full : nil)))
             if let reason {
                 link.send(.busy(reason: reason.rawValue), thenClose: true)

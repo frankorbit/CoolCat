@@ -888,14 +888,13 @@ private struct InteractionPane: View {
                     }
                     RowDivider()
                     let peers = store.host.visitPeers
-                    let staysHome = CatSettings.shared.visitStaysHome
                     if let problem = store.host.visitProblem {
                         InfoRow(title: "局域网", value: problem, valueColor: .orange)
                     } else if peers.isEmpty {
                         InfoRow(title: "局域网里的同事", value: "还没找到装了 CoolCat 的同事")
                     }
                     ForEach(peers) { peer in
-                        if peer.door != .open {
+                        if peer.door.refusesGuests {
                             InfoRow(title: "「\(peer.name)」", value: "\(peer.door.icon) \(peer.door.peerStatus)")
                         } else {
                             SettingsRow(title: "「\(peer.name)」", subtitle: "同事的猫") {
@@ -904,7 +903,7 @@ private struct InteractionPane: View {
                                     Button("带话…") { store.host.sendNote(peerID: peer.id) }
                                         .disabled(!peer.acceptsLetters)
                                 }
-                                .disabled(staysHome)
+                                .disabled(CatSettings.shared.visitDoorMode.staysHome)
                             }
                         }
                     }

@@ -163,10 +163,6 @@ final class CatSettings {
     var visitDoorMode: VisitDoorMode {
         didSet { UserDefaults.standard.set(visitDoorMode.rawValue, forKey: "CoolCat.VisitDoorMode") }
     }
-    /// 谢绝同事的猫来串门（关门、不合群都算）
-    var visitClosedDoor: Bool { visitDoorMode != .open }
-    /// 自家猫不出门串门
-    var visitStaysHome: Bool { visitDoorMode == .antisocial }
     /// 收到普通带话时的默认展示样式（对方未指定或老版本带话时使用）
     var visitNoteDefaultStyle: VisitNoteStyle {
         didSet { UserDefaults.standard.set(visitNoteDefaultStyle.rawValue, forKey: "CoolCat.VisitNoteDefaultStyle") }
