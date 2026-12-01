@@ -1252,7 +1252,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
               door != CatSettings.shared.visitDoorMode else { return }
         CatSettings.shared.visitDoorMode = door
         applyVisitSettings()
-        overlayWindow.catView.physics.showNotice(door.notice)
+        // 被拴着叫不回来：说清楚它松了绳才回家
+        let leashed = door == .antisocial && visits.leashedLeft != nil
+        overlayWindow.catView.physics.showNotice(leashed ? "🙈 不合群模式：小猫被拴着呢，松了绳就回家，之后不再出门" : door.notice)
     }
 
     @objc private func recallFromMenu() { visits.recall(byUser: true) }
