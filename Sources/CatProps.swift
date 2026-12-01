@@ -5,10 +5,9 @@ import CoreGraphics
 extension CatRenderer {
     // MARK: - Night Cap
 
-    /// 睡帽：按头部椭球做成 3D，贴着脑袋戴。
-    /// - 帽檐是头上一圈 3D 点（y = -17，略高于眼睛），只画朝前的半圈，转头时跟着弧度绕过去
+    /// 睡帽 / 圣诞帽：按头部椭球做成 3D，小巧地斜戴在两耳之间的头顶，保留完整双耳轮廓。
+    /// - 帽檐是头顶一圈 3D 点，只画朝前的半圈，转头时跟着弧度绕过去
     /// - 帽身从帽檐两端收成圆顶，再拉到垂向一侧的帽尖；帽尖带软弹簧惯性，歪头/跳舞时慢半拍地甩
-    /// - 耳朵从帽子的两个洞里钻出来：先画帽身，再只在帽身范围内重画耳朵，耳根加一圈洞口阴影
     static func drawNightCap(in ctx: CGContext, center: CGPoint, physics: CatPhysics) {
         let on = physics.nightCap.value
         guard on > 0.02 else { return }
@@ -16,6 +15,7 @@ extension CatRenderer {
         let yawRad = physics.headYaw.value * 0.50
         let pitchRad = physics.headPitch.value * 0.36
         let drop = -(1 - min(1, on)) * 26            // 戴上时从上方落下
+        let k = headSize
         func P(_ x: CGFloat, _ y: CGFloat, _ z: CGFloat) -> (pt: CGPoint, z: CGFloat) {
             projectHead3D(x: x, y: y, z: z, yawRad: yawRad, pitchRad: pitchRad)
         }
@@ -25,14 +25,15 @@ extension CatRenderer {
         ctx.rotate(by: tilt)
         ctx.setAlpha(min(1, on * 1.4))
 
-        // 帽檐的一圈：x 半径 35、z 半径 27（贴着这个高度的头骨截面）
-        let ringY: CGFloat = -18.5, rx: CGFloat = 35, rz: CGFloat = 27
+        // 帽檐的一圈：落在两耳之间的头顶，微微斜戴
+        let ringY: CGFloat = -28.0, rx: CGFloat = 19.0, rz: CGFloat = 15.0
         let samples = 28
         var frontTop: [CGPoint] = [], frontBottom: [CGPoint] = []
         for i in 0...samples {
             let theta = CGFloat.pi * CGFloat(i) / CGFloat(samples)   // 0 = 右侧，π = 左侧，经过正前方
             let x = rx * cos(theta), z = rz * sin(theta)
-            let top = P(x, ringY - 5, z), bottom = P(x, ringY + 4, z)
+            let skewY = x * 0.08
+            let top = P(x, ringY + skewY - 3.5, z), bottom = P(x, ringY + skewY + 3.0, z)
             guard top.z > -4 else { continue }                       // 转到脑后的部分被挡住
             frontTop.append(top.pt)
             frontBottom.append(bottom.pt)
@@ -40,19 +41,19 @@ extension CatRenderer {
         guard let rightEdge = frontTop.first, let leftEdge = frontTop.last else { ctx.restoreGState(); return }
 
         // 帽尖：垂向右侧、略往后；加上惯性甩动和一点呼吸感
-        let lagX = (physics.capSway.value - tilt) * -70
-        let lagY = (physics.capBob.value - physics.headOffsetY.value) * -1.2
-        let breathe = sin(physics.time * 1.6) * 1.5
-        let tip = P(44 + lagX + breathe, -40 + lagY, -8).pt
-        let domeLeft = P(-30, -50, 6).pt
-        let domeTop = P(6, -66, 2).pt
-        let shoulder = P(40, -58, -4).pt
+        let lagX = (physics.capSway.value - tilt) * -42
+        let lagY = (physics.capBob.value - physics.headOffsetY.value) * -0.8
+        let breathe = sin(physics.time * 1.6) * 1.1
+        let tip = P(26 + lagX + breathe, -44 + lagY, -4).pt
+        let domeLeft = P(-16, -50, 4).pt
+        let domeTop = P(4, -60, 2).pt
+        let shoulder = P(23, -55, -2).pt
 
         let body = CGMutablePath()
         body.move(to: leftEdge)
-        body.addCurve(to: domeTop, control1: domeLeft, control2: CGPoint(x: domeTop.x - 22, y: domeTop.y))
-        body.addCurve(to: tip, control1: CGPoint(x: domeTop.x + 18, y: domeTop.y), control2: shoulder)
-        body.addQuadCurve(to: rightEdge, control: CGPoint(x: (tip.x + rightEdge.x) / 2 + 6, y: (tip.y + rightEdge.y) / 2))
+        body.addCurve(to: domeTop, control1: domeLeft, control2: CGPoint(x: domeTop.x - 12 * k, y: domeTop.y))
+        body.addCurve(to: tip, control1: CGPoint(x: domeTop.x + 10 * k, y: domeTop.y), control2: shoulder)
+        body.addQuadCurve(to: rightEdge, control: CGPoint(x: (tip.x + rightEdge.x) / 2 + 4 * k, y: (tip.y + rightEdge.y) / 2))
         for pt in frontTop.dropFirst() { body.addLine(to: pt) }
         body.closeSubpath()
 
@@ -69,40 +70,31 @@ extension CatRenderer {
         }
         // 布料褶皱
         ctx.setStrokeColor(NSColor(calibratedWhite: 0, alpha: 0.22).cgColor)
-        ctx.setLineWidth(1.2)
+        ctx.setLineWidth(1.0)
         ctx.setLineCap(.round)
-        ctx.move(to: CGPoint(x: domeTop.x - 4, y: domeTop.y + 10))
-        ctx.addQuadCurve(to: CGPoint(x: tip.x - 6, y: tip.y + 2), control: CGPoint(x: shoulder.x - 8, y: shoulder.y + 10))
+        ctx.move(to: CGPoint(x: domeTop.x - 2 * k, y: domeTop.y + 7 * k))
+        ctx.addQuadCurve(to: CGPoint(x: tip.x - 4 * k, y: tip.y + 2 * k), control: CGPoint(x: shoulder.x - 5 * k, y: shoulder.y + 7 * k))
         ctx.strokePath()
         ctx.setStrokeColor(NSColor(calibratedWhite: 1, alpha: 0.12).cgColor)
-        ctx.move(to: CGPoint(x: leftEdge.x + 8, y: leftEdge.y - 6))
-        ctx.addQuadCurve(to: CGPoint(x: domeTop.x - 6, y: domeTop.y + 6), control: CGPoint(x: domeLeft.x + 6, y: domeLeft.y + 4))
+        ctx.move(to: CGPoint(x: leftEdge.x + 5 * k, y: leftEdge.y - 4 * k))
+        ctx.addQuadCurve(to: CGPoint(x: domeTop.x - 4 * k, y: domeTop.y + 4 * k), control: CGPoint(x: domeLeft.x + 4 * k, y: domeLeft.y + 3 * k))
         ctx.strokePath()
         // 小星星（贴在帽面上）
         ctx.setFillColor(rgb(0xFFE07A).cgColor)
-        for (x, y, z) in santa ? [] : [(-16.0, -38.0, 14.0), (2.0, -52.0, 10.0), (20.0, -40.0, 12.0), (32.0, -50.0, 0.0)] {
+        let starR = 1.15 * k
+        for (x, y, z) in santa ? [] : [(-8.0, -40.0, 9.0), (2.0, -50.0, 7.0), (11.0, -41.0, 7.0)] {
             let star = P(CGFloat(x), CGFloat(y), CGFloat(z))
             guard star.z > -2 else { continue }
-            ctx.fillEllipse(in: CGRect(x: star.pt.x - 1.4, y: star.pt.y - 1.4, width: 2.8, height: 2.8))
+            ctx.fillEllipse(in: CGRect(x: star.pt.x - starR, y: star.pt.y - starR, width: starR * 2, height: starR * 2))
         }
-        // 耳洞阴影 + 从洞里钻出来的耳朵（只在帽身范围内重画）
-        ctx.setFillColor(NSColor(calibratedWhite: 0, alpha: 0.35).cgColor)
-        for sign: CGFloat in [-1, 1] {
-            let hole = P(sign * 22, -22, 4)
-            guard hole.z > -6 else { continue }
-            ctx.fillEllipse(in: CGRect(x: hole.pt.x - 11, y: hole.pt.y - 4.5, width: 22, height: 9))
-        }
-        ctx.rotate(by: -tilt)
-        ctx.translateBy(x: -center.x, y: -(center.y + drop))
-        drawEarsLayer(in: ctx, center: center, physics: physics, coat: CatSettings.shared.coatTheme)
         ctx.restoreGState()
 
         // 帽檐压在头上的一道淡影
         ctx.setStrokeColor(NSColor(calibratedWhite: 0, alpha: 0.16).cgColor)
-        ctx.setLineWidth(3.5)
+        ctx.setLineWidth(2.6 * k)
         ctx.setLineCap(.round)
         ctx.setLineJoin(.round)
-        ctx.addLines(between: frontBottom.map { CGPoint(x: $0.x, y: $0.y + 2.2) })
+        ctx.addLines(between: frontBottom.map { CGPoint(x: $0.x, y: $0.y + 1.6 * k) })
         ctx.strokePath()
         // 毛绒帽檐：宽带子 + 上下沿密集重叠的小毛球（连成一圈蓬松的边，不是一颗颗珠子）
         let brim = CGMutablePath()
@@ -112,23 +104,25 @@ extension CatRenderer {
         ctx.setFillColor(rgb(0xF5F3EE).cgColor)
         ctx.addPath(brim)
         ctx.fillPath()
-        for pt in frontTop { ctx.fillEllipse(in: CGRect(x: pt.x - 3.2, y: pt.y - 3.2, width: 6.4, height: 6.4)) }
-        for pt in frontBottom { ctx.fillEllipse(in: CGRect(x: pt.x - 3, y: pt.y - 2.8, width: 6, height: 5.6)) }
+        let puffTop = 2.4 * k, puffBot = 2.2 * k
+        for pt in frontTop { ctx.fillEllipse(in: CGRect(x: pt.x - puffTop, y: pt.y - puffTop, width: puffTop * 2, height: puffTop * 2)) }
+        for pt in frontBottom { ctx.fillEllipse(in: CGRect(x: pt.x - puffBot, y: pt.y - puffBot * 0.93, width: puffBot * 2, height: puffBot * 1.86)) }
         // 帽檐上沿一点高光，下沿一点暗部，做出毛绒的体积感
         ctx.setStrokeColor(NSColor(calibratedWhite: 1, alpha: 0.9).cgColor)
-        ctx.setLineWidth(1.2)
+        ctx.setLineWidth(1.0)
         ctx.addLines(between: frontTop.map { CGPoint(x: $0.x, y: $0.y - 1) })
         ctx.strokePath()
         ctx.setStrokeColor(rgb(0xD8D2C6, 0.8).cgColor)
-        ctx.setLineWidth(1.4)
+        ctx.setLineWidth(1.1)
         ctx.addLines(between: frontBottom.map { CGPoint(x: $0.x, y: $0.y + 1.2) })
         ctx.strokePath()
 
         // 帽尖绒球
+        let pomR = 4.8 * k
         ctx.setFillColor(rgb(0xF5F3EE).cgColor)
-        ctx.fillEllipse(in: CGRect(x: tip.x - 6, y: tip.y - 6, width: 12, height: 12))
+        ctx.fillEllipse(in: CGRect(x: tip.x - pomR, y: tip.y - pomR, width: pomR * 2, height: pomR * 2))
         ctx.setFillColor(NSColor(calibratedWhite: 1, alpha: 0.9).cgColor)
-        ctx.fillEllipse(in: CGRect(x: tip.x - 3.5, y: tip.y - 4, width: 4, height: 3.2))
+        ctx.fillEllipse(in: CGRect(x: tip.x - 2.8 * k, y: tip.y - 3.2 * k, width: 3.2 * k, height: 2.6 * k))
         ctx.restoreGState()
     }
 

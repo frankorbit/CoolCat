@@ -1357,11 +1357,12 @@ extension CatRenderer {
         case .none, .bell, .scarf:
             break
         }
-        // 圣诞季：斜扣一顶圣诞帽（跑步时微向后仰）；平时听歌戴小耳机
+        // 圣诞季：两耳之间斜戴小圣诞帽（跑步时微向后仰）；平时听歌戴小耳机
         if pose.santaHat {
             ctx.saveGState()
-            ctx.rotate(by: -earPin * 0.35 * s)
-            drawSideSantaHat(in: ctx, r: r, time: pose.time)
+            ctx.translateBy(x: 0, y: -r * 0.44)
+            ctx.rotate(by: -earPin * 0.25 * s)
+            drawSideSantaHat(in: ctx, r: r * 0.62, time: pose.time)
             ctx.restoreGState()
         } else if pose.headphones {
             drawSideHeadphones(in: ctx, r: r, accent: pal.eye, yaw: s)
@@ -1616,8 +1617,13 @@ extension CatRenderer {
         default:
             break
         }
-        // 圣诞季：正脸戴圣诞帽（帽尖歪向一边）
-        if santaHat { drawSideSantaHat(in: ctx, r: r * 1.1, time: 0) }
+        // 圣诞季：正脸两耳之间戴小圣诞帽
+        if santaHat {
+            ctx.saveGState()
+            ctx.translateBy(x: 0, y: -r * 0.44)
+            drawSideSantaHat(in: ctx, r: r * 0.65, time: 0)
+            ctx.restoreGState()
+        }
         ctx.restoreGState()
     }
 
