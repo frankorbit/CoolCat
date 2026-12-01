@@ -619,8 +619,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         // 送牌路上你打字了：你已经在回应了，这次等待不再送
         if roam.delivering && keyIdle < 0.4 && !demo { signEpisodeDone = true }
-        // 专注模式：守在键盘前挥爪提醒，不跑过去（预览照样跑）
-        guard CatSettings.shared.agentSign, demo || !CatSettings.shared.focusMode, !signEpisodeDone, !physics.isInMeeting,
+        // 专注模式：守在键盘前挥爪提醒，不跑过去（预览照样跑；陪番茄钟时本来就不在键盘前，照常醒来去举牌）
+        let staysAtKeyboard = CatSettings.shared.focusMode && focus.timer.phase != .focusing
+        guard CatSettings.shared.agentSign, demo || !staysAtKeyboard, !signEpisodeDone, !physics.isInMeeting,
               demo || keyIdle >= 3 || roam.delivering else { return nil }
         if now - lastFrontScan > 0.5 {
             let wasNone = frontWindow == nil && !roam.delivering
