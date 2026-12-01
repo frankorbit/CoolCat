@@ -159,41 +159,45 @@ extension CatRenderer {
 
     // MARK: - Walker Santa Hat
 
-    /// 侧身小猫的圣诞帽（头的局部坐标，r = 头半径，朝右）：半圆帽身扣在头顶，帽尖由粗到细往后垂，白毛绒帽檐 + 绒球
+    /// 侧身小猫的圣诞帽（头的局部坐标，r = 头半径，朝右）：一体化光滑帽身扣在头顶并自然向后垂落，配白毛绒帽檐 + 绒球
     static func drawSideSantaHat(in ctx: CGContext, r: CGFloat, time: CGFloat) {
         let sway = sin(time * 2.2) * 0.05
         ctx.saveGState()
         ctx.rotate(by: -0.16 + sway)
         let brimY = -r * 0.62
-        // 帽身：扣在头顶的半个椭圆
-        let dome = CGMutablePath()
-        dome.move(to: CGPoint(x: -r * 0.82, y: brimY))
-        dome.addCurve(to: CGPoint(x: r * 0.74, y: brimY),
-                      control1: CGPoint(x: -r * 0.82, y: -r * 1.62), control2: CGPoint(x: r * 0.66, y: -r * 1.5))
-        dome.closeSubpath()
-        // 帽尖：从帽顶往后垂下来，由粗到细
-        let tip = CGPoint(x: -r * 1.08 + sin(time * 1.7) * r * 0.04, y: -r * 0.98)
-        let droop = taperedLimb(from: CGPoint(x: -r * 0.05, y: -r * 1.2), control: CGPoint(x: -r * 0.55, y: -r * 1.62),
-                                to: tip, startWidth: r * 0.62, endWidth: r * 0.16)
-        // 帽身和帽尖分开填：两条路径绕向相反，合成一个裁剪区域时重叠处会被抵消成空洞
+        let tip = CGPoint(x: -r * 1.06 + sin(time * 1.7) * r * 0.04, y: -r * 0.96)
+        let crown = CGPoint(x: -r * 0.16, y: -r * 1.54)
+        let fold = CGPoint(x: -r * 0.72, y: -r * 1.04)
+
+        // 单条连续闭合路径：从右帽檐光滑过渡到帽顶再垂向帽尖，避免拼接断口
+        let body = CGMutablePath()
+        body.move(to: CGPoint(x: r * 0.76, y: brimY))
+        body.addCurve(to: crown,
+                      control1: CGPoint(x: r * 0.72, y: -r * 1.34),
+                      control2: CGPoint(x: r * 0.28, y: -r * 1.58))
+        body.addCurve(to: tip,
+                      control1: CGPoint(x: -r * 0.62, y: -r * 1.50),
+                      control2: CGPoint(x: -r * 0.96, y: -r * 1.28))
+        body.addQuadCurve(to: fold, control: CGPoint(x: -r * 0.88, y: -r * 0.94))
+        body.addQuadCurve(to: CGPoint(x: -r * 0.80, y: brimY), control: CGPoint(x: -r * 0.84, y: -r * 0.84))
+        body.closeSubpath()
+
         let colors = [rgb(0xEC4A52).cgColor, rgb(0xB71C25).cgColor] as CFArray
-        for part in [droop, dome as CGPath] {
-            ctx.saveGState()
-            ctx.addPath(part)
-            ctx.clip()
-            if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) {
-                let from = CGPoint(x: -r * 0.6, y: -r * 1.5), to = CGPoint(x: r * 0.6, y: brimY)
-                ctx.drawLinearGradient(grad, start: from, end: to, options: [])
-            }
-            ctx.restoreGState()
+        ctx.saveGState()
+        ctx.addPath(body)
+        ctx.clip()
+        if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) {
+            let from = CGPoint(x: -r * 0.6, y: -r * 1.5), to = CGPoint(x: r * 0.6, y: brimY)
+            ctx.drawLinearGradient(grad, start: from, end: to, options: [])
         }
-        // 帽尖压在帽身上的那道褶
-        ctx.setStrokeColor(rgb(0x8E141B, 0.45).cgColor)
+        // 帽尖折向一侧的柔和布褶
+        ctx.setStrokeColor(rgb(0x8E141B, 0.42).cgColor)
         ctx.setLineWidth(1)
         ctx.setLineCap(.round)
-        ctx.move(to: CGPoint(x: -r * 0.12, y: -r * 1.02))
-        ctx.addQuadCurve(to: CGPoint(x: -r * 0.62, y: -r * 1.2), control: CGPoint(x: -r * 0.4, y: -r * 1.02))
+        ctx.move(to: CGPoint(x: -r * 0.12, y: -r * 1.04))
+        ctx.addQuadCurve(to: fold, control: CGPoint(x: -r * 0.44, y: -r * 0.98))
         ctx.strokePath()
+        ctx.restoreGState()
         // 毛绒帽檐：一串重叠的小圆
         ctx.setFillColor(rgb(0xF5F3EE).cgColor)
         let steps = 9
