@@ -786,7 +786,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // 同事的猫来串门：自家猫放下手头的事去陪它玩一会儿，你在打字就玩够一会儿回座位，过一阵又惦记着去玩
         let canPlay = settings.visits && !physics.isInMeeting && !physics.agentNeedsYou && !fileKick.isBusy
             && focus.timer.phase != .focusing && !visits.isOut && physics.feedAge == nil
-        let playing = visits.updatePlaydate(now: now, canPlay: canPlay, userBusy: keyIdle < 2)
+        // 专注模式：不自己跳下座位陪客人玩（点了「打一架」照样冲过去）
+        let playing = visits.updatePlaydate(now: now, canPlay: canPlay, autoPlay: canPlay && !settings.focusMode,
+                                            userBusy: keyIdle < 2)
         let playmate = playing && screen == homeScreen
             ? visits.playmateForHost(near: roam.isHome ? CGPoint(x: home.midX, y: home.minY) : roam.pos) : nil
         // 好几个文件时从近到远：离小猫（在座位上就是座位）最近的先踢
