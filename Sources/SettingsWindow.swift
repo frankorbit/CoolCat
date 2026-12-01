@@ -824,6 +824,11 @@ extension KeyboardTheme {
 private struct InteractionPane: View {
     @ObservedObject var store: SettingsStore
 
+    /// 专注模式开着时，被它盖住的开关后面补一句说明
+    private func focusModeNote(_ text: String) -> String {
+        CatSettings.shared.focusMode ? "（🎯 专注模式开着：\(text)）" : ""
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             SettingsCard(title: "和小猫玩") {
@@ -839,15 +844,21 @@ private struct InteractionPane: View {
                 RowDivider()
                 ToggleRow(title: "满屏漫游 🐾",
                           subtitle: "30 秒没打字就自己跳下键盘溜达、跳上窗口顶、躲到屏幕边偷看；"
-                              + "你一打字就跑回来，Claude / Codex / Antigravity 等你批准时也会回来提醒；放歌时守在键盘前跟着节奏摇",
+                              + "你一打字就跑回来，Claude / Codex / Antigravity 等你批准时也会回来提醒；放歌时守在键盘前跟着节奏摇"
+                              + focusModeNote("暂不生效"),
                           isOn: store.binding(\.roaming))
+                    .disabled(CatSettings.shared.focusMode)
                 RowDivider()
                 ToggleRow(title: "把东西推下桌 😼",
-                          subtitle: "溜达时偶尔叼走你桌上的笔、橡皮、瓶盖，放到窗口边上，盯着看一会儿，再一下下拨下去",
+                          subtitle: "溜达时偶尔叼走你桌上的笔、橡皮、瓶盖，放到窗口边上，盯着看一会儿，再一下下拨下去"
+                              + focusModeNote("暂不生效"),
                           isOn: store.binding(\.knockThings))
+                    .disabled(CatSettings.shared.focusMode)
                 RowDivider()
+                // 专注模式下陪番茄钟时还会去举牌：开关仍然有用，不置灰
                 ToggleRow(title: "举牌提醒 🙋",
-                          subtitle: "Claude Code / Codex / Antigravity 等你批准、你又在看别的窗口时，小猫跑到那扇窗口顶上举牌；你一回应它就回家",
+                          subtitle: "Claude Code / Codex / Antigravity 等你批准、你又在看别的窗口时，小猫跑到那扇窗口顶上举牌；你一回应它就回家"
+                              + focusModeNote("只在陪番茄钟时去举牌"),
                           isOn: store.binding(\.agentSign))
                 RowDivider()
                 ActionRow(title: "举牌预览", subtitle: "假装 agent 等你批准 20 秒，看小猫跑去你最前面的窗口", button: "举牌") {

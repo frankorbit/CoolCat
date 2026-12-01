@@ -144,8 +144,8 @@ final class CatSettings {
         didSet { UserDefaults.standard.set(focusMode, forKey: "CoolCat.FocusMode") }
     }
     /// 菜单、设置里专注模式的说明
-    static let focusModeHint = "小猫守在键盘前：不自己出门溜达、串门、陪客人玩，agent 等你批准时也在键盘前挥爪；"
-        + "你叫它做的事（番茄钟、踢文件、去串门）照常"
+    static let focusModeHint = "小猫守在键盘前：不自己出门溜达、串门、陪客人玩，agent 等你批准时在键盘前挥爪"
+        + "（陪番茄钟时照常醒来去举牌）；你叫它做的事（番茄钟、踢文件、去串门）照常"
     /// 正在用的自定义宠物（PetLibrary 里的 id）；nil = 内置猫
     var customPetID: String? {
         didSet { if persistChanges { UserDefaults.standard.set(customPetID, forKey: "CoolCat.CustomPetID") } }
