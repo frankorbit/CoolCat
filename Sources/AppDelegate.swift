@@ -768,6 +768,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                             || focus.timer.phase == .focusing || !settings.visits) {
             visits.recallUrgently()
         }
+        // 门口有猫在敲门时开起会来了（可能在共享屏幕）：不开了，告诉对方在开会
+        if physics.isInMeeting && visits.knockRequest != nil {
+            visits.answerKnock(open: false, reason: .meeting)
+        }
         let signTarget = updateSignTarget(screen: screen, keyIdle: keyIdle, now: now)
         let focusSpot = focus.focusSpot(surfaces: roamSurfaces, screen: screen, now: now)
         let floor = RoamSurface(id: 0, minX: visible.minX, maxX: visible.maxX, y: visible.minY + 2)
@@ -1184,11 +1188,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 _ = add("局域网里还没找到同事的猫", nil)
             } else {
                 for peer in visits.peers {
-                    if peer.isClosedDoor {
+                    if !peer.canVisit {
                         _ = add("\(peer.door.icon) 「\(peer.name)」\(peer.door.peerStatus)", nil)
                     } else {
                         // 记仇 😾 / 吃过鱼 🐟×n：小猫自己挑去谁家时会照这个
-                        _ = add("去「\(peer.name)」家串门" + visits.memory.badge(for: peer.id, at: Date()),
+                        let go = peer.canKnock ? "🚪 去「\(peer.name)」家敲门" : "去「\(peer.name)」家串门"
+                        _ = add(go + visits.memory.badge(for: peer.id, at: Date()),
                                 #selector(visitFromMenu(_:)), object: peer.id)
                         _ = add(peer.acceptsLetters ? "　💌 给「\(peer.name)」带话…" : "　💌 「\(peer.name)」的版本太旧，收不了带话",
                                 peer.acceptsLetters ? #selector(noteFromMenu(_:)) : nil, object: peer.id)
@@ -2078,17 +2083,18 @@ extension AppDelegate: SettingsHost {
     /// 设置里显示：找到了哪几位同事
     var visitPeers: [VisitPeerSummary] {
         visits.peers.map {
-            VisitPeerSummary(id: $0.id, name: $0.name, acceptsLetters: $0.acceptsLetters, door: $0.door)
+            VisitPeerSummary(id: $0.id, name: $0.name, acceptsLetters: $0.acceptsLetters, door: $0.door,
+                             canKnock: $0.canKnock)
         }
     }
 
     func visit(peerID: String) {
-        guard let peer = visits.peers.first(where: { $0.id == peerID && !$0.isClosedDoor }) else { return }
+        guard let peer = visits.peers.first(where: { $0.id == peerID && $0.canVisit }) else { return }
         visits.visit(peer)
     }
 
     func sendNote(peerID: String) {
-        guard let peer = visits.peers.first(where: { $0.id == peerID && !$0.isClosedDoor }) else { return }
+        guard let peer = visits.peers.first(where: { $0.id == peerID && $0.canVisit }) else { return }
         presentVisitCompose(for: peer)
     }
 

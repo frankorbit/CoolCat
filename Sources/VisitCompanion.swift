@@ -79,6 +79,8 @@ final class VisitCompanion {
         var noteStyle: VisitNoteStyle? = nil
         /// 对方看到信了
         var letterRead = false
+        /// 对方关着门，主人在决定开不开（敲门多等一会儿）
+        var answering = false
         /// 在对方家被拴住了：拴到什么时候（这之前叫不回来）
         var leashedUntil: CFTimeInterval?
         /// 在对方家最后遇到了什么（回家时的提示用）
@@ -128,6 +130,17 @@ final class VisitCompanion {
     }
 
     var pendingGuests: [ObjectIdentifier: PendingGuest] = [:]
+
+    /// 关着门时有猫在敲门：等主人点开门 / 不开（同一时间只应一扇门）
+    struct KnockRequest {
+        let guest: PendingGuest
+        let bubble: VisitBubbleWindow
+        var age: CFTimeInterval = 0
+    }
+
+    var knockRequest: KnockRequest?
+    /// 上次登记的门（nil = 串门关着）
+    private var appliedDoor: VisitDoorMode?
 
     /// 正在家里的一只客人猫（每只一个窗口）
     struct Visitor {
@@ -239,16 +252,24 @@ final class VisitCompanion {
 
     /// 设置里开关「串门」、改了名字或换了门的模式
     func setEnabled(_ enabled: Bool, name: String, door: VisitDoorMode) {
+        let previous = appliedDoor
+        appliedDoor = enabled ? door : nil
         if enabled {
             network.start(name: name, door: door)
-            if door.refusesGuests {
+            // 门刚关上才请走客人：关着门敲门放进来的客人，之后改名字这些不会被请走
+            if door.isShut && door != previous {
                 dismissGuests()
+            }
+            // 门口还有猫在敲门：门开了就请进来，不合群就不开
+            if knockRequest != nil && door != .closed {
+                answerKnock(open: door == .open, reason: .closed)
             }
             // 不合群：在外面的叫回来（被拴着就不挣，对方松绳后会送它回家）
             if door.staysHome {
                 recall()
             }
         } else {
+            answerKnock(open: false, reason: .off)
             recall(force: true)
             dismissGuests()
             incoming.values.forEach { $0.close() }
@@ -278,9 +299,10 @@ extension VisitCompanion {
         return true
     }
 
-    /// 自己挑一位同事去串门（溜达时自己想去）：吃过鱼的那家更爱去，挨过揍的那家一小时内不太想去（可能干脆不出门）；关门的同事不去
+    /// 自己挑一位同事去串门（溜达时自己想去）：吃过鱼的那家更爱去，挨过揍的那家一小时内不太想去（可能干脆不出门）；
+    /// 关着门的同事不去（敲门只在你点的时候）
     func visitSomeone() {
-        let openPeers = peers.filter { !$0.isClosedDoor }
+        let openPeers = peers.filter { $0.door == .open }
         guard let id = memory.pick(from: openPeers.map(\.id), at: Date(), roll: Double.random(in: 0..<1)),
               let peer = openPeers.first(where: { $0.id == id }) else { return }
         if CatSettings.shared.autoVisitRandomNote && peer.acceptsLetters {
@@ -340,6 +362,11 @@ extension VisitCompanion {
             } else {
                 onNotice?("💌 叼着带话去「\(current.hostName)」家啦")
             }
+        case .answering where current.state == .knocking && !current.answering:
+            current.answering = true
+            current.since = CACurrentMediaTime()
+            trip = current
+            onNotice?("🔔 在「\(current.hostName)」家门口敲门，等主人开门…")
         case .busy(let reason):
             tripEnded(notice: VisitBusyReason.notice(reason, host: current.hostName))
         case .fought(let won, let injuries):
@@ -405,6 +432,11 @@ extension VisitCompanion {
             self.incoming[key] = nil
             self.awaitingKnock[key] = nil
             self.pendingGuests[key] = nil
+            // 敲门的猫等不及先走了：收起问你开不开的气泡
+            if let request = self.knockRequest, ObjectIdentifier(request.guest.link) == key {
+                request.bubble.orderOut(nil)
+                self.knockRequest = nil
+            }
             if let link { self.markLeaving(link) }
         }
         link.start()
@@ -415,20 +447,17 @@ extension VisitCompanion {
         switch message {
         case .knock(let profile, let version, let letter, let rawStyle):
             awaitingKnock[key] = nil
-            // 不用谁点同意：只有关了串门、开了关门模式、小猫藏起来了、在开会（可能在共享屏幕）、屏幕上已经挤满客人时才婉拒
-            let crowded = visitors.count + pendingGuests.count >= Self.maxGuests
-            let reason: VisitBusyReason? = !CatSettings.shared.visits ? .off
-                : (CatSettings.shared.visitDoorMode.refusesGuests ? .closed
-                   : (busyReason?() ?? (crowded ? .full : nil)))
-            if let reason {
+            let guest = PendingGuest(link: link, profile: profile, since: CACurrentMediaTime(),
+                                     letter: letter.flatMap(VisitLetter.cleanNonEmpty),
+                                     noteStyle: rawStyle.flatMap(VisitNoteStyle.init(rawValue:)), version: version ?? 1)
+            if let reason = refusal(for: guest) {
                 link.send(.busy(reason: reason.rawValue), thenClose: true)
-                return
+            } else if CatSettings.shared.visitDoorMode == .closed {
+                askToOpen(for: guest)
+            } else {
+                pendingGuests[key] = guest
+                link.send(.welcome)
             }
-            let text = letter.flatMap(VisitLetter.cleanNonEmpty)
-            let style = rawStyle.flatMap(VisitNoteStyle.init(rawValue:))
-            pendingGuests[key] = PendingGuest(link: link, profile: profile, since: CACurrentMediaTime(), letter: text,
-                                              noteStyle: style, version: version ?? 1)
-            link.send(.welcome)
         case .enter:
             guard let pending = pendingGuests.removeValue(forKey: key) else { return }
             admit(pending.profile, link: link, letter: pending.letter, style: pending.noteStyle,
@@ -439,6 +468,50 @@ extension VisitCompanion {
             markLeaving(link, unlessLeashed: true)
         default:
             break
+        }
+    }
+
+    /// 为什么不让这位客人进来（nil = 开着门直接请进，或者关着门让它敲门）。不用谁点同意就婉拒的：
+    /// 关了串门、不合群、小猫藏起来了、在开会（可能在共享屏幕）、屏幕上已经挤满客人；
+    /// 关着门时旧版本客人等不了敲门，直接说关门了；门口已经有猫在敲门，后来的下次再来
+    private func refusal(for guest: PendingGuest) -> VisitBusyReason? {
+        let door = CatSettings.shared.visitDoorMode
+        guard CatSettings.shared.visits else { return .off }
+        if door == .antisocial || (door == .closed && guest.version < VisitService.knockSince) { return .closed }
+        if let busy = busyReason?() { return busy }
+        let knocking = knockRequest == nil ? 0 : 1
+        if visitors.count + pendingGuests.count + knocking >= Self.maxGuests { return .full }
+        if door == .closed && knockRequest != nil { return .queued }
+        return nil
+    }
+
+    /// 关着门有猫来敲门：自家猫头顶冒个气泡问你开不开，告诉对方「在应门了」，让它多等一会儿
+    private func askToOpen(for guest: PendingGuest) {
+        let bubble = VisitBubbleWindow()
+        bubble.update(content: VisitBubbleContent(
+            header: "🔔 「\(guest.profile.displayName)」在敲门",
+            text: guest.letter == nil ? "让它进来吗？" : "叼着带话来的，让它进来吗？",
+            showReplyButton: true, showDismissButton: true, style: .openedLetter, replyTitle: "开门"))
+        bubble.setOpenProgress(0)
+        bubble.onReply = { [weak self] in self?.answerKnock(open: true) }
+        bubble.onDismiss = { [weak self] in self?.answerKnock(open: false) }
+        knockRequest = KnockRequest(guest: guest, bubble: bubble)
+        guest.link.send(.answering)
+    }
+
+    /// 应门：开门就照常请进来（从现在起等它进门）；不开、没人应、门换了就告诉对方为什么
+    func answerKnock(open: Bool, reason: VisitBusyReason = .declined) {
+        guard let request = knockRequest else { return }
+        knockRequest = nil
+        request.bubble.orderOut(nil)
+        let guest = request.guest
+        if open {
+            pendingGuests[ObjectIdentifier(guest.link)] = PendingGuest(
+                link: guest.link, profile: guest.profile, since: CACurrentMediaTime(), letter: guest.letter,
+                noteStyle: guest.noteStyle, version: guest.version)
+            guest.link.send(.welcome)
+        } else {
+            guest.link.send(.busy(reason: reason.rawValue), thenClose: true)
         }
     }
 
@@ -595,6 +668,7 @@ extension VisitCompanion {
 
     /// 小猫藏起来了：每帧的循环停了，客人猫画不出来也走不动。自家猫叫回来，客人当场送走（告诉对方它走了）
     func sendEveryoneHome() {
+        answerKnock(open: false, reason: .hidden)
         recall(force: true)
         pendingGuests.values.forEach { $0.link.close() }
         pendingGuests.removeAll()
@@ -720,6 +794,10 @@ extension VisitCompanion {
 extension VisitCompanion {
     /// 敲门多久没人应就算了
     static let knockTimeout: CFTimeInterval = 8
+    /// 关着门有猫敲门：等主人应门多久，没点就当没人在家
+    static let answerWindow: CFTimeInterval = 30
+    /// 对方说在应门了：客人这边最多再等多久（比主人家多等一会儿，免得两边同时到点）
+    static let answerTimeout: CFTimeInterval = answerWindow + 10
     /// 往屏幕边走多久还没走出去（被什么事拦住了）就算了
     static let goingTimeout: CFTimeInterval = 40
     /// 在同事那边最多待多久（对方一直没说「走了」，比如对方睡眠了）。

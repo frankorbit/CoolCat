@@ -91,10 +91,11 @@ final class VisitNetwork {
         let endpoint: NWEndpoint
         /// 对方的串门协议版本（第 1 版的登记里没写，当 1）
         var version: Int = 1
-        /// 对方的门：关门 / 不合群都不能去
+        /// 对方的门：开着直接去；关门要先敲门（对方够新才等得了敲门）；不合群不能去
         var door: VisitDoorMode = .open
 
-        var isClosedDoor: Bool { door.refusesGuests }
+        var canKnock: Bool { door == .closed && version >= VisitService.knockSince }
+        var canVisit: Bool { door == .open || canKnock }
 
         /// 收得了信
         var acceptsLetters: Bool { version >= VisitService.lettersSince }
@@ -228,7 +229,7 @@ final class VisitNetwork {
         txt[VisitService.nameKey] = name
         txt[VisitService.idKey] = myID
         txt[VisitService.versionKey] = String(VisitService.protocolVersion)
-        txt[VisitService.closedKey] = door.refusesGuests ? "1" : "0"
+        txt[VisitService.closedKey] = door.isShut ? "1" : "0"
         txt[VisitService.antisocialKey] = door == .antisocial ? "1" : "0"
         return NWListener.Service(name: "CoolCat-\(myID)", type: VisitService.type, domain: nil, txtRecord: txt)
     }

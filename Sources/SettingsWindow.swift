@@ -40,6 +40,8 @@ struct VisitPeerSummary: Identifiable, Equatable {
     let name: String
     let acceptsLetters: Bool
     let door: VisitDoorMode
+    /// 关着门但等得了敲门（对方版本够新）
+    let canKnock: Bool
 }
 
 enum SettingsDemo {
@@ -897,12 +899,12 @@ private struct InteractionPane: View {
                         InfoRow(title: "局域网里的同事", value: "还没找到装了 CoolCat 的同事")
                     }
                     ForEach(peers) { peer in
-                        if peer.door.refusesGuests {
+                        if peer.door.isShut && !peer.canKnock {
                             InfoRow(title: "「\(peer.name)」", value: "\(peer.door.icon) \(peer.door.peerStatus)")
                         } else {
-                            SettingsRow(title: "「\(peer.name)」", subtitle: "同事的猫") {
+                            SettingsRow(title: "「\(peer.name)」", subtitle: peer.canKnock ? "🚪 关着门，要先敲门" : "同事的猫") {
                                 HStack(spacing: 6) {
-                                    Button("去串门") { store.host.visit(peerID: peer.id) }
+                                    Button(peer.canKnock ? "敲门" : "去串门") { store.host.visit(peerID: peer.id) }
                                     Button("带话…") { store.host.sendNote(peerID: peer.id) }
                                         .disabled(!peer.acceptsLetters)
                                 }

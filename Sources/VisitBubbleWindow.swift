@@ -16,6 +16,8 @@ struct VisitBubbleContent: Equatable {
     var showReplyButton: Bool
     var showDismissButton: Bool
     var style: VisitBubbleStyle = .openedLetter
+    /// 药丸按钮上的字（回话、开门……）
+    var replyTitle = "回话"
 }
 
 // MARK: - Bubble Window
@@ -606,7 +608,7 @@ private final class VisitBubbleView: NSView {
         ctx.restoreGState()
 
         let label = NSAttributedString(
-            string: "回话",
+            string: content.replyTitle,
             attributes: [
                 .font: NSFont.systemFont(ofSize: 10.5, weight: .semibold),
                 .foregroundColor: NSColor(calibratedRed: 184/255, green: 56/255, blue: 64/255, alpha: 1)

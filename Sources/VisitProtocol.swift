@@ -80,6 +80,7 @@ struct CatProfile: Codable, Equatable {
 ///
 ///     客人 → knock（我想来串门，这是我的名片、我说的是第几版协议；带话时附上 letter）
 ///     主人家 → welcome（来吧）/ busy（不方便：开会、客人太多、猫藏起来了……reason 里写着）
+///     主人家关着门 → answering（主人在决定开不开，客人多等一会儿）→ 主人点开门才 welcome，不开 / 没应就 busy
 ///     客人的猫走出自家屏幕 → enter（我出门了）→ 主人家屏幕边跳进来一只猫
 ///     客人家有急事 → recall（快回来）→ 主人家的客人猫跑出屏幕
 ///     带话：主人看到气泡了 → read（主人家发给客人：拆开带话啦）
@@ -93,6 +94,8 @@ enum VisitMessage: Codable, Equatable {
     /// letter：带话时附上的一句话（第 2 版起）；style：展示样式（信封 / 全屏 / 加急，第 3 版起可选）
     case knock(profile: CatProfile, version: Int? = nil, letter: String? = nil, style: String? = nil)
     case welcome
+    /// 主人家关着门，在问主人开不开（第 5 版起，只发给第 5 版以上的客人）：客人别按没开门算，等 welcome / busy
+    case answering
     /// reason：VisitBusyReason 的原始值；不认识的原因当作「不方便」
     case busy(reason: String? = nil)
     case enter
@@ -135,8 +138,8 @@ enum VisitDoorMode: String, CaseIterable {
     case closed
     case antisocial
 
-    /// 谢绝同事的猫来串门（关门、不合群都算）
-    var refusesGuests: Bool { self != .open }
+    /// 关着门：同事的猫不会自己进来（关门要先敲门，不合群敲了也不开）
+    var isShut: Bool { self != .open }
     /// 自家猫也不出门
     var staysHome: Bool { self == .antisocial }
 
@@ -151,7 +154,7 @@ enum VisitDoorMode: String, CaseIterable {
     var menuTitle: String {
         switch self {
         case .open: return "🏠 开门（欢迎串门）"
-        case .closed: return "🚪 关门（谢绝来访）"
+        case .closed: return "🚪 关门（来客要先敲门）"
         case .antisocial: return "🙈 不合群（不接客，也不出门）"
         }
     }
@@ -168,8 +171,8 @@ enum VisitDoorMode: String, CaseIterable {
     var detail: String {
         switch self {
         case .open: return "同事的猫可以来串门，自家猫闲着也会自己出门"
-        case .closed: return "不接收同事的猫来串门，对方列表里会显示「关门了」；自家猫仍可出门串门"
-        case .antisocial: return "不接收同事的猫来串门，自家猫也哪儿都不去；对方列表里会显示「不合群」"
+        case .closed: return "同事的猫不会自己进门：来了先敲门，你点「开门」才进来；自家猫仍可出门串门"
+        case .antisocial: return "不接待同事的猫（敲门也不开），自家猫也哪儿都不去；对方列表里会显示「不合群」"
         }
     }
 
@@ -177,7 +180,7 @@ enum VisitDoorMode: String, CaseIterable {
     var notice: String {
         switch self {
         case .open: return "🏠 开门迎客啦，欢迎同事的猫来串门"
-        case .closed: return "🚪 已开启关门模式，谢绝其他猫来串门"
+        case .closed: return "🚪 已开启关门模式，同事的猫来了要先敲门"
         case .antisocial: return "🙈 不合群模式：不接待客人，小猫也不出门了"
         }
     }
@@ -202,8 +205,14 @@ enum VisitBusyReason: String {
     case hidden
     /// 主人关了串门
     case off
-    /// 主人开启了关门模式
+    /// 主人开启了关门模式（旧版本客人等不了敲门、或主人不合群）
     case closed
+    /// 敲了门，主人没给开（第 5 版起）
+    case declined
+    /// 敲了门，一直没人应（第 5 版起）
+    case noAnswer
+    /// 门口已经有别的猫在敲门了（第 5 版起）
+    case queued
 
     /// 客人这边冒的气泡
     func notice(host: String) -> String {
@@ -213,6 +222,9 @@ enum VisitBusyReason: String {
         case .hidden: return "「\(host)」的猫藏起来了，下次再去"
         case .off: return "「\(host)」关了串门"
         case .closed: return "🚪 「\(host)」关门了，下次再去"
+        case .declined: return "🚪 「\(host)」没给开门，下次再去"
+        case .noAnswer: return "🔔 「\(host)」家没人应门，下次再去"
+        case .queued: return "🔔 「\(host)」家门口已经有猫在敲门了，下次再去"
         }
     }
 
@@ -226,14 +238,16 @@ enum VisitBusyReason: String {
 enum VisitService {
     /// 串门协议的版本（敲门时带上，Bonjour 登记里也写着）：
     /// 1 = 串门；2 = 送信（knock 带 letter、主人家回 read）；3 = 互动（主人家发 happened）；
-    /// 4 = 打架（主人家发 fought，名片里带着还没好的伤）
-    static let protocolVersion = 4
+    /// 4 = 打架（主人家发 fought，名片里带着还没好的伤）；5 = 敲门（关着门时主人家先回 answering，主人点开门才 welcome）
+    static let protocolVersion = 5
     /// 收得了信的最低版本
     static let lettersSince = 2
     /// 收得了 happened（知道自家猫被揍、被拴）的最低版本：更旧的客人不发，也不能拴（它那边到点会把猫叫回去）
     static let eventsSince = 3
     /// 收得了 fought（知道自家猫在别人家打了架）的最低版本
     static let fightsSince = 4
+    /// 等得了敲门（收到 answering 后多等一会儿）的最低版本：更旧的客人敲关着的门，直接说关门了
+    static let knockSince = 5
     static let versionKey = "v"
     /// 局域网里互相发现用的 Bonjour 服务类型（Info.plist 的 NSBonjourServices 里也要写）
     static let type = "_coolcat._tcp"
