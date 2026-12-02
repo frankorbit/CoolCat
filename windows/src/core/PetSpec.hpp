@@ -357,7 +357,15 @@ public:
     }
 
     /// 线性混色：t = 0 → a，t = 1 → b
-    static Color mix(const Color& a, const Color& b, float t, float alpha = 1) { return Color::mix(a, b, t, alpha); }
+    /// 线性混色：t = 0 → a，t = 1 → b。
+    /// Swift 版先把两种颜色换到 deviceRGB（Generic RGB 是 gamma 1.8，设备约 2.2，每个通道相当于取 1.8/2.2 次方）再插值，
+    /// 插出来的数又当成 Generic RGB 用，所以混出来的颜色会亮一点。这里照着做同样的换算，Windows 上的颜色才和 Mac 一样
+    static Color mix(const Color& a, const Color& b, float t, float alpha = 1) {
+        auto toDevice = [](float v) { return std::pow(std::max(0.0f, v), 1.8f / 2.2f); };
+        const Color da{toDevice(a.r), toDevice(a.g), toDevice(a.b), a.a};
+        const Color db{toDevice(b.r), toDevice(b.g), toDevice(b.b), b.a};
+        return Color::mix(da, db, t, alpha);
+    }
 
     /// 相对亮度（0 黑 … 1 白）：决定描线、胡须用深色还是浅色
     static float luminance(const Color& color) { return color.luminance(); }

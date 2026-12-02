@@ -26,6 +26,7 @@
 #include "core/Core.hpp"
 #include "win/GdiplusCanvas.hpp"
 #include "win/RegistryDefaults.hpp"
+#include "win/RoamShell.hpp"
 #include "win/ShellSettings.hpp"
 #include "win/WinInputEngine.hpp"
 
@@ -116,6 +117,9 @@ enum MenuCmd : UINT {
     CMD_KEY_HABITS,
     CMD_IDLE_ANIMATIONS,
     CMD_CURSOR_PLAY,
+    CMD_ROAMING,
+    CMD_KNOCK_THINGS,
+    CMD_ROAM_NOW,
     CMD_QUIT,
     /// 品种：CMD_PET_BASE + 在 PetLibrary::all() 里的下标
     CMD_PET_BASE = 2000,
@@ -134,6 +138,8 @@ struct AppState {
     WinInputEngine* input = nullptr;
     /// CatPhysics 不能拷贝；出了 NaN 要整个换一个新的
     std::unique_ptr<CatPhysics> physics = std::make_unique<CatPhysics>();
+    /// 满屏漫游：侧身小猫、窗口顶积雪、掉下桌的小东西（和 macOS 版 AppDelegate 的漫游部分一样）
+    RoamShell roamShell;
 
     bool isVisible = true;
     bool isDragging = false;
@@ -766,9 +772,18 @@ void computeDefaultOrigin(int w, int h, int& outX, int& outY) {
     outY = work.bottom - h - 12;
 }
 
+/// 小猫所在屏幕的缩放（100% = 1）：macOS 按「点」画，Retina 屏自动放大；Windows 是物理像素，要自己乘上，两边看起来才一样大
+float dpiScale(HWND hwnd) {
+    const UINT dpi = hwnd ? GetDpiForWindow(hwnd) : 0;
+    return dpi > 0 ? static_cast<float>(dpi) / 96.0f : 1.0f;
+}
+
+/// 画布一个点占多少物理像素：设置里的大小 × 屏幕缩放
+float pixelsPerPoint(const AppState& app) { return app.settings.scale * dpiScale(app.hwnd); }
+
 void applyWindowScaleAndPosition(AppState& app, bool anchorBottomCenter, bool persist = true) {
-    int newW = (int)std::round(CatPhysics::canvasSize.width * app.settings.scale);
-    int newH = (int)std::round(CatPhysics::canvasSize.height * app.settings.scale);
+    int newW = (int)std::round(CatPhysics::canvasSize.width * pixelsPerPoint(app));
+    int newH = (int)std::round(CatPhysics::canvasSize.height * pixelsPerPoint(app));
 
     int x = app.settings.posX;
     int y = app.settings.posY;
@@ -998,6 +1013,10 @@ void showContextMenu(AppState& app, POINT screenPt) {
         item(cat.idleAnimations, CMD_IDLE_ANIMATIONS, L"😺 闲着时的小动作（伸懒腰、洗脸…）");
         item(cat.cursorPlay, CMD_CURSOR_PLAY, L"🐾 盯着鼠标、伸爪拍");
         item(cat.holidayDecor, CMD_HOLIDAY_DECOR, L"🎄 节日装扮（12 月圣诞帽、小雪）");
+        AppendMenuW(lifeMenu, MF_SEPARATOR, 0, nullptr);
+        item(cat.roaming, CMD_ROAMING, L"🏃 闲着时跳下座位满屏溜达");
+        item(cat.knockThings, CMD_KNOCK_THINGS, L"🖊 把窗口顶上的小东西推下去");
+        AppendMenuW(lifeMenu, MF_STRING, CMD_ROAM_NOW, L"🐾 现在去溜达一圈");
         AppendMenuW(menu, MF_POPUP, (UINT_PTR)lifeMenu, L"生活与小动作");
     }
 
@@ -1116,6 +1135,9 @@ void showContextMenu(AppState& app, POINT screenPt) {
             break;
         case CMD_IDLE_ANIMATIONS: CatSettings::shared().setIdleAnimations(!CatSettings::shared().idleAnimations); break;
         case CMD_CURSOR_PLAY: CatSettings::shared().setCursorPlay(!CatSettings::shared().cursorPlay); break;
+        case CMD_ROAMING: CatSettings::shared().setRoaming(!CatSettings::shared().roaming); break;
+        case CMD_KNOCK_THINGS: CatSettings::shared().setKnockThings(!CatSettings::shared().knockThings); break;
+        case CMD_ROAM_NOW: app.roamShell.goOutNow(); break;
         case CMD_TOGGLE_FOOT:
             app.settings.footEasterEgg = !app.settings.footEasterEgg;
             app.settings.saveToRegistry();
@@ -1243,7 +1265,10 @@ bool physicsLooksSane(const CatPhysics& p) {
 }
 
 void tickAndRender(AppState& app) {
-    if (!app.isVisible || !app.hwnd) return;
+    if (!app.isVisible || !app.hwnd) {
+        app.roamShell.hideAll();
+        return;
+    }
 
     double now = nowSeconds();
     app.lastRenderTime = now;
@@ -1276,6 +1301,7 @@ void tickAndRender(AppState& app) {
         lifeTick(app);
     }
     app.physics->step(dt, toMacScreen(wr));
+    app.roamShell.update(dt, now, *app.physics, toMacScreen(wr), pixelsPerPoint(app), app.isVisible);
     if (!physicsLooksSane(*app.physics)) {
         // A single non-finite value would otherwise make every later frame draw nothing (the cat
         // "vanishes" until restart). Rebuild the pose but keep the session statistics.
@@ -1397,6 +1423,14 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 recoverAfterSystemEvent(*app);
             }
             return TRUE;
+
+        case WM_DPICHANGED:
+            // 拖到缩放不一样的屏幕上、或者改了系统缩放：按新的 DPI 重新算窗口大小（底边中点不动）
+            if (app && hwnd == app->hwnd) {
+                applyWindowScaleAndPosition(*app, true);
+                app->destroyBuffer();
+            }
+            return 0;
 
         case WM_DISPLAYCHANGE:
             // Fullscreen games often switch resolution; the cat could end up off-screen or with a

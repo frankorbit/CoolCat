@@ -17,7 +17,7 @@ black-petted coat=classicBlack eye=neonChartreuse petHeadIntensity=0.8 earFold=0
 black-sleepy coat=classicBlack eye=neonChartreuse sleepiness=1 earFold=0.25
 black-headphones coat=classicBlack eye=neonChartreuse headphonesOn=1 headTilt=0.1 mouthOpen=0.4
 black-nightcap coat=classicBlack eye=neonChartreuse nightCap=1 bodySquash=0.9 hindFootActive=1
-black-legends coat=classicBlack eye=neonChartreuse keyboard=classicMilk legends=1 allow=2500
+black-legends coat=classicBlack eye=neonChartreuse keyboard=classicMilk legends=1 allow=300
 siamese-idle coat=siamese eye=siameseBlue
 siamese-turn coat=siamese eye=siameseBlue headYaw=-0.8 headPitch=-0.3 headTilt=-0.08 petBodyIntensity=0.8
 shorthair-idle coat=shorthair eye=referenceHazel

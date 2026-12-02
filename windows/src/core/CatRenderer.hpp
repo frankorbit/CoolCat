@@ -28,6 +28,11 @@
 #include "PetSpec.hpp"
 #include "Platform.hpp"
 #include "VisitProtocol.hpp"
+// 侧身小猫（CatRendererWalker.inc）的成员声明要用到的类型：class CatRenderer 之前就得看得见
+#include "CatRoam.hpp"
+#include "FightArt.hpp"
+#include "Trinkets.hpp"
+#include "VisitFight.hpp"
 
 namespace coolcat {
 
@@ -188,6 +193,7 @@ public:
     enum class HeadphoneLayer;
 
 #include "CatRendererExtensions.inc"
+#include "CatRendererWalker.inc"
 
     static bool patterned(CatCoatTheme coat) {
         return coat == CatCoatTheme::shorthair || coat == CatCoatTheme::orangeWhite;
@@ -2889,3 +2895,7 @@ private:
 #include "CatAccessories.hpp"
 #include "CatProps.hpp"
 #include "HolidayArt.hpp"
+#include "CatWalker.hpp"
+#include "CatWalkerKick.hpp"
+#include "CatWalkerInjuries.hpp"
+#include "TrinketArt.hpp"

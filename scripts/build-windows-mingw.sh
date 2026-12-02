@@ -9,5 +9,5 @@ command -v x86_64-w64-mingw32-g++ >/dev/null || { echo "[ERROR] 没找到 mingw-
 x86_64-w64-mingw32-g++ -std=c++17 -O2 -mwindows -municode -DUNICODE -D_UNICODE \
     -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00 -static -Wall \
     "$ROOT/windows/src/main.cpp" -o "$OUT" \
-    -luser32 -lgdi32 -lgdiplus -lshell32 -ladvapi32 -lwinhttp -lwtsapi32
+    -luser32 -lgdi32 -lgdiplus -lshell32 -ladvapi32 -lwinhttp -lwtsapi32 -ldwmapi
 echo "==> $OUT"

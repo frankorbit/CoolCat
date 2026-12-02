@@ -23,7 +23,8 @@ public:
         CGFloat ascent = 0, descent = 0, leading = 0;
         const double width = CTLineGetTypographicBounds(line, &ascent, &descent, &leading);
         CFRelease(line);
-        return {static_cast<float>(width), static_cast<float>(ascent + descent + leading)};
+        // NSAttributedString.size() 的高度是向上取整的行高：照着取整，渲染器里按文字高度排版的东西才对得上
+        return {static_cast<float>(width), static_cast<float>(std::ceil(ascent + descent + leading))};
     }
 
 protected:

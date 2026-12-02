@@ -1,6 +1,7 @@
 // tests/windows-core：Windows 版公共层（windows/src/core）在 Mac 上的测试。
 // 画布部分：同一张图一边直接调 CoreGraphics，一边经过 C++ 画布（CGCanvas 后端）画，逐像素比，确认画布语义和 CG 一致。
-// 用法：tests/windows-core/check <输出目录>（不一致时把两张图存下来对比）
+// 用法：tests/windows-core/check <输出目录> [scenarios.txt Swift参考图目录 [walker-scenarios.txt]]（不一致时把两张图存下来对比）
+#include <algorithm>
 #include <cstdio>
 #include <functional>
 #include <string>
@@ -331,18 +332,18 @@ void runCanvasScenes() {
 constexpr int kCellW = 360;
 constexpr int kCellH = 320;
 
-CGContextRef makeCell() {
+CGContextRef makeCell(int cellW = kCellW, int cellH = kCellH) {
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-    CGContextRef ctx = CGBitmapContextCreate(nullptr, kCellW * kScale, kCellH * kScale, 8, 0, space,
+    CGContextRef ctx = CGBitmapContextCreate(nullptr, cellW * kScale, cellH * kScale, 8, 0, space,
                                              kCGImageAlphaPremultipliedLast);
     CGColorSpaceRelease(space);
-    CGContextTranslateCTM(ctx, 0, kCellH * kScale);
+    CGContextTranslateCTM(ctx, 0, cellH * kScale);
     CGContextScaleCTM(ctx, kScale, -kScale);
     return ctx;
 }
 
 /// 读 Swift 画好的 PNG 到同样格式的位图里
-CGContextRef loadPNG(const std::string& path) {
+CGContextRef loadPNG(const std::string& path, int cellW = kCellW, int cellH = kCellH) {
     CFURLRef url = CFURLCreateFromFileSystemRepresentation(nullptr, reinterpret_cast<const UInt8*>(path.c_str()),
                                                            static_cast<CFIndex>(path.size()), false);
     CGImageSourceRef source = CGImageSourceCreateWithURL(url, nullptr);
@@ -352,23 +353,23 @@ CGContextRef loadPNG(const std::string& path) {
     CFRelease(source);
     if (!image) return nullptr;
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-    CGContextRef ctx = CGBitmapContextCreate(nullptr, kCellW * kScale, kCellH * kScale, 8, 0, space,
+    CGContextRef ctx = CGBitmapContextCreate(nullptr, cellW * kScale, cellH * kScale, 8, 0, space,
                                              kCGImageAlphaPremultipliedLast);
     CGColorSpaceRelease(space);
-    CGContextDrawImage(ctx, CGRectMake(0, 0, kCellW * kScale, kCellH * kScale), image);
+    CGContextDrawImage(ctx, CGRectMake(0, 0, cellW * kScale, cellH * kScale), image);
     CGImageRelease(image);
     return ctx;
 }
 
-int diffCells(CGContextRef a, CGContextRef b, int tolerance, int* maxDiff) {
+int diffCells(CGContextRef a, CGContextRef b, int tolerance, int* maxDiff, int cellW = kCellW, int cellH = kCellH) {
     const auto* pa = static_cast<const uint8_t*>(CGBitmapContextGetData(a));
     const auto* pb = static_cast<const uint8_t*>(CGBitmapContextGetData(b));
     const size_t rowA = CGBitmapContextGetBytesPerRow(a);
     const size_t rowB = CGBitmapContextGetBytesPerRow(b);
     int count = 0;
     *maxDiff = 0;
-    for (int y = 0; y < kCellH * kScale; ++y) {
-        for (int x = 0; x < kCellW * kScale; ++x) {
+    for (int y = 0; y < cellH * kScale; ++y) {
+        for (int x = 0; x < cellW * kScale; ++x) {
             int worst = 0;
             for (int c = 0; c < 4; ++c) {
                 worst = std::max(worst, std::abs(int(pa[y * rowA + x * 4 + c]) - int(pb[y * rowB + x * 4 + c])));
@@ -531,12 +532,176 @@ void runRendererScenes(const std::string& scenariosPath, const std::string& swif
     }
 }
 
+// MARK: - 满屏溜达的侧身小猫：CatRenderer::drawWalker 和 Swift 版逐像素比
+
+/// 侧身小猫的画布（CatRenderer.walkerCanvas）
+constexpr int kWalkerW = static_cast<int>(CatRenderer::walkerCanvas.width);
+constexpr int kWalkerH = static_cast<int>(CatRenderer::walkerCanvas.height);
+
+/// 按 walker-scenarios.txt 的一行设置好设置和 WalkerPose
+bool applyWalkerScenario(const std::vector<std::pair<std::string, std::string>>& pairs,
+                         CatRenderer::WalkerPose& pose) {
+    CatSettings& settings = CatSettings::shared();
+    settings.coatTheme = CatCoatTheme::classicBlack;
+    settings.eyeTheme = EyeColorTheme::neonChartreuse;
+    settings.accessory = CatAccessory::none;
+    PetLibrary::shared().select(static_cast<const PetSpec*>(nullptr));
+    const std::map<std::string, RoamPose> poses = {
+        {"stand", RoamPose::stand},       {"walk", RoamPose::walk},       {"run", RoamPose::run},
+        {"crouch", RoamPose::crouch},     {"air", RoamPose::air},         {"land", RoamPose::land},
+        {"sit", RoamPose::sit},           {"peek", RoamPose::peek},       {"stalk", RoamPose::stalk},
+        {"wiggle", RoamPose::wiggle},     {"climb", RoamPose::climb},     {"sign", RoamPose::sign},
+        {"curl", RoamPose::curl},         {"pawShake", RoamPose::pawShake}, {"bodyShake", RoamPose::bodyShake},
+        {"knockTap", RoamPose::knockTap}, {"kick", RoamPose::kick}};
+    const std::map<std::string, RoamEdge> edges = {
+        {"left", RoamEdge::left}, {"right", RoamEdge::right}, {"bottom", RoamEdge::bottom}};
+    const std::map<std::string, Trinket> trinkets = {
+        {"pen", Trinket::pen},         {"eraser", Trinket::eraser},   {"bottleCap", Trinket::bottleCap},
+        {"paperBall", Trinket::paperBall}, {"hairTie", Trinket::hairTie}, {"letter", Trinket::letter}};
+    using Pose = CatRenderer::WalkerPose;
+    const std::map<std::string, float Pose::*> numbers = {
+        {"phase", &Pose::phase},       {"facing", &Pose::facing},   {"air", &Pose::air},
+        {"time", &Pose::time},         {"peekReveal", &Pose::peekReveal}, {"sink", &Pose::sink},
+        {"curl", &Pose::curl},         {"shake", &Pose::shake},     {"pawSnow", &Pose::pawSnow},
+        {"tap", &Pose::tap},           {"kickTime", &Pose::kickTime}, {"kickAngle", &Pose::kickAngle},
+        {"petting", &Pose::petting}};
+    const std::map<std::string, std::optional<float> Pose::*> optionals = {
+        {"runBlend", &Pose::runBlend},   {"moveBlend", &Pose::moveBlend}, {"crouchProgress", &Pose::crouchProgress},
+        {"landProgress", &Pose::landProgress}, {"turnScale", &Pose::turnScale}, {"focusLeft", &Pose::focusLeft},
+        {"feedAge", &Pose::feedAge},     {"musicBeat", &Pose::musicBeat}};
+    const std::map<std::string, bool Pose::*> flags = {
+        {"blink", &Pose::blink},       {"asleep", &Pose::asleep},     {"hunting", &Pose::hunting},
+        {"santaHat", &Pose::santaHat}, {"skidding", &Pose::skidding}, {"musicNotes", &Pose::musicNotes},
+        {"headphones", &Pose::headphones}};
+    auto split = [](const std::string& text, char separator) {
+        std::vector<std::string> parts;
+        std::string part;
+        std::istringstream stream(text);
+        while (std::getline(stream, part, separator)) parts.push_back(part);
+        return parts;
+    };
+    for (const auto& [key, value] : pairs) {
+        const float number = static_cast<float>(std::atof(value.c_str()));
+        if (key == "coat") {
+            settings.coatTheme = caseNamed<CatCoatTheme>(value, {{"classicBlack", CatCoatTheme::classicBlack},
+                                                                 {"siamese", CatCoatTheme::siamese},
+                                                                 {"shorthair", CatCoatTheme::shorthair},
+                                                                 {"orangeWhite", CatCoatTheme::orangeWhite}})
+                                     .value_or(CatCoatTheme::classicBlack);
+        } else if (key == "eye") {
+            settings.eyeTheme = caseNamed<EyeColorTheme>(value, {{"neonChartreuse", EyeColorTheme::neonChartreuse},
+                                                                 {"siameseBlue", EyeColorTheme::siameseBlue},
+                                                                 {"warmAmber", EyeColorTheme::warmAmber},
+                                                                 {"iceCyan", EyeColorTheme::iceCyan},
+                                                                 {"softAmber", EyeColorTheme::softAmber},
+                                                                 {"referenceHazel", EyeColorTheme::referenceHazel}})
+                                    .value_or(EyeColorTheme::neonChartreuse);
+        } else if (key == "accessory") {
+            settings.accessory = caseNamed<CatAccessory>(value, {{"none", CatAccessory::none},
+                                                                 {"bell", CatAccessory::bell},
+                                                                 {"scarf", CatAccessory::scarf},
+                                                                 {"bow", CatAccessory::bow},
+                                                                 {"shades", CatAccessory::shades}})
+                                     .value_or(CatAccessory::none);
+        } else if (key == "allow") {
+            // 只影响比较的宽松程度，在 runWalkerScenes 里读
+        } else if (key == "pet") {
+            std::optional<PetSpec> pet = PetLibrary::shared().pet(value);
+            if (!pet) return false;
+            PetLibrary::shared().select(pet);
+        } else if (key == "pose") {
+            auto it = poses.find(value);
+            if (it == poses.end()) return false;
+            pose.pose = it->second;
+        } else if (key == "peekEdge") {
+            auto it = edges.find(value);
+            if (it == edges.end()) return false;
+            pose.peekEdge = it->second;
+        } else if (key == "trinket") {
+            auto it = trinkets.find(value);
+            if (it == trinkets.end()) return false;
+            pose.trinket = it->second;
+        } else if (key == "injuries") {
+            for (const std::string& raw : split(value, ',')) {
+                if (std::optional<FightInjury> injury = FightInjuryFromRaw(raw)) pose.injuries.insert(*injury);
+            }
+        } else if (key == "sign") {
+            for (std::string line : split(value, '|')) {
+                std::replace(line.begin(), line.end(), '_', ' ');
+                pose.signLines.push_back(line);
+            }
+        } else if (auto it = numbers.find(key); it != numbers.end()) {
+            pose.*(it->second) = number;
+        } else if (auto it2 = optionals.find(key); it2 != optionals.end()) {
+            pose.*(it2->second) = number;
+        } else if (auto it3 = flags.find(key); it3 != flags.end()) {
+            pose.*(it3->second) = value == "1";
+        } else {
+            std::printf("未知的 key：%s\n", key.c_str());
+            return false;
+        }
+    }
+    return true;
+}
+
+/// 每个场景：C++ 的 drawWalker 画一遍，和 swiftDir/walker 里同名的 PNG 比（容差同桌面猫）
+void runWalkerScenes(const std::string& scenariosPath, const std::string& swiftDir) {
+    std::ifstream in(scenariosPath);
+    std::string line;
+    while (std::getline(in, line)) {
+        if (line.empty() || line[0] == '#') continue;
+        std::istringstream words(line);
+        std::string name;
+        words >> name;
+        std::vector<std::pair<std::string, std::string>> pairs;
+        std::string word;
+        while (words >> word) {
+            const size_t eq = word.find('=');
+            if (eq != std::string::npos) pairs.emplace_back(word.substr(0, eq), word.substr(eq + 1));
+        }
+        CatRenderer::WalkerPose pose;
+        if (!applyWalkerScenario(pairs, pose)) {
+            std::printf("FAIL walker/%s（场景设不上）\n", name.c_str());
+            ++failures;
+            continue;
+        }
+        CGContextRef mine = makeCell(kWalkerW, kWalkerH);
+        {
+            CGCanvas canvas(mine);
+            CatRenderer::drawWalker(canvas, pose);
+        }
+        CGContextRef swift = loadPNG(swiftDir + "/walker/" + name + ".png", kWalkerW, kWalkerH);
+        if (!swift) {
+            std::printf("FAIL walker/%s（没有 Swift 参考图）\n", name.c_str());
+            ++failures;
+            CGContextRelease(mine);
+            continue;
+        }
+        int maxDiff = 0;
+        const int bad = diffCells(mine, swift, 24, &maxDiff, kWalkerW, kWalkerH);
+        int allowed = kWalkerW * kWalkerH * kScale * kScale / 2000;  // 0.05%
+        for (const auto& [key, value] : pairs) {
+            if (key == "allow") allowed = std::atoi(value.c_str());
+        }
+        const bool ok = bad <= allowed;
+        std::printf("%s walker/%s (%d px off, max diff %d)\n", ok ? "PASS" : "FAIL", name.c_str(), bad, maxDiff);
+        if (!ok) {
+            ++failures;
+            savePNGCell(mine, "walker-" + name + "-cpp.png");
+            savePNGCell(swift, "walker-" + name + "-swift.png");
+        }
+        CGContextRelease(mine);
+        CGContextRelease(swift);
+    }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     if (argc > 1) outDir = argv[1];
     runCanvasScenes();
     if (argc > 3) runRendererScenes(argv[2], argv[3]);
+    if (argc > 4) runWalkerScenes(argv[4], argv[3]);
     std::printf(failures == 0 ? "ALL PASS\n" : "%d FAILED\n", failures);
     return failures == 0 ? 0 : 1;
 }
