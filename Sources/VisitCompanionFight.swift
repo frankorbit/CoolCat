@@ -105,6 +105,7 @@ extension VisitCompanion {
         fight = nil
         fightRequest = nil
         fightCloud?.orderOut(nil)
+        fightCloud = nil
     }
 
     // MARK: Looks
