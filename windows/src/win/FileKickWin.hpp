@@ -7,8 +7,12 @@
 //     PostDeleteItem 给出每个文件在回收站里的位置（$Rxxxxx），按 Esc 取消时就从那里搬回原处（顺手删掉配对的 $Ixxxxx）
 //   · 图标：IShellItemImageFactory（缩略图缓存里有就用缩略图，否则用类型图标）→ GDI+ Bitmap → CanvasImage
 //     （和 VisitLetterImage 一样：handle 里握着 std::shared_ptr<Gdiplus::Bitmap>）
-//   · 右键菜单不做（macOS 是 Finder 服务）：「发送到」里放一个「CoolCat 小猫踢飞.lnk」，
-//     运行 `CoolCat.exe --kick-file <路径>…`；小猫在跑时 RelayCommandLine 用 WM_COPYDATA 交给它，没在跑就启动后再踢
+//   · 右键菜单（macOS 的 Finder 服务「CoolCat 小猫踢飞（移到废纸篓）」）：HKCU\Software\Classes\AllFilesystemObjects\shell
+//     下注册一个经典动词，运行 `CoolCat.exe --kick-file "<路径>"`。Win10 直接出现在右键菜单里；Win11 的新菜单只收
+//     带包身份（MSIX）的 IExplorerCommand，经典动词在「显示更多选项」（Shift+右键直接是旧菜单）里。
+//     多选时资源管理器每个文件起一个进程：小猫在跑时 RelayCommandLine 用 WM_COPYDATA 交给它，main 攒一小会儿一起踢；
+//     没在跑就由第一个进程启动、其余的等它起来再转交
+//   · 「发送到」里也能放一个「CoolCat 小猫踢飞.lnk」（设置里开关），一次把选中的文件都拼在参数后面
 //   · 后台线程：移进回收站放到后台线程（网络盘可能要一会儿），做完了把回调放进 MainThreadQueue，
 //     main 的渲染定时器每帧 drain() 一次
 //
@@ -459,6 +463,58 @@ struct FileKickWin {
         return env;
     }
 
+    // MARK: 右键菜单
+
+    /// 右键菜单项的注册表位置（只装在当前用户下，不用管理员）
+    static constexpr const wchar_t* contextMenuKey = L"Software\\Classes\\AllFilesystemObjects\\shell\\CoolCat.KickFile";
+    /// 和 macOS Finder 服务的菜单名一样，只把「废纸篓」换成「回收站」
+    static constexpr const wchar_t* contextMenuTitle = L"CoolCat 小猫踢飞（移到回收站）";
+    /// 右键菜单项开没开（Windows 专有的偏好，没设过算开）
+    static constexpr const char* contextMenuEnabledKey = "CoolCat.FileKick.ContextMenu";
+
+    static bool isContextMenuInstalled() {
+        HKEY key = nullptr;
+        if (RegOpenKeyExW(HKEY_CURRENT_USER, contextMenuKey, 0, KEY_READ, &key) != ERROR_SUCCESS) return false;
+        RegCloseKey(key);
+        return true;
+    }
+
+    /// 装上（或把 exe 路径改成现在的）：MUIVerb 是菜单名，Icon 用小猫图标，
+    /// MultiSelectModel=Player 让多选超过 15 个时菜单项也在（每个文件起一个进程，main 那边攒着一起踢）
+    static bool installContextMenu() {
+        const std::wstring exe = relaywin_detail::modulePath();
+        if (exe.empty()) return false;
+        const std::wstring icon = L"\"" + exe + L"\",0";
+        const std::wstring command =
+            L"\"" + exe + L"\" " + std::wstring(RelayCommandLine::kickFileArgument) + L" \"%1\"";
+        // 已经是这个 exe 就不动：每次启动都写一遍、发 SHCNE_ASSOCCHANGED 会让桌面图标刷一下
+        if (readCommand() == command) return true;
+        HKEY verb = nullptr;
+        if (RegCreateKeyExW(HKEY_CURRENT_USER, contextMenuKey, 0, nullptr, 0, KEY_WRITE, nullptr, &verb, nullptr) !=
+            ERROR_SUCCESS) {
+            return false;
+        }
+        bool ok = setString(verb, L"MUIVerb", contextMenuTitle) && setString(verb, L"Icon", icon) &&
+                  setString(verb, L"MultiSelectModel", L"Player");
+        HKEY cmd = nullptr;
+        if (ok && RegCreateKeyExW(verb, L"command", 0, nullptr, 0, KEY_WRITE, nullptr, &cmd, nullptr) == ERROR_SUCCESS) {
+            ok = setString(cmd, nullptr, command);
+            RegCloseKey(cmd);
+        } else {
+            ok = false;
+        }
+        RegCloseKey(verb);
+        // 让资源管理器重新读右键菜单（不然要等它自己刷新）
+        if (ok) SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
+        return ok;
+    }
+
+    static bool removeContextMenu() {
+        const LSTATUS status = RegDeleteTreeW(HKEY_CURRENT_USER, contextMenuKey);
+        if (status == ERROR_SUCCESS) SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
+        return status == ERROR_SUCCESS || status == ERROR_FILE_NOT_FOUND;
+    }
+
     // MARK: 「发送到」快捷方式
 
     static std::wstring sendToShortcutPath() {
@@ -497,6 +553,24 @@ struct FileKickWin {
     }
 
 private:
+    /// 右键菜单项现在登记的命令行（没装时空串）
+    static std::wstring readCommand() {
+        const std::wstring path = std::wstring(contextMenuKey) + L"\\command";
+        wchar_t buffer[2048] = {};
+        DWORD size = sizeof(buffer) - sizeof(wchar_t);
+        if (RegGetValueW(HKEY_CURRENT_USER, path.c_str(), nullptr, RRF_RT_REG_SZ, nullptr, buffer, &size) !=
+            ERROR_SUCCESS) {
+            return {};
+        }
+        return buffer;
+    }
+
+    /// name 为空：写默认值
+    static bool setString(HKEY key, const wchar_t* name, const std::wstring& value) {
+        return RegSetValueExW(key, name, 0, REG_SZ, reinterpret_cast<const BYTE*>(value.c_str()),
+                              static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS;
+    }
+
     /// IFileOperation 的进度回调：只关心每个文件删完后在回收站里的位置
     class ProgressSink final : public IFileOperationProgressSink {
     public:

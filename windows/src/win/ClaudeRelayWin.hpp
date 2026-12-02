@@ -299,6 +299,34 @@ struct RelayCommandLine {
     };
 
     static constexpr const wchar_t* kickFileArgument = L"--kick-file";
+    /// 小猫进程的单实例锁（main 里建）：有它说明小猫在跑或正在起来
+    static constexpr const wchar_t* singleInstanceMutexName = L"Local\\CoolCatDesktopPetSingleInstance";
+
+    /// 把要踢的文件交给在跑的小猫；它还在起来（右键多选时别的进程刚把它拉起来）就最多等 waitSeconds 秒
+    static bool relayKickFiles(const std::vector<std::string>& paths, double waitSeconds) {
+        for (int waited = 0; !RelaySender::findRunningCat(); waited += 100) {
+            if (waited >= static_cast<int>(waitSeconds * 1000)) return false;
+            Sleep(100);
+        }
+        Json message = Json::object();
+        Json list = Json::array();
+        for (const std::string& p : paths) list.append(p);
+        message.set("paths", list);
+        POINT cursor{};
+        if (GetCursorPos(&cursor)) {
+            // 和 WinInputEngine 的 toMacScreen 一样：主屏左下角为原点、y 向上
+            const float primaryHeight = static_cast<float>(GetSystemMetrics(SM_CYSCREEN));
+            Json point = Json::array();
+            point.append(static_cast<double>(cursor.x));
+            point.append(static_cast<double>(primaryHeight - static_cast<float>(cursor.y)));
+            message.set("point", point);
+        }
+        // 让小猫进程能把自己的气泡 / 窗口带到前台
+        DWORD pid = 0;
+        GetWindowThreadProcessId(RelaySender::findRunningCat(), &pid);
+        if (pid) AllowSetForegroundWindow(pid);
+        return RelaySender::send(RelayMessageKind::kickFiles, message.dump().value_or("{}"));
+    }
 
     static Outcome dispatch(const std::vector<std::wstring>& args) {
         using relaywin_detail::narrow;
@@ -348,30 +376,21 @@ struct RelayCommandLine {
             return outcome;
         }
 
-        // 资源管理器「发送到」：CoolCat.exe --kick-file <路径1> <路径2> …（发送到会把选中的文件都拼在后面）
+        // 资源管理器右键「CoolCat 小猫踢飞」（每个文件一个进程）/「发送到」（选中的文件都拼在后面）：
+        // CoolCat.exe --kick-file <路径1> <路径2> …
         if (const size_t index = has(narrow(kickFileArgument)); index != 0) {
             std::vector<std::string> paths;
             for (size_t i = index + 1; i < args.size(); ++i) paths.push_back(narrow(args[i]));
-            if (RelaySender::findRunningCat()) {
-                Json message = Json::object();
-                Json list = Json::array();
-                for (const std::string& p : paths) list.append(p);
-                message.set("paths", list);
-                POINT cursor{};
-                if (GetCursorPos(&cursor)) {
-                    // 和 WinInputEngine 的 toMacScreen 一样：主屏左下角为原点、y 向上
-                    const float primaryHeight = static_cast<float>(GetSystemMetrics(SM_CYSCREEN));
-                    Json point = Json::array();
-                    point.append(static_cast<double>(cursor.x));
-                    point.append(static_cast<double>(primaryHeight - static_cast<float>(cursor.y)));
-                    message.set("point", point);
+            // 小猫在跑，或者单实例锁已经有人拿着（正在起来）：交给它；不然自己照常启动，起来后再踢
+            bool starting = false;
+            if (!RelaySender::findRunningCat()) {
+                if (HANDLE lock = OpenMutexW(SYNCHRONIZE, FALSE, singleInstanceMutexName)) {
+                    starting = true;
+                    CloseHandle(lock);
                 }
-                // 让小猫进程能把自己的气泡 / 窗口带到前台
-                DWORD pid = 0;
-                GetWindowThreadProcessId(RelaySender::findRunningCat(), &pid);
-                if (pid) AllowSetForegroundWindow(pid);
-                (void)RelaySender::send(RelayMessageKind::kickFiles, message.dump().value_or("{}"));
-                outcome.exitCode = 0;
+            }
+            if (RelaySender::findRunningCat() || starting) {
+                outcome.exitCode = relayKickFiles(paths, 15) ? 0 : 1;
                 return outcome;
             }
             outcome.pendingKickFiles = paths;

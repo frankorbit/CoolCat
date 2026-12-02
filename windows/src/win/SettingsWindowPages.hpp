@@ -418,7 +418,7 @@ inline PageSpec generalPage(SettingsContext& ctx) {
     status.rows.push_back(infoRow("version", "版本", "CoolCat v" + host.appVersion()));
     page.sections.push_back(std::move(status));
 
-    // Windows 才有的：管理员身份、「发送到」、全局快捷键
+    // Windows 才有的：管理员身份、右键菜单、「发送到」、全局快捷键
     Section windows = section("Windows");
     if (host.isElevated()) {
         windows.rows.push_back(infoRow("admin", "管理员身份", "✓ 已以管理员身份运行", Tone::green,
@@ -430,6 +430,15 @@ inline PageSpec generalPage(SettingsContext& ctx) {
     }
     windows.rows.push_back(toggleRow("runAsAdmin", "每次启动都以管理员身份运行", "开机自启时也会弹 UAC 确认",
                                      host.runAsAdmin(), [&host](bool on) { host.setRunAsAdmin(on); }));
+    windows.rows.push_back(toggleRow(
+        "contextMenu", "右键菜单里放「CoolCat 小猫踢飞」",
+        "资源管理器里右键文件就有（Windows 11 在「显示更多选项」里，或者 Shift+右键）：小猫跑过去一脚把它踢进回收站（能还原）",
+        FileKickWin::isContextMenuInstalled(), [&ctx](bool on) {
+            Defaults::standard().setBool(FileKickWin::contextMenuEnabledKey, on);
+            const bool ok = on ? FileKickWin::installContextMenu() : FileKickWin::removeContextMenu();
+            if (!ok) showMessage(ctx.owner, "CoolCat", on ? "没能把「CoolCat 小猫踢飞」加进右键菜单。" : "没能从右键菜单里拿掉「CoolCat 小猫踢飞」。",
+                                 MB_ICONWARNING);
+        }));
     windows.rows.push_back(toggleRow(
         "sendTo", "右键「发送到」里放「CoolCat 小猫踢飞」",
         "资源管理器里右键文件 → 发送到 →「CoolCat 小猫踢飞」：小猫跑过去一脚把它踢进回收站（能还原）",

@@ -169,6 +169,9 @@ struct AppState {
     std::unique_ptr<FocusCompanion> focus;
     /// 踢飞文件：图标是 GDI+ 位图，GdiplusShutdown 之前放掉
     std::unique_ptr<FileKickCompanion> fileKick;
+    /// 右键 /「发送到」送来的文件攒一小会儿再一起踢（queueKickFiles）
+    std::vector<std::string> kickBatch;
+    double kickBatchDue = 0;
     /// %APPDATA%\CoolCat\state.json：给 `CoolCat.exe ctl state` 和 AI agent 读
     CatStatePublisher statePublisher;
     double lastStateCheck = 0.0;
@@ -1561,6 +1564,21 @@ void setupFocus(AppState& app) {
 
 // MARK: 踢飞文件
 
+/// 右键菜单项开没开（Windows 专有的偏好，默认开）
+bool contextMenuKickEnabled() {
+    return Defaults::standard().boolean(FileKickWin::contextMenuEnabledKey).value_or(true);
+}
+
+/// 要踢的文件先攒着，delay 秒内没有新的再一起踢：右键多选时资源管理器每个文件起一个进程，一个一个进来
+void queueKickFiles(AppState& app, const std::vector<std::string>& paths, double delay) {
+    for (const std::string& path : paths) {
+        if (std::find(app.kickBatch.begin(), app.kickBatch.end(), path) == app.kickBatch.end()) {
+            app.kickBatch.push_back(path);
+        }
+    }
+    app.kickBatchDue = std::max(app.kickBatchDue, nowSeconds() + delay);
+}
+
 void setupFileKick(AppState& app, const std::vector<std::string>& pendingKickFiles) {
     FileKickCompanion& fileKick = *app.fileKick;
     fileKick.onNotice = [&app](const std::string& text) { app.physics->showNotice(text); };
@@ -1568,11 +1586,13 @@ void setupFileKick(AppState& app, const std::vector<std::string>& pendingKickFil
     FileKickWin::install(fileKick);
     // 「发送到」快捷方式装过：exe 挪了位置时顺手改成现在的路径（和 hook 的 repairIfOutdated 一个意思）
     if (FileKickWin::isSendToShortcutInstalled()) FileKickWin::installSendToShortcut();
-    // 小猫没在跑时从「发送到」启动的：起来、溜达的世界建好以后再踢（macOS 的 `--kick-file` 也是等 2 秒）
-    if (!pendingKickFiles.empty()) {
-        runAfter(app, 2, [&app, pendingKickFiles] { FileKickWin::kickSentFiles(*app.fileKick, pendingKickFiles); });
-    }
+    // 右键菜单「CoolCat 小猫踢飞」默认装上（macOS 的 Finder 服务装好 App 就有）；每次启动顺手修 exe 路径
+    if (contextMenuKickEnabled()) FileKickWin::installContextMenu();
+    // 小猫没在跑时从右键 /「发送到」启动的：起来、溜达的世界建好以后再踢（macOS 的 `--kick-file` 也是等 2 秒）；
+    // 同一批里别的文件经中继进来会并进同一脚
+    if (!pendingKickFiles.empty()) queueKickFiles(app, pendingKickFiles, 2);
 }
+
 
 /// 菜单「踢资源管理器里选中的文件」：点托盘 / 小猫时前台被换走了，先把你刚才那扇资源管理器（或桌面）放回前台再取选中项
 void kickExplorerSelectionFromMenu(AppState& app) {
@@ -1588,6 +1608,12 @@ void workHeartbeat(AppState& app) {
     if (!app.focus || !app.fileKick) return;
     MainThreadQueue::shared().drain();
     const double now = nowSeconds();
+    if (!app.kickBatch.empty() && now >= app.kickBatchDue) {
+        const std::vector<std::string> batch = std::move(app.kickBatch);
+        app.kickBatch.clear();
+        app.kickBatchDue = 0;
+        FileKickWin::kickSentFiles(*app.fileKick, batch);
+    }
     if (now >= app.nextFocusTick) {
         app.nextFocusTick = now + 1.0;
         app.focus->tickIfRunning();
@@ -2552,7 +2578,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     const int myVersion = versionToNumber(APP_VERSION);
     const bool forceTakeover = commandLineHasFlag(L"--takeover");   // admin relaunch
     const bool noElevate = commandLineHasFlag(L"--no-elevate");
-    const wchar_t* kMutexName = L"Local\\CoolCatDesktopPetSingleInstance";
+    const wchar_t* kMutexName = RelayCommandLine::singleInstanceMutexName;
 
     // Single-instance guard. Re-launching the SAME version wakes the existing cat (cancels full
     // click-through and pops the menu so users never get stuck). Launching a NEWER version (e.g. a
@@ -2562,6 +2588,11 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     HANDLE hMutex = CreateMutexW(nullptr, FALSE, kMutexName);
     DWORD mutexErr = GetLastError();
     bool alreadyRunning = (hMutex && mutexErr == ERROR_ALREADY_EXISTS) || (!hMutex && mutexErr == ERROR_ACCESS_DENIED);
+    if (alreadyRunning && !relay.pendingKickFiles.empty()) {
+        // 右键多选：几个进程几乎同时启动，别的进程抢到了锁、正在起来：等它起来把文件交过去
+        if (hMutex) CloseHandle(hMutex);
+        return RelayCommandLine::relayKickFiles(relay.pendingKickFiles, 15) ? 0 : 1;
+    }
     if (alreadyRunning) {
         HWND owner = FindWindowW(TRAY_OWNER_CLASS, nullptr);
         if (!owner && forceTakeover) {
@@ -2774,9 +2805,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
             MainThreadQueue::shared().post([&app, json] { handleAgentControlCommand(app, json); });
         };
         receiver.onKickFiles = [&app](const std::vector<std::string>& paths, std::optional<Pt>) {
-            MainThreadQueue::shared().post([&app, paths] {
-                if (app.fileKick) FileKickWin::kickSentFiles(*app.fileKick, paths);
-            });
+            MainThreadQueue::shared().post([&app, paths] { queueKickFiles(app, paths, 0.35); });
         };
         receiver.create(hInst);
     }
