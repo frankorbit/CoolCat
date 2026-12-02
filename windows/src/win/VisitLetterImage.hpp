@@ -18,6 +18,7 @@
 #include <shlwapi.h>
 #include <shobjidl.h>
 #include <shellapi.h>
+#include "TopmostGuard.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -837,11 +838,17 @@ public:
     void orderFront() {
         if (!hwnd_ || !hasContent_) return;
         if (!IsWindowVisible(hwnd_)) ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
-        raise();
+        raiseAboveAll();
     }
 
-    /// 别的置顶窗口（全屏视频、游戏）盖过来时再提上去
+    /// 每帧调：只在被别的程序的窗口（全屏视频、游戏）压住时才提上去。
+    /// 不能每帧无条件提：自家几扇置顶窗口轮流抢最上面，叠在一起时会一闪一闪
     void raise() {
+        if (hwnd_) raiseIfCovered(hwnd_);
+    }
+
+    /// 明确要压在自家别的窗口上面时（全屏信纸弹出后客人猫坐到它前面）：无条件提到最上面
+    void raiseAboveAll() {
         if (hwnd_) SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
 

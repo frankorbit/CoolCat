@@ -6,6 +6,7 @@
 #include <gdiplus.h>
 #include <functional>
 #include "GdiplusCanvas.hpp"
+#include "TopmostGuard.hpp"
 
 namespace coolcat {
 
@@ -49,9 +50,14 @@ public:
         HDC screenDC = GetDC(nullptr);
         UpdateLayeredWindow(hwnd_, screenDC, &dst, &size, memDC_, &src, 0, &blend, ULW_ALPHA);
         ReleaseDC(nullptr, screenDC);
-        if (!IsWindowVisible(hwnd_)) ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
-        // 别的置顶窗口（全屏游戏、视频）盖过来时再提上去
-        SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        if (!IsWindowVisible(hwnd_)) {
+            // 刚出现：放到置顶窗口最上面（垫底的层放到自家猫窗口下面）
+            ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+            placeInZOrder();
+        } else if (coveredByForeignWindow(hwnd_)) {
+            // 之后只在被别的程序的窗口（全屏游戏、视频）压住时才提：每帧都提，自家几只猫叠在一起时会一闪一闪
+            placeInZOrder();
+        }
     }
 
     void hide() {
@@ -59,6 +65,9 @@ public:
     }
 
     bool isVisible() const { return hwnd_ && IsWindowVisible(hwnd_); }
+
+    /// 垫在自家其余窗口下面（积雪、掉下桌的小东西：比猫低一档）
+    void setBelowOwnWindows(bool below) { belowOwnWindows_ = below; }
     HWND handle() const { return hwnd_; }
 
 private:
@@ -115,6 +124,17 @@ private:
         bufH_ = 0;
     }
 
+    void placeInZOrder() {
+        if (belowOwnWindows_) {
+            // 先回到置顶窗口最上面（越过压住它的别的程序），再插到自家猫窗口下面
+            SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            placeBelowOwnWindows(hwnd_);
+        } else {
+            SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+    }
+
+    bool belowOwnWindows_ = false;
     HWND hwnd_ = nullptr;
     HDC memDC_ = nullptr;
     HBITMAP bitmap_ = nullptr;

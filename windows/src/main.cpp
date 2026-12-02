@@ -876,6 +876,8 @@ void applyWindowScaleAndPosition(AppState& app, bool anchorBottomCenter, bool pe
 /// themselves topmost after launching used to bury the cat, which looked like it "vanished").
 void assertTopmost(AppState& app) {
     if (!app.hwnd || !app.isVisible || !app.settings.alwaysOnTop) return;
+    // 只在被别的程序的窗口压住时才提：无条件提会把桌面猫顶到溜达的猫、客人猫上面，叠在一起时一闪一闪
+    if (!coveredByForeignWindow(app.hwnd)) return;
     SetWindowPos(app.hwnd, HWND_TOPMOST, 0, 0, 0, 0,
                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING);
 }

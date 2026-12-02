@@ -531,6 +531,8 @@ private:
             }
         }
         const RECT win = toWindowsRect(area);
+        // 积雪、小东西那一层比猫低一档：垫在自家猫窗口下面
+        desk_.setBelowOwnWindows(true);
         desk_.renderWithGraphics(win, [&](Gdiplus::Graphics& graphics, Canvas& ctx) {
             // 文件图标是 GDI+ 位图：画位图的回调要知道底下这块 Graphics
             visit_win::ImageRenderScope imageScope(graphics);
