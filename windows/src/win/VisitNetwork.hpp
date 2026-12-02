@@ -1234,6 +1234,7 @@ public:
     }
 
     void stop() {
+        reannounceAt_.clear();
         shutdownDiscovery(1.0);
         discovered_.clear();
         peers_.clear();
@@ -1245,9 +1246,16 @@ public:
     /// Windows 的 DNS-SD 没法原地改 TXT：先注销、等系统确认，再用新内容登记（同事那边会短暂看不到你一下）
     void updateAdvertisement(const std::string& name, VisitDoorMode door) {
         if (!listening_ || (name == advertisedName_ && door == advertisedDoor_)) return;
+        const bool doorChanged = door != advertisedDoor_;
         advertisedName_ = name;
         advertisedDoor_ = door;
-        maintainRegistration(visitnet::clockNow());
+        const double now = visitnet::clockNow();
+        // 门变了：过几秒再各登记一遍（只是 rev 变了），每次都会重新组播通告，错过第一次的同事也能改过来
+        if (doorChanged) {
+            reannounceAt_.clear();
+            for (const double delay : VisitService::reannounceDelays) reannounceAt_.push_back(now + delay);
+        }
+        maintainRegistration(now);
     }
 
     /// 连到一位同事（去串门）
@@ -1487,6 +1495,11 @@ private:
 
     void maintainRegistration(double now) {
         if (!listening_) return;
+        // 到了补登记的时候：当成要重新登记（正在登记 / 注销中的，等它好了再换）
+        while (!reannounceAt_.empty() && now >= reannounceAt_.front()) {
+            reannounceAt_.erase(reannounceAt_.begin());
+            reregisterRequested_ = true;
+        }
         if (reg_ && reg_->state == visitnet::RegisterOp::State::registered &&
             (reg_->name != advertisedName_ || reg_->door != advertisedDoor_ || reregisterRequested_)) {
             reregisterRequested_ = false;
@@ -1514,6 +1527,7 @@ private:
             {VisitService::versionKey, std::to_string(VisitService::protocolVersion)},
             {VisitService::closedKey, isShut(advertisedDoor_) ? "1" : "0"},
             {VisitService::antisocialKey, advertisedDoor_ == VisitDoorMode::antisocial ? "1" : "0"},
+            {VisitService::revisionKey, std::to_string(static_cast<long long>(coolcat::now() * 1000))},
         };
         for (const auto& entry : entries) {
             op->keys.push_back(visitnet::widen(entry.first));
@@ -1785,16 +1799,36 @@ private:
         return std::stoi(text);
     }
 
+    /// rev：十进制毫秒数，认不出就当 0
+    static long long parseRevision(const std::string& text) {
+        if (text.empty() || text.size() > 18) return 0;
+        long long value = 0;
+        for (const char ch : text) {
+            if (ch < '0' || ch > '9') return 0;
+            value = value * 10 + (ch - '0');
+        }
+        return value;
+    }
+
     void rebuildPeers() {
         std::vector<Peer> found;
-        std::unordered_set<std::string> seen;
+        // 同一台电脑同时连着 Wi-Fi 和网线 / 旧登记还没过期：可能报好几份，只留 rev 最大的那份；自己的不算
+        std::unordered_map<std::string, std::pair<long long, const Discovered*>> newest;
         for (const auto& entry : discovered_) {
             const Discovered& item = entry.second;
             if (!item.resolved) continue;
+            const auto id = txtValue(item.service, VisitService::idKey);
+            if (!id || *id == myID) continue;
+            const auto revText = txtValue(item.service, VisitService::revisionKey);
+            const long long revision = revText ? parseRevision(*revText) : 0;
+            const auto kept = newest.find(*id);
+            if (kept != newest.end() && kept->second.first >= revision) continue;
+            newest[*id] = {revision, &item};
+        }
+        for (const auto& pick : newest) {
+            const Discovered& item = *pick.second.second;
             const auto& service = item.service;
-            // 同一台电脑同时连着 Wi-Fi 和网线：可能各报一次，只留一个；自己的不算
-            const auto id = txtValue(service, VisitService::idKey);
-            if (!id || *id == myID || !seen.insert(*id).second) continue;
+            const auto id = std::optional<std::string>(pick.first);
             // 名字是局域网里别人登记的：清理、截断，空了就叫「同事的猫」
             const std::string name = CatProfile::cleanName(txtValue(service, VisitService::nameKey).value_or(""));
             const auto versionText = txtValue(service, VisitService::versionKey);
@@ -1931,6 +1965,8 @@ private:
     std::string advertisedName_;
     VisitDoorMode advertisedDoor_ = VisitDoorMode::open;
     bool reregisterRequested_ = false;
+    /// 门变了以后补登记的时刻（clockNow 的秒）
+    std::vector<double> reannounceAt_;
 
     std::unique_ptr<visitnet::RegisterOp> reg_;
     std::vector<std::unique_ptr<visitnet::RegisterOp>> retiringRegs_;

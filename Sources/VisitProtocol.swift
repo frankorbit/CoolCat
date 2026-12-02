@@ -265,6 +265,10 @@ enum VisitService {
     static let closedKey = "closed"
     /// 不合群（同时也写着 closed=1：旧版本只认得关门）
     static let antisocialKey = "antisocial"
+    /// 这份登记是什么时候写的（毫秒）：同一只猫报了好几份（多网卡、旧的还没过期）时认最新的；旧版本不写，当 0
+    static let revisionKey = "rev"
+    /// 门的模式变了以后过这么久各再登记一遍：组播会丢包，同事错过了第一次通告就会一直认缓存里的旧门
+    static let reannounceDelays: [TimeInterval] = [3, 15]
 }
 
 // MARK: - Playdate

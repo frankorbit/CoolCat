@@ -120,6 +120,8 @@ final class VisitNetwork {
     private var browser: NWBrowser?
     private var advertisedName = ""
     private var advertisedDoor = VisitDoorMode.open
+    /// 门变了以后补登记的定时（再变一次就重排）
+    private var reannounceWork: [DispatchWorkItem] = []
 
     var isRunning: Bool { listener != nil }
 
@@ -167,6 +169,7 @@ final class VisitNetwork {
     }
 
     func stop() {
+        cancelReannounce()
         listener?.cancel()
         listener = nil
         browser?.cancel()
@@ -214,9 +217,29 @@ final class VisitNetwork {
     /// 改了名字或门的模式：重新登记一下，同事那边的菜单里马上生效
     func updateAdvertisement(name: String, door: VisitDoorMode) {
         guard let listener, name != advertisedName || door != advertisedDoor else { return }
+        let doorChanged = door != advertisedDoor
         advertisedName = name
         advertisedDoor = door
         listener.service = makeService(name: name, door: door)
+        if doorChanged { scheduleReannounce() }
+    }
+
+    /// 门变了：过几秒再各登记一遍（只是 rev 变了），每次都会重新组播通告，错过第一次的同事也能改过来
+    private func scheduleReannounce() {
+        cancelReannounce()
+        reannounceWork = VisitService.reannounceDelays.map { delay in
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, let listener = self.listener else { return }
+                listener.service = self.makeService(name: self.advertisedName, door: self.advertisedDoor)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+            return work
+        }
+    }
+
+    private func cancelReannounce() {
+        reannounceWork.forEach { $0.cancel() }
+        reannounceWork = []
     }
 
     /// 连到一位同事（去串门）
@@ -233,18 +256,25 @@ final class VisitNetwork {
         txt[VisitService.versionKey] = String(VisitService.protocolVersion)
         txt[VisitService.closedKey] = door.isShut ? "1" : "0"
         txt[VisitService.antisocialKey] = door == .antisocial ? "1" : "0"
+        txt[VisitService.revisionKey] = String(Int64(Date().timeIntervalSince1970 * 1000))
         return NWListener.Service(name: "CoolCat-\(myID)", type: VisitService.type, domain: nil, txtRecord: txt)
     }
 
     private func updatePeers(_ results: Set<NWBrowser.Result>) {
         var found: [Peer] = []
-        var seen: Set<String> = []
+        // 同一台电脑同时连着 Wi-Fi 和网线：每张网卡各报一次，各自的缓存不一定一样新，只留 rev 最大的那份
+        var newest: [String: (revision: Int64, result: NWBrowser.Result)] = [:]
         for result in results {
-            // 同一台 Mac 同时连着 Wi-Fi 和网线：每张网卡各报一次，只留一个
-            guard case .bonjour(let txt) = result.metadata, let id = txt[VisitService.idKey], id != myID,
-                  seen.insert(id).inserted else {
+            guard case .bonjour(let txt) = result.metadata, let id = txt[VisitService.idKey], id != myID else {
                 continue
             }
+            let revision = txt[VisitService.revisionKey].flatMap { Int64($0) } ?? 0
+            if let kept = newest[id], kept.revision >= revision { continue }
+            newest[id] = (revision, result)
+        }
+        for (id, entry) in newest {
+            guard case .bonjour(let txt) = entry.result.metadata else { continue }
+            let result = entry.result
             // 名字是局域网里别人登记的：清理、截断，空了就叫「同事的猫」
             let name = CatProfile.cleanName(txt[VisitService.nameKey] ?? "")
             let version = txt[VisitService.versionKey].flatMap { Int($0) } ?? 1
