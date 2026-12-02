@@ -9,6 +9,8 @@ final class VisitLink {
     var onMessage: ((VisitMessage) -> Void)?
     /// 断了（对方关了 App、网络断了、我们自己关的）：只回调一次
     var onClose: (() -> Void)?
+    /// 连上过：去串门时没连上就断了，说明对方的电脑连不进去（防火墙、网络挡住了）
+    private(set) var didConnect = false
     private var buffer = Data()
     private var closed = false
 
@@ -19,6 +21,11 @@ final class VisitLink {
     func start() {
         connection.stateUpdateHandler = { [weak self] state in
             switch state {
+            case .ready:
+                DispatchQueue.main.async { self?.didConnect = true }
+            // 连不上（对方拒绝、没路可走）：Network 会停在 waiting 等网络变了再重试，串门不等
+            case .waiting:
+                DispatchQueue.main.async { self?.close() }
             case .failed, .cancelled:
                 DispatchQueue.main.async { self?.finish() }
             default:
