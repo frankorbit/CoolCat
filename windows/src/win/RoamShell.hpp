@@ -12,6 +12,7 @@
 // 坐标约定：macOS 那套（主屏左下角为原点、y 向上），单位是物理像素。
 // include 顺序：VisitCompanionWin.hpp 第一个（经 VisitNetwork.hpp 先 include <winsock2.h> 再 <windows.h>）。
 #include "VisitCompanionWin.hpp"
+#include <algorithm>
 #include <cmath>
 #include <optional>
 #include <unordered_map>
@@ -276,6 +277,47 @@ public:
 
     /// 设置里的预览、调试：马上出门溜达
     void goOutNow() { roam.goOutNow(); }
+
+    /// 设置窗口里「出发 / 偷看 / 打盹 / 跳台 / 推东西」几个预览（macOS AppDelegate.runDemo 的漫游部分）
+    enum class Demo { roam, peek, nap, hop, knock };
+
+    /// 做不了时冒气泡说明原因（不然点了像没反应）；跳台、推东西先现扫一遍小猫所在屏幕的窗口顶
+    /// - home: 桌面猫窗口（macOS 坐标）；pixelsPerPoint: 设置里的大小 × 屏幕缩放
+    void runDemo(Demo demo, CatPhysics& physics, const Rect& home, float pixelsPerPoint) {
+        if (const std::optional<std::string> reason = physics.stayHomeReason()) {
+            physics.explainCannotRoam(*reason);
+            return;
+        }
+        if (demo == Demo::hop || demo == Demo::knock) {
+            const RoamScreen screen = WindowList::screenContaining({home.midX(), home.midY()});
+            rescanSurfaces(screen, mediaTime(), pixelsPerPoint);
+        }
+        switch (demo) {
+            case Demo::roam: roam.goOutNow(); break;
+            case Demo::peek:
+                roam.peekNow(randomElement(std::vector<RoamEdge>{RoamEdge::bottom, RoamEdge::left, RoamEdge::right}));
+                break;
+            case Demo::nap: roam.napNow(); break;
+            case Demo::hop:
+                if (scan_.surfaces.empty()) {
+                    physics.showNotice("🪟 " + scan_.summary());
+                    return;
+                }
+                roam.hopNow();
+                break;
+            case Demo::knock: {
+                const float k = pixelsPerPoint * CatRenderer::walkerArtScale;
+                const bool wideEnough = std::any_of(scan_.surfaces.begin(), scan_.surfaces.end(),
+                                                    [k](const RoamSurface& s) { return s.width() >= 170 * k; });
+                if (!wideEnough) {
+                    physics.showNotice("😼 没有够宽的窗口顶可以推东西。" + scan_.summary());
+                    return;
+                }
+                roam.knockNow();
+                break;
+            }
+        }
+    }
 
     /// 这次扫描的说明（菜单 / 设置里显示有几处能跳、为什么不能跳）
     std::string scanSummary() const { return scan_.summary(); }
