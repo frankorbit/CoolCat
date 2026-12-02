@@ -316,7 +316,9 @@ extension VisitCompanion {
         trip = Trip(state: .knocking, link: link, hostName: peer.name, hostID: peer.id, since: CACurrentMediaTime(),
                     letter: text, noteStyle: sendStyle)
         link.onMessage = { [weak self] message in self?.handleAsGuest(message) }
-        link.onClose = { [weak self] in self?.tripEnded(notice: nil) }
+        link.onClose = { [weak self, weak link] in
+            self?.tripEnded(notice: link?.didConnect == false ? Self.unreachableNotice(host: peer.name) : nil)
+        }
         link.send(.knock(profile: .mine, version: VisitService.protocolVersion, letter: text,
                          style: sendStyle?.rawValue, image: text != nil ? imageCode : nil))
         return true
@@ -423,6 +425,11 @@ extension VisitCompanion {
         if trip.letter == nil { return "🏠 去「\(trip.hostName)」家串门啦" }
         if trip.noteStyle == .urgent { return "🚨 带着加急带话冲去「\(trip.hostName)」家啦" }
         return "💌 叼着带话去「\(trip.hostName)」家啦"
+    }
+
+    /// 去串门连不上对方的电脑（被拒、握手一直没回）：对方根本没收到敲门，别说成没开门
+    static func unreachableNotice(host: String) -> String {
+        "🔌 连不上「\(host)」的电脑，可能被对方防火墙挡住了，下次再去"
     }
 
     /// 这趟串门结束了（对方说走了、断了、超时了）：自家猫从屏幕边走回来

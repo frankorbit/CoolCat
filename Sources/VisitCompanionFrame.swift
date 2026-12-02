@@ -12,8 +12,12 @@ extension VisitCompanion {
             let waited = now - current.since
             switch current.state {
             case .knocking where waited > (current.answering ? Self.answerTimeout : Self.knockTimeout):
-                tripEnded(notice: current.answering ? VisitBusyReason.noAnswer.notice(host: current.hostName)
-                                                    : "「\(current.hostName)」没开门，下次再去")
+                if !current.link.didConnect {
+                    tripEnded(notice: Self.unreachableNotice(host: current.hostName))
+                } else {
+                    tripEnded(notice: current.answering ? VisitBusyReason.noAnswer.notice(host: current.hostName)
+                                                        : "「\(current.hostName)」没开门，下次再去")
+                }
             case .going where waited > Self.goingTimeout:
                 recall()
             // 被拴住了：拴到点再多等 90 秒（松开后还要跑出对方的屏幕）
