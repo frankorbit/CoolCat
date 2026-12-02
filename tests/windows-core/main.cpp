@@ -1,0 +1,330 @@
+// tests/windows-core：Windows 版公共层（windows/src/core）在 Mac 上的测试。
+// 画布部分：同一张图一边直接调 CoreGraphics，一边经过 C++ 画布（CGCanvas 后端）画，逐像素比，确认画布语义和 CG 一致。
+// 用法：tests/windows-core/check <输出目录>（不一致时把两张图存下来对比）
+#include <cstdio>
+#include <functional>
+#include <string>
+#include <vector>
+#include <ImageIO/ImageIO.h>
+#include "CGCanvas.hpp"
+
+using namespace coolcat;
+
+namespace {
+
+constexpr int kSize = 200;
+constexpr int kScale = 2;
+int failures = 0;
+std::string outDir = ".";
+
+CGContextRef makeBitmap() {
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(nullptr, kSize * kScale, kSize * kScale, 8, 0, space,
+                                             kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(space);
+    // 和 app 里一样的翻转坐标：y 向下，2 倍像素
+    CGContextTranslateCTM(ctx, 0, kSize * kScale);
+    CGContextScaleCTM(ctx, kScale, -kScale);
+    return ctx;
+}
+
+void savePNG(CGContextRef ctx, const std::string& name) {
+    CGImageRef image = CGBitmapContextCreateImage(ctx);
+    const std::string path = outDir + "/" + name;
+    CFURLRef url = CFURLCreateFromFileSystemRepresentation(nullptr, reinterpret_cast<const UInt8*>(path.c_str()),
+                                                           static_cast<CFIndex>(path.size()), false);
+    CGImageDestinationRef dest = CGImageDestinationCreateWithURL(url, CFSTR("public.png"), 1, nullptr);
+    CGImageDestinationAddImage(dest, image, nullptr);
+    CGImageDestinationFinalize(dest);
+    CFRelease(dest);
+    CFRelease(url);
+    CGImageRelease(image);
+}
+
+/// 逐像素比：差超过 tolerance 的像素数
+int diffPixels(CGContextRef a, CGContextRef b, int tolerance, int* maxDiff) {
+    const auto* pa = static_cast<const uint8_t*>(CGBitmapContextGetData(a));
+    const auto* pb = static_cast<const uint8_t*>(CGBitmapContextGetData(b));
+    const size_t rowA = CGBitmapContextGetBytesPerRow(a);
+    const size_t rowB = CGBitmapContextGetBytesPerRow(b);
+    int count = 0;
+    *maxDiff = 0;
+    for (int y = 0; y < kSize * kScale; ++y) {
+        for (int x = 0; x < kSize * kScale; ++x) {
+            int worst = 0;
+            for (int c = 0; c < 4; ++c) {
+                const int d = std::abs(int(pa[y * rowA + x * 4 + c]) - int(pb[y * rowB + x * 4 + c]));
+                worst = std::max(worst, d);
+            }
+            *maxDiff = std::max(*maxDiff, worst);
+            if (worst > tolerance) ++count;
+        }
+    }
+    return count;
+}
+
+CGColorRef genericColor(float r, float g, float b, float a) {
+    static CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceGenericRGB);
+    const CGFloat comps[4] = {r, g, b, a};
+    return CGColorCreate(space, comps);
+}
+
+void setFill(CGContextRef ctx, float r, float g, float b, float a = 1) {
+    CGColorRef c = genericColor(r, g, b, a);
+    CGContextSetFillColorWithColor(ctx, c);
+    CGColorRelease(c);
+}
+
+void setStroke(CGContextRef ctx, float r, float g, float b, float a = 1) {
+    CGColorRef c = genericColor(r, g, b, a);
+    CGContextSetStrokeColorWithColor(ctx, c);
+    CGColorRelease(c);
+}
+
+CGGradientRef gradient(const std::vector<GradientStop>& stops) {
+    static CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceGenericRGB);
+    std::vector<CGFloat> comps;
+    std::vector<CGFloat> locs;
+    for (const auto& s : stops) {
+        comps.insert(comps.end(), {s.color.r, s.color.g, s.color.b, s.color.a});
+        locs.push_back(s.location);
+    }
+    return CGGradientCreateWithColorComponents(space, comps.data(), locs.data(), stops.size());
+}
+
+/// 一个场景：raw 直接调 CG，viaCanvas 用 C++ 画布画同样的东西
+void scene(const std::string& name, const std::function<void(CGContextRef)>& raw,
+           const std::function<void(Canvas&)>& viaCanvas, int tolerance = 2, int allowed = 0) {
+    CGContextRef a = makeBitmap();
+    CGContextRef b = makeBitmap();
+    raw(a);
+    {
+        CGCanvas canvas(b);
+        viaCanvas(canvas);
+    }
+    int maxDiff = 0;
+    const int bad = diffPixels(a, b, tolerance, &maxDiff);
+    const bool ok = bad <= allowed;
+    std::printf("%s canvas/%s (%d px off, max diff %d)\n", ok ? "PASS" : "FAIL", name.c_str(), bad, maxDiff);
+    if (!ok) {
+        ++failures;
+        savePNG(a, name + "-cg.png");
+        savePNG(b, name + "-canvas.png");
+    }
+    CGContextRelease(a);
+    CGContextRelease(b);
+}
+
+const Color kInk = Color::rgb255(46, 38, 32);
+const Color kCoral = Color::rgb255(224, 82, 90);
+const Color kMint = Color::rgb255(209, 235, 227, 0.8f);
+
+void runCanvasScenes() {
+    scene("transform-ellipse-stroke",
+          [](CGContextRef c) {
+              CGContextSaveGState(c);
+              CGContextTranslateCTM(c, 100, 90);
+              CGContextRotateCTM(c, 0.4);
+              CGContextScaleCTM(c, 1.6, 0.7);
+              setFill(c, kCoral.r, kCoral.g, kCoral.b);
+              CGContextFillEllipseInRect(c, CGRectMake(-40, -30, 80, 60));
+              // 非等比缩放下描边：线宽也被拉扁
+              setStroke(c, kInk.r, kInk.g, kInk.b);
+              CGContextSetLineWidth(c, 4);
+              CGContextSetLineCap(c, kCGLineCapRound);
+              CGContextMoveToPoint(c, -50, 40);
+              CGContextAddQuadCurveToPoint(c, 0, -60, 50, 40);
+              CGContextStrokePath(c);
+              CGContextRestoreGState(c);
+          },
+          [](Canvas& c) {
+              c.saveGState();
+              c.translateBy(100, 90);
+              c.rotate(0.4f);
+              c.scaleBy(1.6f, 0.7f);
+              c.setFillColor(kCoral);
+              c.fillEllipse({-40, -30, 80, 60});
+              c.setStrokeColor(kInk);
+              c.setLineWidth(4);
+              c.setLineCap(LineCap::Round);
+              c.move({-50, 40});
+              c.addQuadCurve({0, -60}, {50, 40});
+              c.strokePath();
+              c.restoreGState();
+          });
+
+    scene("path-built-then-transform-changes",
+          [](CGContextRef c) {
+              // CG：点在加入时就按当时的 CTM 换算；之后再改 CTM 不影响已加的部分
+              CGContextSaveGState(c);
+              CGContextTranslateCTM(c, 40, 40);
+              CGContextMoveToPoint(c, 0, 0);
+              CGContextAddLineToPoint(c, 60, 0);
+              CGContextTranslateCTM(c, 50, 50);
+              CGContextAddCurveToPoint(c, 20, 0, 40, 60, 0, 60);
+              CGContextClosePath(c);
+              setFill(c, kMint.r, kMint.g, kMint.b, kMint.a);
+              CGContextFillPath(c);
+              CGContextRestoreGState(c);
+          },
+          [](Canvas& c) {
+              c.saveGState();
+              c.translateBy(40, 40);
+              c.move({0, 0});
+              c.addLine({60, 0});
+              c.translateBy(50, 50);
+              c.addCurve({20, 0}, {40, 60}, {0, 60});
+              c.closePath();
+              c.setFillColor(kMint);
+              c.fillPath();
+              c.restoreGState();
+          });
+
+    scene("arcs",
+          [](CGContextRef c) {
+              setStroke(c, kInk.r, kInk.g, kInk.b);
+              CGContextSetLineWidth(c, 3);
+              CGContextMoveToPoint(c, 20, 60);
+              CGContextAddArc(c, 70, 60, 30, 0.25, kPi - 0.25, 0);
+              CGContextStrokePath(c);
+              CGContextAddArc(c, 140, 60, 30, 0.3, 2.0, 1);
+              CGContextStrokePath(c);
+              CGMutablePathRef p = CGPathCreateMutable();
+              CGPathMoveToPoint(p, nullptr, 30, 120);
+              CGPathAddArcToPoint(p, nullptr, 170, 120, 170, 180, 18);
+              CGPathAddArcToPoint(p, nullptr, 170, 180, 30, 180, 18);
+              CGContextAddPath(c, p);
+              CGContextStrokePath(c);
+              CGPathRelease(p);
+          },
+          [](Canvas& c) {
+              c.setStrokeColor(kInk);
+              c.setLineWidth(3);
+              c.move({20, 60});
+              c.addArc({70, 60}, 30, 0.25f, kPi - 0.25f, false);
+              c.strokePath();
+              c.addArc({140, 60}, 30, 0.3f, 2.0f, true);
+              c.strokePath();
+              Path p;
+              p.move({30, 120});
+              p.arcTo({170, 120}, {170, 180}, 18);
+              p.arcTo({170, 180}, {30, 180}, 18);
+              c.addPath(p);
+              c.strokePath();
+          },
+          // CG 内部切圆弧的贝塞尔段数和这边不同，只在线条边缘的抗锯齿上差一点（形状一致）
+          24, 0);
+
+    scene("clip-save-restore-alpha",
+          [](CGContextRef c) {
+              CGContextSaveGState(c);
+              CGContextAddEllipseInRect(c, CGRectMake(30, 30, 140, 100));
+              CGContextClip(c);
+              setFill(c, kCoral.r, kCoral.g, kCoral.b);
+              CGContextFillRect(c, CGRectMake(0, 0, 200, 80));
+              CGContextSetAlpha(c, 0.5);
+              setFill(c, 0.2f, 0.4f, 0.9f);
+              CGContextFillRect(c, CGRectMake(0, 60, 200, 140));
+              CGContextRestoreGState(c);
+              setFill(c, kInk.r, kInk.g, kInk.b, 0.6f);
+              CGContextFillRect(c, CGRectMake(10, 150, 180, 30));
+          },
+          [](Canvas& c) {
+              c.saveGState();
+              c.addEllipse({30, 30, 140, 100});
+              c.clip();
+              c.setFillColor(kCoral);
+              c.fill({0, 0, 200, 80});
+              c.setAlpha(0.5f);
+              c.setFillColor({0.2f, 0.4f, 0.9f, 1});
+              c.fill({0, 60, 200, 140});
+              c.restoreGState();
+              c.setFillColor(kInk.withAlpha(0.6f));
+              c.fill({10, 150, 180, 30});
+          });
+
+    const std::vector<GradientStop> stops = {{0, Color::rgb255(255, 214, 102)}, {0.5f, kCoral},
+                                             {1, Color::rgb255(80, 40, 120, 0.7f)}};
+    scene("gradients",
+          [&](CGContextRef c) {
+              CGGradientRef g = gradient(stops);
+              CGContextSaveGState(c);
+              CGContextAddRect(c, CGRectMake(10, 10, 180, 80));
+              CGContextClip(c);
+              CGContextDrawLinearGradient(c, g, CGPointMake(40, 20), CGPointMake(160, 70),
+                                          kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation);
+              CGContextRestoreGState(c);
+              CGContextSaveGState(c);
+              CGContextTranslateCTM(c, 100, 145);
+              CGContextScaleCTM(c, 1.5, 1);
+              CGContextDrawRadialGradient(c, g, CGPointMake(-8, -6), 0, CGPointMake(0, 0), 45, 0);
+              CGContextRestoreGState(c);
+              CGGradientRelease(g);
+          },
+          [&](Canvas& c) {
+              c.saveGState();
+              c.addRect({10, 10, 180, 80});
+              c.clip();
+              c.drawLinearGradient(stops, {40, 20}, {160, 70}, {true, true});
+              c.restoreGState();
+              c.saveGState();
+              c.translateBy(100, 145);
+              c.scaleBy(1.5f, 1);
+              c.drawRadialGradient(stops, {-8, -6}, 0, {0, 0}, 45);
+              c.restoreGState();
+          });
+
+    scene("rounded-rect-evenodd-stroked-outline",
+          [](CGContextRef c) {
+              CGPathRef rr = CGPathCreateWithRoundedRect(CGRectMake(20, 20, 160, 70), 14, 10, nullptr);
+              CGContextAddPath(c, rr);
+              CGContextAddEllipseInRect(c, CGRectMake(70, 35, 60, 40));
+              setFill(c, kCoral.r, kCoral.g, kCoral.b);
+              CGContextEOFillPath(c);
+              CGPathRelease(rr);
+              CGMutablePathRef tail = CGPathCreateMutable();
+              CGPathMoveToPoint(tail, nullptr, 30, 170);
+              CGPathAddCurveToPoint(tail, nullptr, 70, 110, 120, 190, 170, 130);
+              CGPathRef outline = CGPathCreateCopyByStrokingPath(tail, nullptr, 11, kCGLineCapRound, kCGLineJoinRound, 10);
+              CGContextAddPath(c, outline);
+              setFill(c, kInk.r, kInk.g, kInk.b);
+              CGContextFillPath(c);
+              CGPathRelease(outline);
+              CGPathRelease(tail);
+          },
+          [](Canvas& c) {
+              Path rr;
+              rr.roundedRect({20, 20, 160, 70}, 14, 10);
+              c.addPath(rr);
+              c.addEllipse({70, 35, 60, 40});
+              c.setFillColor(kCoral);
+              c.fillPath(FillRule::EvenOdd);
+              Path tail;
+              tail.move({30, 170});
+              tail.curve({70, 110}, {120, 190}, {170, 130});
+              c.addPath(tail.strokedOutline({11, LineCap::Round, LineJoin::Round, 10}));
+              c.setFillColor(kInk);
+              c.fillPath();
+          },
+          // 圆角矩形的四个角：CG 内部的近似和标准四分之一圆贝塞尔有零点几像素出入，只在边缘抗锯齿上
+          2, 60);
+
+    {
+        CGContextRef ctx = makeBitmap();
+        CGCanvas canvas(ctx);
+        const coolcat::Size size = canvas.measureText("回话 Reply", {10.5f, 0.3f});
+        const bool ok = size.width > 30 && size.height > 8;
+        std::printf("%s canvas/measure-text (%.1f x %.1f)\n", ok ? "PASS" : "FAIL", size.width, size.height);
+        if (!ok) ++failures;
+        CGContextRelease(ctx);
+    }
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    if (argc > 1) outDir = argv[1];
+    runCanvasScenes();
+    std::printf(failures == 0 ? "ALL PASS\n" : "%d FAILED\n", failures);
+    return failures == 0 ? 0 : 1;
+}

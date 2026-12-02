@@ -1,8 +1,8 @@
 #ifndef _WIN32_WINNT
-#define _WIN32_WINNT 0x0601
+#define _WIN32_WINNT 0x0A00
 #endif
 #ifndef WINVER
-#define WINVER 0x0601
+#define WINVER 0x0A00
 #endif
 #define NOMINMAX
 #ifndef UNICODE
@@ -26,6 +26,8 @@
 #include "InputEngine.hpp"
 #include "CatPhysics.hpp"
 #include "CatRenderer.hpp"
+// 第一期移植的新画布（GDI+ 实现）：先编进来，下一步渲染器换成从 Swift 翻译过来的版本后接上
+#include "win/GdiplusCanvas.hpp"
 
 #ifndef WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY
 #define WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY 4
