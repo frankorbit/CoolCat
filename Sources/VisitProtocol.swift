@@ -78,7 +78,7 @@ struct CatProfile: Codable, Equatable {
 
 /// 串门时两边来回发的消息。客人（guest）是出门的那只猫的主人，主人家（host）是被串门的那台电脑：
 ///
-///     客人 → knock（我想来串门，这是我的名片、我说的是第几版协议；带话时附上 letter）
+///     客人 → knock（我想来串门，这是我的名片、我说的是第几版协议；带话时附上 letter，还可以附一张图 image）
 ///     主人家 → welcome（来吧）/ busy（不方便：开会、客人太多、猫藏起来了……reason 里写着）
 ///     主人家关着门 → answering（主人在决定开不开，客人多等一会儿）→ 主人点开门才 welcome，不开 / 没应就 busy
 ///     客人的猫走出自家屏幕 → enter（我出门了）→ 主人家屏幕边跳进来一只猫
@@ -91,8 +91,10 @@ struct CatProfile: Codable, Equatable {
 /// 兼容规则：只加不删。新加的关联值一律可选（旧版本发来的消息里没有它，解出来是 nil；旧版本收到多出来的字段直接忽略），
 /// 新加的消息类型旧版本解不开会丢掉，所以新流程要在对方的版本号够了时才用
 enum VisitMessage: Codable, Equatable {
-    /// letter：带话时附上的一句话（第 2 版起）；style：展示样式（信封 / 全屏 / 加急，第 3 版起可选）
-    case knock(profile: CatProfile, version: Int? = nil, letter: String? = nil, style: String? = nil)
+    /// letter：带话时附上的一句话（第 2 版起）；style：展示样式（信封 / 全屏 / 加急，第 3 版起可选）；
+    /// image：带话附的一张图，JPEG 的 base64（第 7 版起，只发给第 7 版以上的主人家：旧版本单行收不了这么长）
+    case knock(profile: CatProfile, version: Int? = nil, letter: String? = nil, style: String? = nil,
+               image: String? = nil)
     case welcome
     /// 主人家关着门，在问主人开不开（第 5 版起，只发给第 5 版以上的客人）：客人别按没开门算，等 welcome / busy
     case answering
@@ -108,6 +110,9 @@ enum VisitMessage: Codable, Equatable {
     /// 两只猫打了一架（第 4 版起，主人家只发给第 4 版以上的客人）：客人猫赢没赢、输了落下哪些伤（FightInjury 原始值）
     case fought(won: Bool, injuries: [String]? = nil)
     case bye(reply: String? = nil)
+
+    /// 一行消息最长多少字节：要装得下带图的敲门消息（VisitLetterImage.maxEncodedLength 加上名片）
+    static let maxLineLength = 512 * 1024
 
     /// 一条消息一行 JSON（以换行分隔，TCP 上按行拆）
     func encodedLine() -> Data? {
@@ -126,8 +131,8 @@ enum VisitMessage: Codable, Equatable {
                 messages.append(message)
             }
         }
-        // 一直没有换行、又特别长：不是我们的消息，清掉免得越攒越多
-        if buffer.count > 64 * 1024 { buffer.removeAll() }
+        // 一直没有换行、又特别长：不是我们的消息，清掉免得越攒越多（带图的敲门消息最长几百 KB）
+        if buffer.count > maxLineLength { buffer.removeAll() }
         return messages
     }
 }
@@ -238,8 +243,9 @@ enum VisitBusyReason: String {
 enum VisitService {
     /// 串门协议的版本（敲门时带上，Bonjour 登记里也写着）：
     /// 1 = 串门；2 = 送信（knock 带 letter、主人家回 read）；3 = 互动（主人家发 happened）；
-    /// 4 = 打架（主人家发 fought，名片里带着还没好的伤）；5 = 敲门（关着门时主人家先回 answering，主人点开门才 welcome）
-    static let protocolVersion = 5
+    /// 4 = 打架（主人家发 fought，名片里带着还没好的伤）；5 = 敲门（关着门时主人家先回 answering，主人点开门才 welcome）；
+    /// 6 = 留给局域网小游戏（另一个分支）；7 = 带话附图（knock 带 image）
+    static let protocolVersion = 7
     /// 收得了信的最低版本
     static let lettersSince = 2
     /// 收得了 happened（知道自家猫被揍、被拴）的最低版本：更旧的客人不发，也不能拴（它那边到点会把猫叫回去）
@@ -248,6 +254,8 @@ enum VisitService {
     static let fightsSince = 4
     /// 等得了敲门（收到 answering 后多等一会儿）的最低版本：更旧的客人敲关着的门，直接说关门了
     static let knockSince = 5
+    /// 收得了带话附图的最低版本：更旧的主人家单行消息上限只有 64 KB，图发过去整条敲门都会丢
+    static let letterImagesSince = 7
     static let versionKey = "v"
     /// 局域网里互相发现用的 Bonjour 服务类型（Info.plist 的 NSBonjourServices 里也要写）
     static let type = "_coolcat._tcp"
@@ -539,6 +547,9 @@ enum VisitLetter {
         return String(oneLine.trimmingCharacters(in: .whitespaces).prefix(maxLength))
     }
 
+    /// 只发了一张图、没写字时替它写的那句（收到的人看到的带话）
+    static let imageOnlyText = "🖼 给你带了一张图"
+
     /// 清理后非空才返回，空白返回 nil
     static func cleanNonEmpty(_ raw: String) -> String? {
         let text = clean(raw)
@@ -554,14 +565,16 @@ struct VisitMailbox {
         let from: String
         let text: String
         let date: Date
+        /// 附的图（已校验过的 JPEG / PNG 字节）
+        var imageData: Data?
     }
 
     /// 最近的在前面
     private(set) var letters: [Letter] = []
     static let capacity = 10
 
-    mutating func receive(from sender: String, text: String, at date: Date) {
-        letters.insert(Letter(from: sender, text: VisitLetter.clean(text), date: date), at: 0)
+    mutating func receive(from sender: String, text: String, at date: Date, imageData: Data? = nil) {
+        letters.insert(Letter(from: sender, text: VisitLetter.clean(text), date: date, imageData: imageData), at: 0)
         if letters.count > Self.capacity { letters.removeLast(letters.count - Self.capacity) }
     }
 }

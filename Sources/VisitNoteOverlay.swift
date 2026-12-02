@@ -19,10 +19,16 @@ final class VisitNoteOverlay: NSPanel {
         set { noteView.onReply = newValue }
     }
 
+    /// 点了信纸上的图（放大看）
+    var onImageClick: (() -> Void)? {
+        get { noteView.onImageClick }
+        set { noteView.onImageClick = newValue }
+    }
+
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
-    init(sender: String, text: String, canReply: Bool) {
+    init(sender: String, text: String, canReply: Bool, image: NSImage? = nil) {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         isOpaque = false
         backgroundColor = .clear
@@ -33,6 +39,7 @@ final class VisitNoteOverlay: NSPanel {
         noteView.sender = sender
         noteView.text = text
         noteView.canReply = canReply
+        noteView.image = image
         contentView = noteView
         applyWindowLevelAndBehavior()
         setAccessibilityLabel("「\(sender)」给你带话")
@@ -70,6 +77,7 @@ final class VisitNoteOverlay: NSPanel {
     func dismiss() {
         noteView.onAcknowledge = nil
         noteView.onReply = nil
+        noteView.onImageClick = nil
         ignoresMouseEvents = true
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = 0.25
@@ -82,16 +90,19 @@ final class VisitNoteOverlay: NSPanel {
 
 // MARK: - Note View
 
-/// 压暗的背景 + 正中一张米白信纸：谁的信、那句话（大字）、两个按钮
+/// 压暗的背景 + 正中一张米白信纸：谁的信、那句话（大字）、附的图、两个按钮
 final class VisitNoteView: NSView {
     var sender = ""
     var text = ""
     var canReply = true
+    var image: NSImage?
     var onAcknowledge: (() -> Void)?
     var onReply: (() -> Void)?
+    var onImageClick: (() -> Void)?
 
     private var replyRect: CGRect = .zero
     private var okRect: CGRect = .zero
+    private var imageRect: CGRect = .zero
 
     override var isFlipped: Bool { true }
     override var isOpaque: Bool { false }
@@ -99,7 +110,7 @@ final class VisitNoteView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     /// VoiceOver 念的整段话
-    var accessibilitySummary: String { "「\(sender)」给你带话：\(text)" }
+    var accessibilitySummary: String { "「\(sender)」给你带话：\(text)" + (image == nil ? "" : "，还附了一张图") }
 
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .group }
@@ -125,6 +136,8 @@ final class VisitNoteView: NSView {
         let point = convert(event.locationInWindow, from: nil)
         if canReply && replyRect.contains(point) {
             onReply?()
+        } else if onImageClick != nil && imageRect.contains(point) {
+            onImageClick?()
         } else {
             onAcknowledge?()
         }
@@ -134,7 +147,7 @@ final class VisitNoteView: NSView {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         ctx.setFillColor(NSColor(calibratedWhite: 0, alpha: 0.42).cgColor)
         ctx.fill(bounds)
-        let layout = Self.layout(in: bounds, text: text)
+        let layout = Self.layout(in: bounds, text: text, image: image)
         drawCard(in: ctx, layout: layout)
     }
 
@@ -144,10 +157,16 @@ final class VisitNoteView: NSView {
         let card: CGRect
         let headerFont: NSFont
         let bodyFont: NSFont
+        let bodyHeight: CGFloat
+        /// 图的大小（没附图是 nil）
+        let imageSize: CGSize?
     }
 
+    /// 图和上面那句话之间的空
+    private static let imageGap: CGFloat = 24
+
     /// 信纸宽度随屏幕走，字号按字数挑：一句话最多 40 个字，短的写得更大
-    private static func layout(in bounds: CGRect, text: String) -> Layout {
+    private static func layout(in bounds: CGRect, text: String, image: NSImage?) -> Layout {
         let width = min(960, bounds.width * 0.72)
         let count = max(1, text.count)
         let bodySize: CGFloat = count <= 8 ? 76 : (count <= 16 ? 60 : (count <= 26 ? 48 : 38))
@@ -157,10 +176,16 @@ final class VisitNoteView: NSView {
             with: CGSize(width: width - 120, height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading]
         ).height
-        let height = 64 + 34 + 28 + ceil(bodyHeight) + 40 + 44 + 52
+        // 图最多占屏幕高度的四成，宽度不超过正文
+        let imageSize = image.map {
+            VisitLetterImage.fittedSize($0.size, in: CGSize(width: width - 120, height: min(440, bounds.height * 0.4)))
+        }
+        let imageBlock = imageSize.map { $0.height + imageGap } ?? 0
+        let height = 64 + 34 + 28 + ceil(bodyHeight) + imageBlock + 40 + 44 + 52
         let card = CGRect(x: bounds.midX - width / 2, y: bounds.midY - height / 2 - bounds.height * 0.06,
                           width: width, height: height)
-        return Layout(card: card, headerFont: headerFont, bodyFont: bodyFont)
+        return Layout(card: card, headerFont: headerFont, bodyFont: bodyFont, bodyHeight: ceil(bodyHeight),
+                      imageSize: imageSize)
     }
 
     private static func bodyText(_ text: String, font: NSFont) -> NSAttributedString {
@@ -190,12 +215,33 @@ final class VisitNoteView: NSView {
         drawCentered(header, font: layout.headerFont, top: card.minY + 64,
                      color: NSColor(calibratedRed: 0.48, green: 0.38, blue: 0.29, alpha: 1))
         let bodyRect = CGRect(x: card.minX + 60, y: card.minY + 64 + 34 + 28,
-                              width: card.width - 120, height: card.height - 64 - 34 - 28 - 40 - 44 - 52)
+                              width: card.width - 120, height: layout.bodyHeight)
         Self.bodyText(text, font: layout.bodyFont).draw(with: bodyRect,
                                                         options: [.usesLineFragmentOrigin, .usesFontLeading])
+        if let image, let size = layout.imageSize {
+            imageRect = CGRect(x: card.midX - size.width / 2, y: bodyRect.maxY + Self.imageGap,
+                               width: size.width, height: size.height)
+            drawImage(image, in: ctx, rect: imageRect)
+        } else {
+            imageRect = .zero
+        }
         drawButtons(in: ctx, card: card)
         drawCentered("点任意处或者继续打字，就算看到啦", font: .systemFont(ofSize: 13), top: card.maxY + 18,
                      color: NSColor(calibratedWhite: 1, alpha: 0.85))
+    }
+
+    private func drawImage(_ image: NSImage, in ctx: CGContext, rect: CGRect) {
+        let clip = CGPath(roundedRect: rect, cornerWidth: 12, cornerHeight: 12, transform: nil)
+        ctx.saveGState()
+        ctx.addPath(clip)
+        ctx.clip()
+        // 翻转坐标里画 NSImage 要 respectFlipped，不然上下颠倒
+        image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        ctx.restoreGState()
+        ctx.addPath(clip)
+        ctx.setStrokeColor(NSColor(calibratedRed: 0.84, green: 0.77, blue: 0.64, alpha: 1).cgColor)
+        ctx.setLineWidth(1.5)
+        ctx.strokePath()
     }
 
     private func drawButtons(in ctx: CGContext, card: CGRect) {
