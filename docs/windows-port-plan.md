@@ -6,7 +6,7 @@
 
 | 问题 | 决定 | 原因 |
 |---|---|---|
-| 怎么移植 | 原生 C++17 + Win32 + GDI+，分期做，一期一个 PR | 沿用现有 Windows 版的写法；不动 macOS 代码 |
+| 怎么移植 | 原生 C++17 + Win32 + GDI+，分期做；每期一个提交，全部做完用一个 PR 合入 | 沿用现有 Windows 版的写法；不动 macOS 代码 |
 | 最低系统 | Windows 10 1809（build 17763） | 局域网发现（DNS-SD API）、系统声音频谱（WASAPI loopback）、正在播放的歌（SMTC）都要它 |
 | 怎么验证 | Mac 上像素对比 + CI 编译 + Yi 在 Windows 上实测 | 开发机是 Mac，跑不了 Windows 版 |
 | 渲染器 | 把 `Sources/CatRenderer.swift` 逐函数翻译成 C++，替换掉 Windows 现有的旧渲染器 | 旧渲染器是上游 KuroCat 1.3.5，和现在的 Swift 版差太远，打补丁追不上 |
@@ -28,6 +28,20 @@ tests/windows-core/
 ```
 
 画布语义跟 CoreGraphics 一致：路径上的点在添加时就按当前变换换算到设备坐标，描边线宽按描边时的变换缩放。这样 Swift 代码能几乎一行对一行地翻译，GDI+ 那边在实现里处理差异。
+
+## 翻译规则（Swift → C++）
+
+公共层（`windows/src/core`）里的代码由 Swift 逐文件翻译过来，规则统一，好对照、好合并：
+
+- **一个 Swift 文件对应一个头文件**：`Sources/Foo.swift` → `windows/src/core/Foo.hpp`，`#pragma once`，`namespace coolcat`，全部 `inline`（单编译单元，不用 .cpp）。不 include `<windows.h>`。
+- **名字不改**：类型名、方法名、属性名、枚举 case 名和 Swift 一字不差（`CatCoatTheme::classicBlack`、`physics.headYaw.value`）。函数和属性的先后顺序也照 Swift，注释（简体中文）一起搬过来。
+- **类型对应**：`CGFloat`/`Double` → `float`/`double`（照 Swift 原来的精度）；`CGPoint`/`CGSize`/`CGRect` → `Pt`/`Size`/`Rect`（`core/Geometry.hpp`）；`NSColor` → `Color`；`[T]` → `std::vector<T>`；`[K: V]` → `std::unordered_map<K, V>`（枚举当键直接用）；`Set<T>` → `std::unordered_set<T>`；`T?` → `std::optional<T>`；`String` → UTF-8 `std::string`；闭包 → `std::function`；`Date` → `coolcat::Date`（秒）。
+- **struct / class**：Swift 的 `struct` → C++ `struct`（值语义）；`final class` → C++ `class`，按引用传。
+- **计算属性** `var x: T { … }` → 无参 `const` 成员函数 `T x() const`；带 `didSet` 的存储属性 → setter `setX(…)`（存到偏好设置的那种）。
+- **带原始值的枚举**：`enum class X { … }`，配套三个自由函数：`const char* rawValue(X)`、`std::optional<X> XFromRaw(const std::string&)`、`const std::vector<X>& XAllCases()`。有关联值的枚举 → `struct` + `kind` 枚举 + 各字段。
+- **平台小工具**（`core/Platform.hpp`）：`CACurrentMediaTime()` → `mediaTime()`；`Date()` → `now()`；`CGFloat.random(in:)` → `randomFloat(lo, hi)`，`Bool.random()` → `randomBool()`，`randomElement` → `randomElement(vec)`；`UserDefaults.standard` → `Defaults::standard()`（键名不变）；`String.count` → `utf8Count`。
+- **绘图**：`CGContext` → `Canvas&`（`core/Canvas.hpp`，方法名和参数顺序都和 Swift 一样：`ctx.addQuadCurve(to: p, control: c)` → `ctx.addQuadCurve(p, c)`）；`CGMutablePath` → `Path`（`path.addCurve(to:control1:control2:)`、`addArc(tangent1End:…)` 等同名；`CGPath(ellipseIn:)` → `Path::ellipseIn`，`CGPath(roundedRect:…)` → `Path::roundedRectIn`）；`CGGradient` → `std::vector<GradientStop>`；`NSAttributedString(...).draw(at:)` → `ctx.drawText(text, Font{size, weight}, color, topLeft)`，`size()` → `ctx.measureText`。`NSFont.Weight`：regular 0、medium 0.23、semibold 0.3、bold 0.4、heavy 0.56。
+- **调用 macOS 专有 API 的地方**（AppKit 窗口、IOKit、CoreAudio……）不进公共层：在公共层里定义一个接口，Windows 实现放 `windows/src/win/`。
 
 ## 分期
 

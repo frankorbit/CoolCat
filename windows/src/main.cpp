@@ -22,12 +22,17 @@
 #include <cmath>
 #include <cwchar>
 #include <algorithm>
-#include "KeyMap.hpp"
-#include "InputEngine.hpp"
-#include "CatPhysics.hpp"
-#include "CatRenderer.hpp"
-// 第一期移植的新画布（GDI+ 实现）：先编进来，下一步渲染器换成从 Swift 翻译过来的版本后接上
+// 猫本身（物理、渲染、设置、品种）都在公共层 core/，由 macOS 版的 Swift 逐文件翻译过来；这里只管 Windows 外壳
+#include "core/Core.hpp"
 #include "win/GdiplusCanvas.hpp"
+#include "win/RegistryDefaults.hpp"
+#include "win/ShellSettings.hpp"
+#include "win/WinInputEngine.hpp"
+
+using namespace coolcat;
+
+/// 单调时钟（秒）：和公共层用同一个，物理里的时间戳才对得上
+inline double nowSeconds() { return mediaTime(); }
 
 #ifndef WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY
 #define WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY 4
@@ -110,9 +115,11 @@ struct AppState {
     HICON trayIcon = nullptr;
     NOTIFYICONDATAW nid = {};
 
-    CatSettings settings;
-    InputEngine input;
-    CatPhysics physics;
+    ShellSettings settings;
+    /// 输入引擎装在公共层的 InputEngine::shared() 里（物理直接读它），这里留个指针给窗口消息用
+    WinInputEngine* input = nullptr;
+    /// CatPhysics 不能拷贝；出了 NaN 要整个换一个新的
+    std::unique_ptr<CatPhysics> physics = std::make_unique<CatPhysics>();
 
     bool isVisible = true;
     bool isDragging = false;
@@ -715,16 +722,16 @@ HICON createCatTrayIcon() {
     Bitmap bmp(sz, sz, PixelFormat32bppPARGB);
     Graphics g(&bmp);
     g.SetSmoothingMode(SmoothingModeAntiAlias);
-    g.Clear(Color(0, 0, 0, 0));
+    g.Clear(Gdiplus::Color(0, 0, 0, 0));
 
-    SolidBrush black(Color(255, 22, 22, 26));
+    SolidBrush black(Gdiplus::Color(255, 22, 22, 26));
     PointF lEar[3] = { {4, 15}, {6, 3}, {14, 11} };
     PointF rEar[3] = { {28, 15}, {26, 3}, {18, 11} };
     g.FillPolygon(&black, lEar, 3);
     g.FillPolygon(&black, rEar, 3);
     g.FillEllipse(&black, 4.0f, 8.0f, 24.0f, 21.0f);
 
-    SolidBrush lime(Color(255, 201, 242, 64));
+    SolidBrush lime(Gdiplus::Color(255, 201, 242, 64));
     g.FillEllipse(&lime, 8.5f, 14.5f, 6.0f, 5.2f);
     g.FillEllipse(&lime, 17.5f, 14.5f, 6.0f, 5.2f);
     g.FillEllipse(&black, 10.7f, 15.2f, 1.8f, 3.8f);
@@ -743,8 +750,8 @@ void computeDefaultOrigin(int w, int h, int& outX, int& outY) {
 }
 
 void applyWindowScaleAndPosition(AppState& app, bool anchorBottomCenter, bool persist = true) {
-    int newW = (int)std::round(CatPhysics::CanvasWidth * app.settings.scale);
-    int newH = (int)std::round(CatPhysics::CanvasHeight * app.settings.scale);
+    int newW = (int)std::round(CatPhysics::canvasSize.width * app.settings.scale);
+    int newH = (int)std::round(CatPhysics::canvasSize.height * app.settings.scale);
 
     int x = app.settings.posX;
     int y = app.settings.posY;
@@ -792,9 +799,9 @@ void assertTopmost(AppState& app) {
 void recoverAfterSystemEvent(AppState& app) {
     if (!app.hwnd) return;
     double now = nowSeconds();
-    app.input.resetAllState();
-    app.input.registerRawInput(app.hwnd);
-    app.input.lastMouseMoveTime = now; // wake the cat up so it visibly greets the user again
+    app.input->resetAllState();
+    app.input->registerRawInput(app.hwnd);
+    app.input->markMouseActivity(now); // wake the cat up so it visibly greets the user again
     app.destroyBuffer();
     app.ulwFailures = 0;
     app.isDragging = false;
@@ -869,7 +876,7 @@ void showContextMenu(AppState& app, POINT screenPt) {
     HMENU menu = CreatePopupMenu();
 
     // Status & live stats header
-    std::wstring statusStr = app.input.isRawInputRegistered
+    std::wstring statusStr = app.input->isRawInputRegistered
         ? L"\u25CF \u786C\u4EF6\u7EA7\u5168\u72B6\u6001\u76D1\u542C\u4E2D (Raw Input \u6E38\u620F/\u6253\u5B57)"
         : L"\u26A0 Raw Input \u672A\u542F\u52A8";
     AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, statusStr.c_str());
@@ -877,9 +884,9 @@ void showContextMenu(AppState& app, POINT screenPt) {
         AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"⚠ 刚才的游戏以管理员权限运行，键盘被 Windows 拦截了");
     }
 
-    std::wstring stats = L"\u4ECA\u65E5\u51FB\u952E " + std::to_wstring(app.input.totalKeystrokesToday)
-        + L"  \u00B7  KPM " + std::to_wstring(app.input.currentKPM())
-        + L"  \u00B7  \u6478\u732B " + std::to_wstring(app.physics.totalPetSessions) + L" \u6B21";
+    std::wstring stats = L"\u4ECA\u65E5\u51FB\u952E " + std::to_wstring(app.input->totalKeystrokesToday)
+        + L"  \u00B7  KPM " + std::to_wstring(app.input->currentKPM())
+        + L"  \u00B7  \u6478\u732B " + std::to_wstring(app.physics->totalPetSessions) + L" \u6B21";
     AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, stats.c_str());
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 
@@ -904,27 +911,27 @@ void showContextMenu(AppState& app, POINT screenPt) {
 
     // Cat Coat Skin submenu
     HMENU coatMenu = CreatePopupMenu();
-    AppendMenuW(coatMenu, MF_STRING | (app.settings.coatTheme == CatCoatTheme::ClassicBlack ? MF_CHECKED : 0), CMD_COAT_BLACK, L"\u7ECF\u5178\u5C0F\u9ED1\u732B (\u539F\u7248)");
-    AppendMenuW(coatMenu, MF_STRING | (app.settings.coatTheme == CatCoatTheme::Siamese ? MF_CHECKED : 0), CMD_COAT_SIAMESE, L"\u6316\u7164\u66B9\u7F57\u732B");
-    AppendMenuW(coatMenu, MF_STRING | (app.settings.coatTheme == CatCoatTheme::Shorthair ? MF_CHECKED : 0), CMD_COAT_SHORTHAIR, L"美短（银虎斑加白）");
-    AppendMenuW(coatMenu, MF_STRING | (app.settings.coatTheme == CatCoatTheme::OrangeWhite ? MF_CHECKED : 0), CMD_COAT_ORANGE_WHITE, L"橘白猫");
+    AppendMenuW(coatMenu, MF_STRING | (app.settings.coatTheme == CatCoatTheme::classicBlack ? MF_CHECKED : 0), CMD_COAT_BLACK, L"\u7ECF\u5178\u5C0F\u9ED1\u732B (\u539F\u7248)");
+    AppendMenuW(coatMenu, MF_STRING | (app.settings.coatTheme == CatCoatTheme::siamese ? MF_CHECKED : 0), CMD_COAT_SIAMESE, L"\u6316\u7164\u66B9\u7F57\u732B");
+    AppendMenuW(coatMenu, MF_STRING | (app.settings.coatTheme == CatCoatTheme::shorthair ? MF_CHECKED : 0), CMD_COAT_SHORTHAIR, L"美短（银虎斑加白）");
+    AppendMenuW(coatMenu, MF_STRING | (app.settings.coatTheme == CatCoatTheme::orangeWhite ? MF_CHECKED : 0), CMD_COAT_ORANGE_WHITE, L"橘白猫");
     AppendMenuW(menu, MF_POPUP, (UINT_PTR)coatMenu, L"\u732B\u54AA\u76AE\u80A4");
 
     // Keyboard Theme submenu
     HMENU kbMenu = CreatePopupMenu();
-    AppendMenuW(kbMenu, MF_STRING | (app.settings.keyboardTheme == KeyboardTheme::ClassicMilk ? MF_CHECKED : 0), CMD_KB_MILK, L"\u7ECF\u5178\u5976\u767D\u6696\u9EC4 (\u539F\u7248)");
-    AppendMenuW(kbMenu, MF_STRING | (app.settings.keyboardTheme == KeyboardTheme::MidnightHacker ? MF_CHECKED : 0), CMD_KB_HACKER, L"\u6697\u591C\u6781\u5BA2\u9ED1");
-    AppendMenuW(kbMenu, MF_STRING | (app.settings.keyboardTheme == KeyboardTheme::RetroCream ? MF_CHECKED : 0), CMD_KB_RETRO, L"\u590D\u53E4\u5976\u6CB9\u7070");
+    AppendMenuW(kbMenu, MF_STRING | (app.settings.keyboardTheme == KeyboardTheme::classicMilk ? MF_CHECKED : 0), CMD_KB_MILK, L"\u7ECF\u5178\u5976\u767D\u6696\u9EC4 (\u539F\u7248)");
+    AppendMenuW(kbMenu, MF_STRING | (app.settings.keyboardTheme == KeyboardTheme::midnightHacker ? MF_CHECKED : 0), CMD_KB_HACKER, L"\u6697\u591C\u6781\u5BA2\u9ED1");
+    AppendMenuW(kbMenu, MF_STRING | (app.settings.keyboardTheme == KeyboardTheme::retroCream ? MF_CHECKED : 0), CMD_KB_RETRO, L"\u590D\u53E4\u5976\u6CB9\u7070");
     AppendMenuW(menu, MF_POPUP, (UINT_PTR)kbMenu, L"\u952E\u76D8\u914D\u8272");
 
     // Eye Color submenu
     HMENU eyeMenu = CreatePopupMenu();
-    AppendMenuW(eyeMenu, MF_STRING | (app.settings.eyeTheme == EyeColorTheme::NeonChartreuse ? MF_CHECKED : 0), CMD_EYE_LIME, L"\u7ECF\u5178\u8367\u5149\u9EC4\u7EFF (\u539F\u7248)");
-    AppendMenuW(eyeMenu, MF_STRING | (app.settings.eyeTheme == EyeColorTheme::SiameseBlue ? MF_CHECKED : 0), CMD_EYE_BLUE, L"\u66B9\u7F57\u5B9D\u77F3\u84DD");
-    AppendMenuW(eyeMenu, MF_STRING | (app.settings.eyeTheme == EyeColorTheme::WarmAmber ? MF_CHECKED : 0), CMD_EYE_AMBER, L"\u7425\u73C0\u91D1\u77B3");
-    AppendMenuW(eyeMenu, MF_STRING | (app.settings.eyeTheme == EyeColorTheme::IceCyan ? MF_CHECKED : 0), CMD_EYE_CYAN, L"\u51B0\u6676\u6D45\u84DD");
-    AppendMenuW(eyeMenu, MF_STRING | (app.settings.eyeTheme == EyeColorTheme::SoftAmber ? MF_CHECKED : 0), CMD_EYE_SOFT_AMBER, L"柔和琥珀");
-    AppendMenuW(eyeMenu, MF_STRING | (app.settings.eyeTheme == EyeColorTheme::ReferenceHazel ? MF_CHECKED : 0), CMD_EYE_REFERENCE_HAZEL, L"淡金青绿");
+    AppendMenuW(eyeMenu, MF_STRING | (app.settings.eyeTheme == EyeColorTheme::neonChartreuse ? MF_CHECKED : 0), CMD_EYE_LIME, L"\u7ECF\u5178\u8367\u5149\u9EC4\u7EFF (\u539F\u7248)");
+    AppendMenuW(eyeMenu, MF_STRING | (app.settings.eyeTheme == EyeColorTheme::siameseBlue ? MF_CHECKED : 0), CMD_EYE_BLUE, L"\u66B9\u7F57\u5B9D\u77F3\u84DD");
+    AppendMenuW(eyeMenu, MF_STRING | (app.settings.eyeTheme == EyeColorTheme::warmAmber ? MF_CHECKED : 0), CMD_EYE_AMBER, L"\u7425\u73C0\u91D1\u77B3");
+    AppendMenuW(eyeMenu, MF_STRING | (app.settings.eyeTheme == EyeColorTheme::iceCyan ? MF_CHECKED : 0), CMD_EYE_CYAN, L"\u51B0\u6676\u6D45\u84DD");
+    AppendMenuW(eyeMenu, MF_STRING | (app.settings.eyeTheme == EyeColorTheme::softAmber ? MF_CHECKED : 0), CMD_EYE_SOFT_AMBER, L"柔和琥珀");
+    AppendMenuW(eyeMenu, MF_STRING | (app.settings.eyeTheme == EyeColorTheme::referenceHazel ? MF_CHECKED : 0), CMD_EYE_REFERENCE_HAZEL, L"淡金青绿");
     AppendMenuW(menu, MF_POPUP, (UINT_PTR)eyeMenu, L"\u77B3\u8272\u5207\u6362");
 
     // Scale submenu
@@ -1000,30 +1007,30 @@ void showContextMenu(AppState& app, POINT screenPt) {
             app.settings.saveToRegistry();
             break;
         case CMD_COAT_BLACK:
-            app.settings.coatTheme = CatCoatTheme::ClassicBlack;
-            app.settings.eyeTheme = EyeColorTheme::NeonChartreuse;
+            app.settings.coatTheme = CatCoatTheme::classicBlack;
+            app.settings.eyeTheme = EyeColorTheme::neonChartreuse;
             app.settings.saveToRegistry();
             break;
         case CMD_COAT_SIAMESE:
-            app.settings.coatTheme = CatCoatTheme::Siamese;
-            app.settings.eyeTheme = EyeColorTheme::SiameseBlue;
+            app.settings.coatTheme = CatCoatTheme::siamese;
+            app.settings.eyeTheme = EyeColorTheme::siameseBlue;
             app.settings.saveToRegistry();
             break;
         case CMD_COAT_SHORTHAIR:
         case CMD_COAT_ORANGE_WHITE:
-            app.settings.coatTheme = cmd == CMD_COAT_SHORTHAIR ? CatCoatTheme::Shorthair : CatCoatTheme::OrangeWhite;
-            app.settings.eyeTheme = EyeColorTheme::SoftAmber;
+            app.settings.coatTheme = cmd == CMD_COAT_SHORTHAIR ? CatCoatTheme::shorthair : CatCoatTheme::orangeWhite;
+            app.settings.eyeTheme = EyeColorTheme::softAmber;
             app.settings.saveToRegistry();
             break;
-        case CMD_EYE_SOFT_AMBER: app.settings.eyeTheme = EyeColorTheme::SoftAmber; app.settings.saveToRegistry(); break;
-        case CMD_EYE_REFERENCE_HAZEL: app.settings.eyeTheme = EyeColorTheme::ReferenceHazel; app.settings.saveToRegistry(); break;
-        case CMD_KB_MILK:   app.settings.keyboardTheme = KeyboardTheme::ClassicMilk; app.settings.saveToRegistry(); break;
-        case CMD_KB_HACKER: app.settings.keyboardTheme = KeyboardTheme::MidnightHacker; app.settings.saveToRegistry(); break;
-        case CMD_KB_RETRO:  app.settings.keyboardTheme = KeyboardTheme::RetroCream; app.settings.saveToRegistry(); break;
-        case CMD_EYE_LIME:  app.settings.eyeTheme = EyeColorTheme::NeonChartreuse; app.settings.saveToRegistry(); break;
-        case CMD_EYE_BLUE:  app.settings.eyeTheme = EyeColorTheme::SiameseBlue; app.settings.saveToRegistry(); break;
-        case CMD_EYE_AMBER: app.settings.eyeTheme = EyeColorTheme::WarmAmber; app.settings.saveToRegistry(); break;
-        case CMD_EYE_CYAN:  app.settings.eyeTheme = EyeColorTheme::IceCyan; app.settings.saveToRegistry(); break;
+        case CMD_EYE_SOFT_AMBER: app.settings.eyeTheme = EyeColorTheme::softAmber; app.settings.saveToRegistry(); break;
+        case CMD_EYE_REFERENCE_HAZEL: app.settings.eyeTheme = EyeColorTheme::referenceHazel; app.settings.saveToRegistry(); break;
+        case CMD_KB_MILK:   app.settings.keyboardTheme = KeyboardTheme::classicMilk; app.settings.saveToRegistry(); break;
+        case CMD_KB_HACKER: app.settings.keyboardTheme = KeyboardTheme::midnightHacker; app.settings.saveToRegistry(); break;
+        case CMD_KB_RETRO:  app.settings.keyboardTheme = KeyboardTheme::retroCream; app.settings.saveToRegistry(); break;
+        case CMD_EYE_LIME:  app.settings.eyeTheme = EyeColorTheme::neonChartreuse; app.settings.saveToRegistry(); break;
+        case CMD_EYE_BLUE:  app.settings.eyeTheme = EyeColorTheme::siameseBlue; app.settings.saveToRegistry(); break;
+        case CMD_EYE_AMBER: app.settings.eyeTheme = EyeColorTheme::warmAmber; app.settings.saveToRegistry(); break;
+        case CMD_EYE_CYAN:  app.settings.eyeTheme = EyeColorTheme::iceCyan; app.settings.saveToRegistry(); break;
         case CMD_SCALE_65:  app.settings.scale = 0.65f; applyWindowScaleAndPosition(app, true); break;
         case CMD_SCALE_85:  app.settings.scale = 0.85f; applyWindowScaleAndPosition(app, true); break;
         case CMD_SCALE_100: app.settings.scale = 1.00f; applyWindowScaleAndPosition(app, true); break;
@@ -1071,7 +1078,7 @@ bool physicsLooksSane(const CatPhysics& p) {
         p.hindFoot.x.value, p.hindFoot.y.value, p.bodyShiftX.value, p.bodyTilt.value,
         p.bodySquash.value, p.headTilt.value, p.headYaw.value, p.headPitch.value,
         p.headOffsetY.value, p.eyeGaze.x.value, p.eyeGaze.y.value, p.pupilScale.value,
-        p.huntIntensity.value, p.mouseOffset.x.value, p.mouseOffset.y.value, p.time
+        p.huntIntensity.value, p.mouseOffset.x.value, p.mouseOffset.y.value, static_cast<float>(p.time)
     };
     for (float v : vals) {
         if (!std::isfinite(v) || std::fabs(v) > 1.0e6f) return false;
@@ -1091,13 +1098,13 @@ void tickAndRender(AppState& app) {
     // Optional menu demo typing burst
     if (app.demoActive) {
         static const PhysicalKey demoKeys[] = {
-            PhysicalKey::W, PhysicalKey::A, PhysicalKey::S, PhysicalKey::D,
-            PhysicalKey::F, PhysicalKey::J, PhysicalKey::O, PhysicalKey::E,
-            PhysicalKey::Space, PhysicalKey::LeftShift
+            PhysicalKey::w, PhysicalKey::a, PhysicalKey::s, PhysicalKey::d,
+            PhysicalKey::f, PhysicalKey::j, PhysicalKey::o, PhysicalKey::e,
+            PhysicalKey::space, PhysicalKey::leftShift
         };
         int targetIdx = (int)((now - app.demoStartTime) / 0.13);
         while (app.demoStepIdx <= targetIdx && app.demoStepIdx < 10) {
-            app.physics.triggerKeyDown(demoKeys[app.demoStepIdx], app.settings);
+            app.physics->triggerKeyDown(demoKeys[app.demoStepIdx]);
             app.demoStepIdx++;
         }
         if (app.demoStepIdx >= 10) app.demoActive = false;
@@ -1108,13 +1115,13 @@ void tickAndRender(AppState& app) {
     int w = std::max(1, (int)(wr.right - wr.left));
     int h = std::max(1, (int)(wr.bottom - wr.top));
 
-    app.physics.step(dt, wr, app.input, app.settings);
-    if (!physicsLooksSane(app.physics)) {
+    app.physics->step(dt, toMacScreen(wr));
+    if (!physicsLooksSane(*app.physics)) {
         // A single non-finite value would otherwise make every later frame draw nothing (the cat
         // "vanishes" until restart). Rebuild the pose but keep the session statistics.
-        int pets = app.physics.totalPetSessions;
-        app.physics = CatPhysics();
-        app.physics.totalPetSessions = pets;
+        int pets = app.physics->totalPetSessions;
+        app.physics = std::make_unique<CatPhysics>();
+        app.physics->totalPetSessions = pets;
     }
 
     // Smart Click-Through + Petting Detection
@@ -1123,15 +1130,15 @@ void tickAndRender(AppState& app) {
         GetCursorPos(&cur);
         if (PtInRect(&wr, cur)) {
             Pt cp = {
-                (float)(cur.x - wr.left) / (float)w * CatPhysics::CanvasWidth,
-                (float)(cur.y - wr.top)  / (float)h * CatPhysics::CanvasHeight
+                (float)(cur.x - wr.left) / (float)w * CatPhysics::canvasSize.width,
+                (float)(cur.y - wr.top)  / (float)h * CatPhysics::canvasSize.height
             };
-            CatHitZone zone = CatRenderer::hitTest(cp, app.physics, app.settings.coatTheme);
-            if (zone == CatHitZone::Head) {
+            CatHitZone zone = CatRenderer::hitTest(cp, *app.physics, false);
+            if (zone == CatHitZone::head) {
                 if (app.hasLastHover) {
                     float d = std::hypot(cp.x - app.lastHoverCanvas.x, cp.y - app.lastHoverCanvas.y);
                     if (d > 1.2f && d < 80.0f) {
-                        app.physics.registerPetStroke(cp, d, true, app.settings);
+                        app.physics->registerPetStroke(cp, d, true);
                     }
                 }
                 app.lastHoverCanvas = cp;
@@ -1141,7 +1148,7 @@ void tickAndRender(AppState& app) {
             }
             // Holding Alt temporarily unlocks click-through so user can ALWAYS right-click or drag the cat!
             bool altHeld = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
-            bool clickThrough = (app.settings.fullClickThrough && !altHeld) || (zone == CatHitZone::None);
+            bool clickThrough = (app.settings.fullClickThrough && !altHeld) || (zone == CatHitZone::none);
             setClickThrough(app.hwnd, clickThrough);
         } else {
             app.hasLastHover = false;
@@ -1156,8 +1163,11 @@ void tickAndRender(AppState& app) {
     Gdiplus::Bitmap bmp(w, h, w * 4, PixelFormat32bppPARGB, static_cast<BYTE*>(app.dibBits));
     Gdiplus::Graphics g(&bmp);
     g.Clear(Gdiplus::Color(0, 0, 0, 0));
-    g.ScaleTransform((float)w / CatPhysics::CanvasWidth, (float)h / CatPhysics::CanvasHeight);
-    CatRenderer::draw(g, app.physics, app.settings);
+    g.ScaleTransform((float)w / CatPhysics::canvasSize.width, (float)h / CatPhysics::canvasSize.height);
+    {
+        GdiplusCanvas canvas(g);
+        CatRenderer::draw(canvas, *app.physics, false);
+    }
 
     POINT ptDst = { wr.left, wr.top };
     SIZE szWnd = { w, h };
@@ -1193,7 +1203,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     AppState* app = g_app;
     switch (msg) {
         case WM_INPUT:
-            if (app) app->input.handleRawInput(lParam);
+            if (app) app->input->handleRawInput(lParam);
             return 0;
 
         case WM_TIMER:
@@ -1207,7 +1217,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     case WTS_CONSOLE_DISCONNECT:
                     case WTS_REMOTE_DISCONNECT:
                         // Win+L: the key-ups for Win and L go to the secure desktop, never to us.
-                        app->input.resetAllState();
+                        app->input->resetAllState();
                         break;
                     case WTS_SESSION_UNLOCK:
                     case WTS_SESSION_LOGON:
@@ -1482,8 +1492,24 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
         if (!hMutex) hMutex = CreateMutexW(nullptr, FALSE, kMutexName);
     }
 
+    // 偏好设置存注册表（键名和 macOS 版一样）；要在任何人碰 CatSettings::shared() 之前装上
+    Defaults::install(std::make_unique<RegistryDefaults>());
+    {
+        wchar_t appData[MAX_PATH] = {};
+        if (GetEnvironmentVariableW(L"APPDATA", appData, MAX_PATH)) {
+            PetLibrary::installDataDirectory(std::filesystem::path(appData) / L"CoolCat");
+        }
+    }
+    bootstrapCore();
+    KeyHabitDetector::windowsShortcuts() = true;
+
     AppState app;
     g_app = &app;
+    {
+        auto engine = std::make_unique<WinInputEngine>();
+        app.input = engine.get();
+        InputEngine::install(std::move(engine));
+    }
     app.settings.loadFromRegistry();
     app.isElevated = isCurrentProcessElevated();
 
@@ -1509,8 +1535,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
         setAutoStartEnabled(true);
     }
 
-    app.input.onKeyDown = [&](PhysicalKey k) { app.physics.triggerKeyDown(k, app.settings); };
-    app.input.onMouseClick = [&](int btn, bool down) { app.physics.triggerMouseClick(btn, down, app.settings); };
+    app.input->onKeyDown = [&](PhysicalKey k) { app.physics->triggerKeyDown(k); };
+    app.input->onMouseClick = [&](int btn, bool down) { app.physics->triggerMouseClick(btn, down); };
 
     WNDCLASSEXW wc = {};
     wc.cbSize = sizeof(wc);
@@ -1545,8 +1571,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
         if (g_msgTaskbarCreated) ChangeWindowMessageFilterEx(app.menuOwnerHwnd, g_msgTaskbarCreated, MSGFLT_ALLOW, nullptr);
     }
 
-    int initW = (int)std::round(CatPhysics::CanvasWidth * app.settings.scale);
-    int initH = (int)std::round(CatPhysics::CanvasHeight * app.settings.scale);
+    int initW = (int)std::round(CatPhysics::canvasSize.width * app.settings.scale);
+    int initH = (int)std::round(CatPhysics::canvasSize.height * app.settings.scale);
     int initX = 0, initY = 0;
     if (app.settings.posX != -99999 && app.settings.posY != -99999) {
         initX = app.settings.posX; initY = app.settings.posY;
@@ -1573,7 +1599,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     }
 
     applyWindowScaleAndPosition(app, false);
-    app.input.registerRawInput(app.hwnd);
+    app.input->registerRawInput(app.hwnd);
     registerTrayIcon(app);
 
     // Win+L / fast-user-switch notifications (see recoverAfterSystemEvent)

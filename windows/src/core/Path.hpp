@@ -227,6 +227,43 @@ public:
         return out;
     }
 
+    // MARK: 和 Swift CGMutablePath 同名、同参数顺序的写法（翻译时直接照抄）
+
+    void addLine(Pt to) { line(to); }
+    void addQuadCurve(Pt to, Pt control) { quad(control, to); }
+    void addCurve(Pt to, Pt control1, Pt control2) { curve(control1, control2, to); }
+    void closeSubpath() { close(); }
+    void addLines(const std::vector<Pt>& between) { lines(between); }
+    void addRect(const Rect& r) { rect(r); }
+    void addEllipse(const Rect& in) { ellipse(in); }
+    void addRoundedRect(const Rect& in, float cornerWidth, float cornerHeight) {
+        roundedRect(in, cornerWidth, cornerHeight);
+    }
+    void addArc(Pt center, float radius, float startAngle, float endAngle, bool clockwise) {
+        arc(center, radius, startAngle, endAngle, clockwise);
+    }
+    void addArc(Pt tangent1End, Pt tangent2End, float radius) { arcTo(tangent1End, tangent2End, radius); }
+    void addPath(const Path& other, const Affine& transform = Affine::identity()) { append(other, transform); }
+
+    /// CGPath(ellipseIn:transform:nil)
+    static Path ellipseIn(const Rect& r) {
+        Path p;
+        p.ellipse(r);
+        return p;
+    }
+    /// CGPath(roundedRect:cornerWidth:cornerHeight:transform:nil)
+    static Path roundedRectIn(const Rect& r, float cornerWidth, float cornerHeight) {
+        Path p;
+        p.roundedRect(r, cornerWidth, cornerHeight);
+        return p;
+    }
+    /// CGPath(rect:transform:nil)
+    static Path rectIn(const Rect& r) {
+        Path p;
+        p.rect(r);
+        return p;
+    }
+
     /// 所有点的外接矩形（粗略：含控制点）
     Rect bounds() const {
         bool any = false;
@@ -265,7 +302,7 @@ private:
     void appendArcCurves(Pt center, float radius, float startAngle, float sweep) {
         if (std::fabs(sweep) < 1e-6f) return;
         const int pieces = std::max(1, static_cast<int>(std::ceil(std::fabs(sweep) / (kPi / 2) - 1e-4f)));
-        const float step = sweep / pieces;
+        const float step = sweep / static_cast<float>(pieces);
         const float k = 4.0f / 3.0f * std::tan(step / 4);
         float a = startAngle;
         for (int i = 0; i < pieces; ++i) {

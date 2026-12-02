@@ -74,9 +74,11 @@ public:
     void beginPath() { path_.clear(); }
     void move(Pt p) { path_.move(state_.ctm.apply(p)); }
     void addLine(Pt p) { path_.line(state_.ctm.apply(p)); }
-    void addQuadCurve(Pt control, Pt end) { path_.quad(state_.ctm.apply(control), state_.ctm.apply(end)); }
-    void addCurve(Pt c1, Pt c2, Pt end) {
-        path_.curve(state_.ctm.apply(c1), state_.ctm.apply(c2), state_.ctm.apply(end));
+    /// 参数顺序和 Swift 一样：终点在前（ctx.addQuadCurve(to:control:)）
+    void addQuadCurve(Pt to, Pt control) { path_.quad(state_.ctm.apply(control), state_.ctm.apply(to)); }
+    /// ctx.addCurve(to:control1:control2:)
+    void addCurve(Pt to, Pt control1, Pt control2) {
+        path_.curve(state_.ctm.apply(control1), state_.ctm.apply(control2), state_.ctm.apply(to));
     }
     void closePath() { path_.close(); }
     void addLines(const std::vector<Pt>& points) {

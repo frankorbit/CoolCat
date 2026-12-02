@@ -5,8 +5,12 @@
 #include <functional>
 #include <string>
 #include <vector>
+#include <fstream>
+#include <map>
+#include <sstream>
 #include <ImageIO/ImageIO.h>
 #include "CGCanvas.hpp"
+#include "../../windows/src/core/Core.hpp"
 
 using namespace coolcat;
 
@@ -40,6 +44,8 @@ void savePNG(CGContextRef ctx, const std::string& name) {
     CFRelease(url);
     CGImageRelease(image);
 }
+
+void savePNGCell(CGContextRef ctx, const std::string& name) { savePNG(ctx, name); }
 
 /// 逐像素比：差超过 tolerance 的像素数
 int diffPixels(CGContextRef a, CGContextRef b, int tolerance, int* maxDiff) {
@@ -148,7 +154,7 @@ void runCanvasScenes() {
               c.setLineWidth(4);
               c.setLineCap(LineCap::Round);
               c.move({-50, 40});
-              c.addQuadCurve({0, -60}, {50, 40});
+              c.addQuadCurve({50, 40}, {0, -60});
               c.strokePath();
               c.restoreGState();
           });
@@ -173,7 +179,7 @@ void runCanvasScenes() {
               c.move({0, 0});
               c.addLine({60, 0});
               c.translateBy(50, 50);
-              c.addCurve({20, 0}, {40, 60}, {0, 60});
+              c.addCurve({0, 60}, {20, 0}, {40, 60});
               c.closePath();
               c.setFillColor(kMint);
               c.fillPath();
@@ -320,11 +326,217 @@ void runCanvasScenes() {
     }
 }
 
+// MARK: - 渲染器：和 Swift 版逐像素比
+
+constexpr int kCellW = 360;
+constexpr int kCellH = 320;
+
+CGContextRef makeCell() {
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(nullptr, kCellW * kScale, kCellH * kScale, 8, 0, space,
+                                             kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(space);
+    CGContextTranslateCTM(ctx, 0, kCellH * kScale);
+    CGContextScaleCTM(ctx, kScale, -kScale);
+    return ctx;
+}
+
+/// 读 Swift 画好的 PNG 到同样格式的位图里
+CGContextRef loadPNG(const std::string& path) {
+    CFURLRef url = CFURLCreateFromFileSystemRepresentation(nullptr, reinterpret_cast<const UInt8*>(path.c_str()),
+                                                           static_cast<CFIndex>(path.size()), false);
+    CGImageSourceRef source = CGImageSourceCreateWithURL(url, nullptr);
+    CFRelease(url);
+    if (!source) return nullptr;
+    CGImageRef image = CGImageSourceCreateImageAtIndex(source, 0, nullptr);
+    CFRelease(source);
+    if (!image) return nullptr;
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(nullptr, kCellW * kScale, kCellH * kScale, 8, 0, space,
+                                             kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(space);
+    CGContextDrawImage(ctx, CGRectMake(0, 0, kCellW * kScale, kCellH * kScale), image);
+    CGImageRelease(image);
+    return ctx;
+}
+
+int diffCells(CGContextRef a, CGContextRef b, int tolerance, int* maxDiff) {
+    const auto* pa = static_cast<const uint8_t*>(CGBitmapContextGetData(a));
+    const auto* pb = static_cast<const uint8_t*>(CGBitmapContextGetData(b));
+    const size_t rowA = CGBitmapContextGetBytesPerRow(a);
+    const size_t rowB = CGBitmapContextGetBytesPerRow(b);
+    int count = 0;
+    *maxDiff = 0;
+    for (int y = 0; y < kCellH * kScale; ++y) {
+        for (int x = 0; x < kCellW * kScale; ++x) {
+            int worst = 0;
+            for (int c = 0; c < 4; ++c) {
+                worst = std::max(worst, std::abs(int(pa[y * rowA + x * 4 + c]) - int(pb[y * rowB + x * 4 + c])));
+            }
+            *maxDiff = std::max(*maxDiff, worst);
+            if (worst > tolerance) ++count;
+        }
+    }
+    return count;
+}
+
+template <typename E>
+std::optional<E> caseNamed(const std::string& name, const std::vector<std::pair<const char*, E>>& table) {
+    for (const auto& entry : table) {
+        if (name == entry.first) return entry.second;
+    }
+    return std::nullopt;
+}
+
+/// 按 scenarios.txt 的一行设置好设置和物理状态
+bool applyScenario(const std::vector<std::pair<std::string, std::string>>& pairs, CatPhysics& physics) {
+    CatSettings& settings = CatSettings::shared();
+    settings.coatTheme = CatCoatTheme::classicBlack;
+    settings.eyeTheme = EyeColorTheme::neonChartreuse;
+    settings.keyboardTheme = KeyboardTheme::classicMilk;
+    settings.accessory = CatAccessory::none;
+    settings.showKeyLegends = false;
+    PetLibrary::shared().select(static_cast<const PetSpec*>(nullptr));
+    const std::map<std::string, Spring1D CatPhysics::*> springs = {
+        {"headYaw", &CatPhysics::headYaw}, {"headPitch", &CatPhysics::headPitch},
+        {"headTilt", &CatPhysics::headTilt}, {"bodyTilt", &CatPhysics::bodyTilt},
+        {"bodySquash", &CatPhysics::bodySquash}, {"headOffsetY", &CatPhysics::headOffsetY},
+        {"bodyShiftX", &CatPhysics::bodyShiftX}, {"earFold", &CatPhysics::earFold},
+        {"earTwitch", &CatPhysics::earTwitch}, {"hindFootActive", &CatPhysics::hindFootActive},
+        {"headphonesOn", &CatPhysics::headphonesOn}, {"huntIntensity", &CatPhysics::huntIntensity},
+        {"pupilScale", &CatPhysics::pupilScale}, {"mouthOpen", &CatPhysics::mouthOpen},
+        {"nightCap", &CatPhysics::nightCap}, {"crownPop", &CatPhysics::crownPop}, {"boomMic", &CatPhysics::boomMic},
+        {"mousePressLeft", &CatPhysics::mousePressLeft}, {"mousePressRight", &CatPhysics::mousePressRight},
+        {"spectrumVisibility", &CatPhysics::spectrumVisibility}};
+    const std::map<std::string, std::pair<Spring2D CatPhysics::*, bool>> springs2D = {
+        {"eyeGazeX", {&CatPhysics::eyeGaze, true}}, {"eyeGazeY", {&CatPhysics::eyeGaze, false}},
+        {"leftPawX", {&CatPhysics::leftPaw, true}}, {"leftPawY", {&CatPhysics::leftPaw, false}},
+        {"rightPawX", {&CatPhysics::rightPaw, true}}, {"rightPawY", {&CatPhysics::rightPaw, false}},
+        {"hindFootX", {&CatPhysics::hindFoot, true}}, {"hindFootY", {&CatPhysics::hindFoot, false}},
+        {"mouseOffsetX", {&CatPhysics::mouseOffset, true}}, {"mouseOffsetY", {&CatPhysics::mouseOffset, false}}};
+    const std::map<std::string, bool CatPhysics::*> flags = {{"leftPawOnMouse", &CatPhysics::leftPawOnMouse},
+                                                            {"leftPawTyping", &CatPhysics::leftPawTyping},
+                                                            {"rightPawTyping", &CatPhysics::rightPawTyping}};
+    for (const auto& [key, value] : pairs) {
+        const float number = static_cast<float>(std::atof(value.c_str()));
+        if (key == "coat") {
+            settings.coatTheme = caseNamed<CatCoatTheme>(value, {{"classicBlack", CatCoatTheme::classicBlack},
+                                                                 {"siamese", CatCoatTheme::siamese},
+                                                                 {"shorthair", CatCoatTheme::shorthair},
+                                                                 {"orangeWhite", CatCoatTheme::orangeWhite}})
+                                     .value_or(CatCoatTheme::classicBlack);
+        } else if (key == "eye") {
+            settings.eyeTheme = caseNamed<EyeColorTheme>(value, {{"neonChartreuse", EyeColorTheme::neonChartreuse},
+                                                                 {"siameseBlue", EyeColorTheme::siameseBlue},
+                                                                 {"warmAmber", EyeColorTheme::warmAmber},
+                                                                 {"iceCyan", EyeColorTheme::iceCyan},
+                                                                 {"softAmber", EyeColorTheme::softAmber},
+                                                                 {"referenceHazel", EyeColorTheme::referenceHazel}})
+                                    .value_or(EyeColorTheme::neonChartreuse);
+        } else if (key == "keyboard") {
+            settings.keyboardTheme = caseNamed<KeyboardTheme>(value, {{"classicMilk", KeyboardTheme::classicMilk},
+                                                                      {"midnightHacker", KeyboardTheme::midnightHacker},
+                                                                      {"retroCream", KeyboardTheme::retroCream}})
+                                         .value_or(KeyboardTheme::classicMilk);
+        } else if (key == "accessory") {
+            settings.accessory = caseNamed<CatAccessory>(value, {{"none", CatAccessory::none},
+                                                                 {"bell", CatAccessory::bell},
+                                                                 {"scarf", CatAccessory::scarf},
+                                                                 {"bow", CatAccessory::bow},
+                                                                 {"shades", CatAccessory::shades}})
+                                     .value_or(CatAccessory::none);
+        } else if (key == "allow") {
+            // 只影响比较的宽松程度，在 runRendererScenes 里读
+        } else if (key == "legends") {
+            settings.showKeyLegends = value == "1";
+        } else if (key == "pet") {
+            std::optional<PetSpec> pet = PetLibrary::shared().pet(value);
+            if (!pet) return false;
+            PetLibrary::shared().select(pet);
+        } else if (auto it = springs.find(key); it != springs.end()) {
+            (physics.*(it->second)).value = number;
+        } else if (auto it2 = springs2D.find(key); it2 != springs2D.end()) {
+            Spring2D& spring = physics.*(it2->second.first);
+            (it2->second.second ? spring.x : spring.y).value = number;
+        } else if (auto it3 = flags.find(key); it3 != flags.end()) {
+            physics.*(it3->second) = value == "1";
+        } else if (key == "time") {
+            physics.time = number;
+        } else if (key == "tailPhase") {
+            physics.tailPhase = number;
+        } else if (key == "petHeadIntensity") {
+            physics.petHeadIntensity = number;
+        } else if (key == "petBodyIntensity") {
+            physics.petBodyIntensity = number;
+        } else if (key == "sleepiness") {
+            physics.sleepiness = number;
+        } else {
+            std::printf("未知的 key：%s\n", key.c_str());
+            return false;
+        }
+    }
+    return true;
+}
+
+/// 每个场景：C++ 渲染器画一遍，和 swiftDir 里同名的 PNG 比
+void runRendererScenes(const std::string& scenariosPath, const std::string& swiftDir) {
+    CatSettings::shared().persistChanges = false;
+    bootstrapCore();
+    std::ifstream in(scenariosPath);
+    std::string line;
+    while (std::getline(in, line)) {
+        if (line.empty() || line[0] == '#') continue;
+        std::istringstream words(line);
+        std::string name;
+        words >> name;
+        std::vector<std::pair<std::string, std::string>> pairs;
+        std::string word;
+        while (words >> word) {
+            const size_t eq = word.find('=');
+            if (eq != std::string::npos) pairs.emplace_back(word.substr(0, eq), word.substr(eq + 1));
+        }
+        CatPhysics physics;
+        if (!applyScenario(pairs, physics)) {
+            std::printf("FAIL render/%s（场景设不上）\n", name.c_str());
+            ++failures;
+            continue;
+        }
+        CGContextRef mine = makeCell();
+        {
+            CGCanvas canvas(mine);
+            CatRenderer::draw(canvas, physics, false);
+        }
+        CGContextRef swift = loadPNG(swiftDir + "/" + name + ".png");
+        if (!swift) {
+            std::printf("FAIL render/%s（没有 Swift 参考图）\n", name.c_str());
+            ++failures;
+            CGContextRelease(mine);
+            continue;
+        }
+        int maxDiff = 0;
+        // 容差：抗锯齿和字形栅格化的细小差别（每通道 24/255 以内不算）；超出的像素占比要很小
+        const int bad = diffCells(mine, swift, 24, &maxDiff);
+        int allowed = kCellW * kCellH * kScale * kScale / 2000;  // 0.05%
+        for (const auto& [key, value] : pairs) {
+            if (key == "allow") allowed = std::atoi(value.c_str());
+        }
+        const bool ok = bad <= allowed;
+        std::printf("%s render/%s (%d px off, max diff %d)\n", ok ? "PASS" : "FAIL", name.c_str(), bad, maxDiff);
+        if (!ok) {
+            ++failures;
+            savePNGCell(mine, name + "-cpp.png");
+        }
+        CGContextRelease(mine);
+        CGContextRelease(swift);
+    }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     if (argc > 1) outDir = argv[1];
     runCanvasScenes();
+    if (argc > 3) runRendererScenes(argv[2], argv[3]);
     std::printf(failures == 0 ? "ALL PASS\n" : "%d FAILED\n", failures);
     return failures == 0 ? 0 : 1;
 }
