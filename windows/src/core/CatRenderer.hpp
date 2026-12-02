@@ -19,7 +19,7 @@
 #include "Canvas.hpp"
 #include "CatBond.hpp"
 #include "CatPhysics.hpp"
-#include "ClaudeTypes.hpp"
+#include "ClaudeBridge.hpp"
 #include "Color.hpp"
 #include "Geometry.hpp"
 #include "Holiday.hpp"
@@ -106,76 +106,6 @@ inline void drawRow(Canvas& ctx, const AttributedRow& row, Pt at) {
         ctx.drawText(run.text, run.font, run.color, Pt{x, at.y});
         x += ctx.measureText(run.text, run.font).width;
     }
-}
-
-/// ClaudeActivityTracker.label(forTool:)：工具名 → 小猫气泡里的中文动作
-/// （ClaudeBridge.swift 的会话跟踪第四期才移植；这两个纯函数先放这里，移植时挪过去）
-inline std::string claudeToolLabel(const std::optional<std::string>& toolName) {
-    if (!toolName) return "思考中";
-    const std::string& tool = *toolName;
-    auto isAny = [&](std::initializer_list<const char*> names) {
-        for (const char* name : names) {
-            if (tool == name) return true;
-        }
-        return false;
-    };
-    auto hasPrefix = [&](const std::string& prefix) { return tool.compare(0, prefix.size(), prefix) == 0; };
-    // String.components(separatedBy:)
-    auto components = [&](const std::string& separator) {
-        std::vector<std::string> parts;
-        size_t start = 0;
-        while (true) {
-            const size_t found = tool.find(separator, start);
-            if (found == std::string::npos) {
-                parts.push_back(tool.substr(start));
-                break;
-            }
-            parts.push_back(tool.substr(start, found - start));
-            start = found + separator.size();
-        }
-        return parts;
-    };
-    if (isAny({"Bash", "BashOutput", "KillShell", "KillBash", "shell", "exec_command", "unified_exec", "run_command",
-               "command_status", "send_command_input", "manage_task"})) {
-        return "跑命令";
-    }
-    if (isAny({"Edit", "MultiEdit", "Write", "NotebookEdit", "apply_patch", "edit_file", "write_file", "write_to_file",
-               "replace_file_content", "multi_replace_file_content"})) {
-        return "写代码";
-    }
-    if (isAny({"Read", "read_file", "view_file", "view_file_outline", "view_code_item", "read_resource"})) return "读代码";
-    if (isAny({"Grep", "Glob", "LS", "grep_search", "find_by_name", "list_dir", "list_resources"})) return "翻文件";
-    if (isAny({"WebFetch", "WebSearch", "search_web", "read_url_content", "browser_subagent"})) return "上网查";
-    if (isAny({"Task", "Agent", "invoke_subagent", "define_subagent", "manage_subagents", "send_message", "run_workflow",
-               "swarm"})) {
-        return "派小弟";
-    }
-    if (isAny({"TodoWrite", "update_steps", "enter_plan_mode", "exit_plan_mode"})) return "列计划";
-    if (isAny({"AskUserQuestion", "ask_question"})) return "有问题问你";
-    if (isAny({"call_mcp_tool"})) return "用工具";
-    if (hasPrefix("browser_")) {
-        return "上网查";
-    }
-    if (hasPrefix("mcp__")) {
-        // mcp__server__tool → 显示 server 名
-        const std::vector<std::string> parts = components("__");
-        return parts.size() >= 2 ? "用 " + parts[1] : "用工具";
-    }
-    if (hasPrefix("mcp_")) {
-        const std::vector<std::string> parts = components("_");
-        return parts.size() >= 2 && !parts[1].empty() ? "用 " + parts[1] : "用工具";
-    }
-    return tool;
-}
-
-/// ClaudeActivityTracker.formatElapsed：「12s」「3m」「1h05m」
-inline std::string formatElapsed(double seconds) {
-    const int s = static_cast<int>(std::max(0.0, seconds));
-    if (s < 60) return std::to_string(s) + "s";
-    if (s < 3600) return std::to_string(s / 60) + "m";
-    char buffer[32];
-    std::snprintf(buffer, sizeof(buffer), "%dh%02dm", s / 3600, (s % 3600) / 60);
-    return buffer;
 }
 
 inline std::vector<CoatPoint> toCoatPoints(const std::vector<Pt>& points) {
@@ -2591,7 +2521,7 @@ private:
         if (lines.empty()) {
             switch (status.kind) {
                 case ClaudeStatus::Kind::working:
-                    lines = {ClaudeSessionLine{"", catrenderer_detail::claudeToolLabel(status.tool),
+                    lines = {ClaudeSessionLine{"", ClaudeActivityTracker::label(status.tool),
                                                ClaudeSessionLine::Kind::working, std::nullopt}};
                     break;
                 case ClaudeStatus::Kind::waiting:
@@ -2726,7 +2656,7 @@ private:
             row.push_back(TextRun{line.detail, line.project.empty() ? boldFont : regularFont,
                                   line.project.empty() ? white : detailColor});
             if (line.elapsed) {
-                row.push_back(TextRun{" · " + catrenderer_detail::formatElapsed(*line.elapsed), regularFont, dim});
+                row.push_back(TextRun{" · " + ClaudeActivityTracker::formatElapsed(*line.elapsed), regularFont, dim});
             }
             rendered.push_back(row);
         }

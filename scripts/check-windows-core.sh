@@ -7,6 +7,7 @@
 #   5. 串门带话的三种窗口：Swift 真视图和 VisitBubbleArt / VisitNoteArt / VisitUrgentArt 画 tests/windows-core/visit-scenarios.txt，逐像素比
 #   6. 小本本、客人猫的互动特效、打架烟尘：两边画 tests/windows-core/visit-art-scenarios.txt，逐像素比
 #   7. 串门互动的纯逻辑：Swift 和 C++ 跑同样的调用，逐行比结果（tests/windows-core/visits）
+#   8. 陪你干活的纯逻辑和 JSON：Swift 和 C++ 跑同样的调用，逐行 / 逐字节比（tests/windows-core/agents）
 # 用法：scripts/check-windows-core.sh [不一致时存图的目录]
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -53,3 +54,7 @@ bash "$ROOT/tests/windows-core/visits/run.sh"
 
 # 音乐：频谱 / 鼓点 / 速度分析 Swift(vDSP) ↔ C++ 逐块对照，MusicMonitor 与分析器门面的逻辑测试
 bash "$ROOT/tests/windows-core/audio/run.sh"
+
+# 陪你干活（Claude / Codex hook、状态文件与 ctl 命令行、番茄钟、开会、踢文件）的纯逻辑：Swift 和 C++ 跑同一组调用，
+# 逐行比结果；hook 配置文件、状态 JSON、ctl 的输出逐字节比（tests/windows-core/agents）
+bash "$ROOT/tests/windows-core/agents/run.sh"
