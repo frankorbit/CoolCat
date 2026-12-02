@@ -125,6 +125,8 @@ final class VisitCompanion {
         let since: CFTimeInterval
         let letter: String?
         let noteStyle: VisitNoteStyle?
+        /// 带话附的图（已校验过的字节）
+        var imageData: Data?
         /// 对方的协议版本（敲门时说的）
         let version: Int
     }
@@ -162,6 +164,9 @@ final class VisitCompanion {
         /// 带话来的：那句话与展示样式；送出已读回执后 readAckSent = true
         var letter: String?
         var noteStyle: VisitNoteStyle = .envelope
+        /// 带话附的图：解码好的（显示用）和原始字节（存储用）
+        var letterImage: NSImage?
+        var letterImageData: Data?
         var readAckSent = false
         var noteOverlay: VisitNoteOverlay? = nil
         var urgentOverlay: VisitUrgentOverlay? = nil
@@ -286,16 +291,21 @@ extension VisitCompanion {
     /// 去这位同事家串门（菜单里点的，或者溜达时自己想去）；可选带一句话
     /// - Returns: 出发了没有（已经在外面串门、不合群时不出发）
     @discardableResult
-    func visit(_ peer: VisitNetwork.Peer, letter: String? = nil, style: VisitNoteStyle? = nil) -> Bool {
+    func visit(_ peer: VisitNetwork.Peer, letter: String? = nil, style: VisitNoteStyle? = nil,
+               image: NSImage? = nil) -> Bool {
         guard trip == nil, !CatSettings.shared.visitDoorMode.staysHome else { return false }
-        let text = peer.acceptsLetters ? letter.flatMap(VisitLetter.cleanNonEmpty) : nil
+        // 只发了图没写字：替它写一句，后面「有没有带话」都按有字来走
+        let imageCode = peer.acceptsLetterImages ? image.flatMap(VisitLetterImage.encode) : nil
+        let written = letter.flatMap(VisitLetter.cleanNonEmpty) ?? (imageCode != nil ? VisitLetter.imageOnlyText : nil)
+        let text = peer.acceptsLetters ? written : nil
         let sendStyle = text != nil ? (style ?? .envelope) : nil
         let link = network.connect(to: peer)
         trip = Trip(state: .knocking, link: link, hostName: peer.name, hostID: peer.id, since: CACurrentMediaTime(),
                     letter: text, noteStyle: sendStyle)
         link.onMessage = { [weak self] message in self?.handleAsGuest(message) }
         link.onClose = { [weak self] in self?.tripEnded(notice: nil) }
-        link.send(.knock(profile: .mine, version: VisitService.protocolVersion, letter: text, style: sendStyle?.rawValue))
+        link.send(.knock(profile: .mine, version: VisitService.protocolVersion, letter: text,
+                         style: sendStyle?.rawValue, image: text != nil ? imageCode : nil))
         return true
     }
 
@@ -445,11 +455,16 @@ extension VisitCompanion {
     private func handleAsHost(_ message: VisitMessage, from link: VisitLink) {
         let key = ObjectIdentifier(link)
         switch message {
-        case .knock(let profile, let version, let letter, let rawStyle):
+        case .knock(let profile, let version, let letter, let rawStyle, let image):
             awaitingKnock[key] = nil
+            let cleanedLetter = letter.flatMap(VisitLetter.cleanNonEmpty)
+            // 图只跟着带话走；解不开、太大的图直接丢掉，带话照常
             let guest = PendingGuest(link: link, profile: profile, since: CACurrentMediaTime(),
-                                     letter: letter.flatMap(VisitLetter.cleanNonEmpty),
-                                     noteStyle: rawStyle.flatMap(VisitNoteStyle.init(rawValue:)), version: version ?? 1)
+                                     letter: cleanedLetter,
+                                     noteStyle: rawStyle.flatMap(VisitNoteStyle.init(rawValue:)),
+                                     imageData: cleanedLetter == nil ? nil
+                                        : image.flatMap(VisitLetterImage.validatedData(fromBase64:)),
+                                     version: version ?? 1)
             if let reason = refusal(for: guest) {
                 link.send(.busy(reason: reason.rawValue), thenClose: true)
             } else if CatSettings.shared.visitDoorMode == .closed {
@@ -461,7 +476,7 @@ extension VisitCompanion {
         case .enter:
             guard let pending = pendingGuests.removeValue(forKey: key) else { return }
             admit(pending.profile, link: link, letter: pending.letter, style: pending.noteStyle,
-                  version: pending.version)
+                  imageData: pending.imageData, version: pending.version)
         case .recall:
             // 拴着的猫叫不回去（第 3 版的客人自己也不会发）；断了连接照样放它走
             pendingGuests[key] = nil
@@ -489,7 +504,8 @@ extension VisitCompanion {
         let bubble = VisitBubbleWindow()
         bubble.update(content: VisitBubbleContent(
             header: "🔔 「\(guest.profile.displayName)」在敲门",
-            text: guest.letter == nil ? "让它进来吗？" : "叼着带话来的，让它进来吗？",
+            text: guest.letter == nil ? "让它进来吗？"
+                : (guest.imageData == nil ? "叼着带话来的，让它进来吗？" : "叼着带话（还有一张图）来的，让它进来吗？"),
             showReplyButton: true, showDismissButton: true, style: .openedLetter, replyTitle: "开门"))
         bubble.setOpenProgress(0)
         bubble.onReply = { [weak self] in self?.answerKnock(open: true) }
@@ -507,7 +523,7 @@ extension VisitCompanion {
         if open {
             pendingGuests[ObjectIdentifier(guest.link)] = PendingGuest(
                 link: guest.link, profile: guest.profile, since: CACurrentMediaTime(), letter: guest.letter,
-                noteStyle: guest.noteStyle, version: guest.version)
+                noteStyle: guest.noteStyle, imageData: guest.imageData, version: guest.version)
             guest.link.send(.welcome)
         } else {
             guest.link.send(.busy(reason: reason.rawValue), thenClose: true)
@@ -516,7 +532,8 @@ extension VisitCompanion {
 
     /// 客人猫进门：从左边或右边屏幕外跳进来
     private func admit(_ profile: CatProfile, link: VisitLink?, letter: String? = nil,
-                       style: VisitNoteStyle? = nil, version: Int = VisitService.protocolVersion) {
+                       style: VisitNoteStyle? = nil, imageData: Data? = nil,
+                       version: Int = VisitService.protocolVersion) {
         var roam = RoamDirector()
         roam.goOutNow()
         let window = RoamWindow()
@@ -531,16 +548,22 @@ extension VisitCompanion {
                               noteStyle: effectiveStyle, version: version)
         // 名片上写着的伤：来的时候就带着
         visitor.injuries = Set((profile.injuries ?? []).compactMap(FightInjury.init(rawValue:)))
+        if cleanedLetter != nil, let imageData, let image = VisitLetterImage.image(from: imageData) {
+            visitor.letterImage = image
+            visitor.letterImageData = imageData
+        }
         notebook.guestArrived(profile, at: Date())
         if let cleanedLetter {
-            mailbox.receive(from: profile.displayName, text: cleanedLetter, at: Date())
+            mailbox.receive(from: profile.displayName, text: cleanedLetter, at: Date(),
+                            imageData: visitor.letterImageData)
             if effectiveStyle == .envelope {
                 let content = VisitBubbleContent(
                     header: "「\(profile.displayName)」带话",
                     text: cleanedLetter,
                     showReplyButton: true,
                     showDismissButton: true,
-                    style: .openedLetter
+                    style: .openedLetter,
+                    image: visitor.letterImage
                 )
                 let bubble = makeVisitorBubble(for: visitor.id, content: content)
                 bubble.setOpenProgress(0)
@@ -600,6 +623,7 @@ extension VisitCompanion {
         bubble.update(content: content)
         bubble.onReply = { [weak self] in self?.requestReply(visitorID: visitorID) }
         bubble.onDismiss = { [weak self] in self?.dismissVisitorBubble(visitorID: visitorID) }
+        bubble.onImageClick = { [weak self] in self?.showLetterImage(visitorID: visitorID) }
         return bubble
     }
 
@@ -619,6 +643,18 @@ extension VisitCompanion {
         let visitor = visitors[index]
         onRequestReply?(ActiveVisitorInfo(id: visitor.id, name: visitor.profile.displayName,
                                           note: visitor.letter, hasReplied: false))
+    }
+
+    /// 放大看客人带来的图（点信封里的图、全屏信纸上的图、客人猫菜单里的「看图片」）：也算看到带话了
+    func showLetterImage(visitorID: UUID) {
+        guard let index = visitors.firstIndex(where: { $0.id == visitorID }),
+              let image = visitors[index].letterImage else { return }
+        if visitors[index].letter != nil && !visitors[index].readAckSent {
+            visitors[index].readAckSent = true
+            visitors[index].link?.send(.read)
+        }
+        VisitImageViewer.shared.show(image, data: visitors[index].letterImageData,
+                                     from: visitors[index].profile.displayName)
     }
 
     private func dismissVisitorBubble(visitorID: UUID) {

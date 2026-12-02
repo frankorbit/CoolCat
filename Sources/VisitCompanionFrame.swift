@@ -402,9 +402,12 @@ extension VisitCompanion {
             if let urgent = current.urgentOverlay { urgent.dismiss(); current.urgentOverlay = nil }
             if current.noteOverlay == nil, let screen = targetScreen {
                 let overlay = VisitNoteOverlay(sender: current.profile.displayName, text: letter,
-                                               canReply: current.reply == nil)
+                                               canReply: current.reply == nil, image: current.letterImage)
                 overlay.onAcknowledge = { [weak self] in self?.dismissNotePresentation(visitorID: visitorID) }
                 overlay.onReply = { [weak self] in self?.replyFromOverlay(visitorID: visitorID) }
+                if current.letterImage != nil {
+                    overlay.onImageClick = { [weak self] in self?.showLetterImage(visitorID: visitorID) }
+                }
                 overlay.present(on: screen)
                 current.window.orderFrontRegardless()
                 current.noteOverlay = overlay

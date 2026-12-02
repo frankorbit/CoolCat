@@ -1130,13 +1130,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// 写带话：一句话（最多 40 个字），可选信封气泡 / 全屏大信纸 / 加急连弹三种样式
+    /// 写带话：一句话（最多 40 个字），可选信封气泡 / 全屏大信纸 / 加急连弹三种样式；对方够新还能附一张图
     private func presentVisitCompose(for peer: VisitNetwork.Peer) {
         visitCompose.present(
-            mode: .note(peerID: peer.id, peerName: peer.name, initialStyle: .envelope),
-            onSubmit: { [weak self] text, style in
+            mode: .note(peerID: peer.id, peerName: peer.name, initialStyle: .envelope,
+                        allowsImage: peer.acceptsLetterImages),
+            onSubmit: { [weak self] text, style, image in
                 guard let self else { return }
-                if !self.visits.visit(peer, letter: text, style: style) {
+                if !self.visits.visit(peer, letter: text, style: style, image: image) {
                     self.overlayWindow.catView.physics.showNotice(
                         CatSettings.shared.visitDoorMode.staysHome ? "🙈 不合群中，小猫不出门" : "🏠 小猫正在外面串门，回来再去吧"
                     )
@@ -1148,7 +1149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func presentVisitReply(for info: VisitCompanion.ActiveVisitorInfo) {
         visitCompose.present(
             mode: .reply(visitorID: info.id, guestName: info.name, incomingNote: info.note),
-            onSubmit: { [weak self] text, _ in
+            onSubmit: { [weak self] text, _, _ in
                 guard let self else { return }
                 if !self.visits.reply(to: info.id, text: text) {
                     self.overlayWindow.catView.physics.showNotice("「\(info.name)」已经先回家啦")
@@ -1230,7 +1231,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let time = DateFormatter()
             time.dateFormat = "HH:mm"
             for letter in letters {
-                _ = add("　\(time.string(from: letter.date))「\(letter.from)」：\(letter.text)", nil)
+                let title = "　\(time.string(from: letter.date))「\(letter.from)」：\(letter.text)"
+                // 附了图的那条能点：放大看、另存
+                if let data = letter.imageData {
+                    // 点了才解码：菜单每次打开都重建，别把几张图都解一遍
+                    submenu.addItem(VisitActionItem(title: title + "　🖼 看图", enabled: true) {
+                        guard let image = VisitLetterImage.image(from: data) else { return }
+                        VisitImageViewer.shared.show(image, data: data, from: letter.from)
+                    })
+                } else {
+                    _ = add(title, nil)
+                }
             }
         }
         submenu.addItem(.separator())

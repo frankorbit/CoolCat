@@ -99,6 +99,8 @@ final class VisitNetwork {
 
         /// 收得了信
         var acceptsLetters: Bool { version >= VisitService.lettersSince }
+        /// 带话能附图
+        var acceptsLetterImages: Bool { version >= VisitService.letterImagesSince }
     }
 
     /// 同事列表变了（主线程）
