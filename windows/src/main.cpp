@@ -106,7 +106,21 @@ enum MenuCmd : UINT {
     CMD_OPEN_UPDATE,
     CMD_RELAUNCH_ADMIN,
     CMD_TOGGLE_RUN_AS_ADMIN,
-    CMD_QUIT
+    CMD_FEED,
+    CMD_FOCUS_MODE,
+    CMD_HOLIDAY_DECOR,
+    CMD_LIFE_NIGHT,
+    CMD_LIFE_MORNING,
+    CMD_LIFE_BATTERY,
+    CMD_LIFE_WORK_BREAK,
+    CMD_KEY_HABITS,
+    CMD_IDLE_ANIMATIONS,
+    CMD_CURSOR_PLAY,
+    CMD_QUIT,
+    /// 品种：CMD_PET_BASE + 在 PetLibrary::all() 里的下标
+    CMD_PET_BASE = 2000,
+    /// 装扮：CMD_ACCESSORY_BASE + 在 CatAccessoryAllCases() 里的下标
+    CMD_ACCESSORY_BASE = 2300
 };
 
 struct AppState {
@@ -137,6 +151,9 @@ struct AppState {
     int bufH = 0;
 
     double lastTickTime = 0.0;
+    /// 生活陪伴：深夜 / 早晨咖啡 / 电量 / 久坐，每 5 秒看一眼（和 macOS 版一样）
+    LifeCompanion life{Defaults::standard().string("CoolCat.LastCoffeeDay")};
+    double nextLifeTick = 0.0;
     bool demoActive = false;
     double demoStartTime = 0.0;
     int demoStepIdx = 0;
@@ -891,6 +908,23 @@ void showContextMenu(AppState& app, POINT screenPt) {
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 
     AppendMenuW(menu, MF_STRING, CMD_TOGGLE_VISIBLE, app.isVisible ? L"\u9690\u85CF\u5C0F\u732B" : L"\u663E\u793A\u5C0F\u732B");
+    // 和 macOS 菜单一样的几项：喂小鱼干、专注模式、亲密度
+    {
+        const FeedLog& fed = app.physics->feedLog;
+        const std::wstring feedTitle = L"🐟 喂小鱼干（今天 " + std::to_wstring(fed.count) + L"/" +
+                                       std::to_wstring(FeedLog::dailyLimit) + L"）";
+        AppendMenuW(menu, MF_STRING, CMD_FEED, feedTitle.c_str());
+        AppendMenuW(menu, MF_STRING | (CatSettings::shared().focusMode ? MF_CHECKED : 0), CMD_FOCUS_MODE, L"🎯 专注模式");
+        const BondLog bond = app.physics->bondForDisplay();
+        const BondLevel level = bond.level();
+        std::wstring bondText = L"💞 Lv" + std::to_wstring(level.level) + L" " + utf8ToWide(level.title);
+        if (const std::optional<BondLevel> next = bond.nextLevel()) {
+            bondText += L" · " + std::to_wstring(bond.points()) + L"/" + std::to_wstring(next->threshold);
+        } else {
+            bondText += L" · 满级";
+        }
+        AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, bondText.c_str());
+    }
     AppendMenuW(menu, MF_STRING | (app.settings.fullClickThrough ? MF_CHECKED : 0), CMD_TOGGLE_CLICKTHROUGH, L"\u5B8C\u5168\u9F20\u6807\u7A7F\u900F (Ctrl+Alt+Shift+P / \u6309\u4F4FAlt\u53EF\u53F3\u952E)");
     AppendMenuW(menu, MF_STRING | (app.settings.alwaysOnTop ? MF_CHECKED : 0), CMD_TOGGLE_TOPMOST, L"\u7A97\u53E3\u7F6E\u9876\u663E\u793A");
     AppendMenuW(menu, MF_STRING | (isAutoStartEnabled() ? MF_CHECKED : 0), CMD_TOGGLE_AUTOSTART, L"\u5F00\u673A\u81EA\u52A8\u542F\u52A8");
@@ -915,7 +949,57 @@ void showContextMenu(AppState& app, POINT screenPt) {
     AppendMenuW(coatMenu, MF_STRING | (app.settings.coatTheme == CatCoatTheme::siamese ? MF_CHECKED : 0), CMD_COAT_SIAMESE, L"\u6316\u7164\u66B9\u7F57\u732B");
     AppendMenuW(coatMenu, MF_STRING | (app.settings.coatTheme == CatCoatTheme::shorthair ? MF_CHECKED : 0), CMD_COAT_SHORTHAIR, L"美短（银虎斑加白）");
     AppendMenuW(coatMenu, MF_STRING | (app.settings.coatTheme == CatCoatTheme::orangeWhite ? MF_CHECKED : 0), CMD_COAT_ORANGE_WHITE, L"橘白猫");
+    // 品种猫（内置 + 自定义 JSON）：和 macOS 设置里一样，选了就借它的画法、换它的配色
+    {
+        const std::vector<PetSpec> pets = PetLibrary::shared().all();
+        const std::optional<std::string>& chosen = CatSettings::shared().customPetID;
+        if (!pets.empty()) AppendMenuW(coatMenu, MF_SEPARATOR, 0, nullptr);
+        for (size_t i = 0; i < pets.size(); ++i) {
+            const bool on = chosen && *chosen == pets[i].id;
+            AppendMenuW(coatMenu, MF_STRING | (on ? MF_CHECKED : 0), CMD_PET_BASE + static_cast<UINT>(i),
+                        utf8ToWide(pets[i].name).c_str());
+        }
+    }
     AppendMenuW(menu, MF_POPUP, (UINT_PTR)coatMenu, L"\u732B\u54AA\u76AE\u80A4");
+
+    // 装扮：亲密度到了才解锁（和 macOS 设置里一样）
+    {
+        HMENU accessoryMenu = CreatePopupMenu();
+        const BondLog bond = app.physics->bondForDisplay();
+        const std::vector<CatAccessory>& all = CatAccessoryAllCases();
+        for (size_t i = 0; i < all.size(); ++i) {
+            const CatAccessory accessory = all[i];
+            const bool unlocked = accessory == CatAccessory::none || bond.isUnlocked(accessory);
+            std::wstring title = utf8ToWide(coolcat::title(accessory));
+            if (!unlocked) {
+                for (const BondLevel& level : BondLog::levels) {
+                    if (level.unlock == accessory) title += L"（Lv" + std::to_wstring(level.level) + L" 解锁）";
+                }
+            }
+            const bool on = CatSettings::shared().accessory == accessory;
+            AppendMenuW(accessoryMenu, MF_STRING | (on ? MF_CHECKED : 0) | (unlocked ? 0 : MF_GRAYED),
+                        CMD_ACCESSORY_BASE + static_cast<UINT>(i), title.c_str());
+        }
+        AppendMenuW(menu, MF_POPUP, (UINT_PTR)accessoryMenu, L"🎀 装扮");
+    }
+
+    // 生活陪伴、节日、小动作（macOS 在「设置 → 互动」里）
+    {
+        const CatSettings& cat = CatSettings::shared();
+        HMENU lifeMenu = CreatePopupMenu();
+        auto item = [&](bool on, UINT id, const wchar_t* text) {
+            AppendMenuW(lifeMenu, MF_STRING | (on ? MF_CHECKED : 0), id, text);
+        };
+        item(cat.lifeNight, CMD_LIFE_NIGHT, L"🌙 深夜戴睡帽、提醒早点休息");
+        item(cat.lifeMorning, CMD_LIFE_MORNING, L"☕ 早上第一次开机喝咖啡");
+        item(cat.lifeBattery, CMD_LIFE_BATTERY, L"🔋 电量低时着急、插上电开心");
+        item(cat.lifeWorkBreak, CMD_LIFE_WORK_BREAK, L"🧘 连续工作太久提醒歇一会");
+        item(cat.keyHabitReactions, CMD_KEY_HABITS, L"⌨️ 对 Ctrl+S、截图、狂删做反应");
+        item(cat.idleAnimations, CMD_IDLE_ANIMATIONS, L"😺 闲着时的小动作（伸懒腰、洗脸…）");
+        item(cat.cursorPlay, CMD_CURSOR_PLAY, L"🐾 盯着鼠标、伸爪拍");
+        item(cat.holidayDecor, CMD_HOLIDAY_DECOR, L"🎄 节日装扮（12 月圣诞帽、小雪）");
+        AppendMenuW(menu, MF_POPUP, (UINT_PTR)lifeMenu, L"生活与小动作");
+    }
 
     // Keyboard Theme submenu
     HMENU kbMenu = CreatePopupMenu();
@@ -965,6 +1049,23 @@ void showContextMenu(AppState& app, POINT screenPt) {
     PostMessageW(menuOwner, WM_NULL, 0, 0);
     DestroyMenu(menu);
 
+    // 品种猫 / 装扮：按下标找（菜单是现建的，下标和建菜单时一致）
+    if (cmd >= CMD_PET_BASE && cmd < CMD_ACCESSORY_BASE) {
+        const std::vector<PetSpec> pets = PetLibrary::shared().all();
+        const size_t index = cmd - CMD_PET_BASE;
+        if (index < pets.size()) {
+            PetLibrary::shared().select(&pets[index]);
+            app.settings.loadFromRegistry();
+        }
+        return;
+    }
+    if (cmd >= CMD_ACCESSORY_BASE) {
+        const std::vector<CatAccessory>& all = CatAccessoryAllCases();
+        const size_t index = cmd - CMD_ACCESSORY_BASE;
+        if (index < all.size()) CatSettings::shared().setAccessory(all[index]);
+        return;
+    }
+
     switch (cmd) {
         case CMD_TOGGLE_VISIBLE:
             app.isVisible = !app.isVisible;
@@ -998,6 +1099,23 @@ void showContextMenu(AppState& app, POINT screenPt) {
             app.settings.showKeyLegends = !app.settings.showKeyLegends;
             app.settings.saveToRegistry();
             break;
+        case CMD_FEED:
+            app.physics->feed();
+            break;
+        case CMD_FOCUS_MODE:
+            CatSettings::shared().setFocusMode(!CatSettings::shared().focusMode);
+            app.physics->showNotice(CatSettings::shared().focusMode ? "🎯 专注模式：小猫守在键盘前陪你" : "🎯 专注模式关了");
+            break;
+        case CMD_HOLIDAY_DECOR: CatSettings::shared().setHolidayDecor(!CatSettings::shared().holidayDecor); break;
+        case CMD_LIFE_NIGHT: CatSettings::shared().setLifeNight(!CatSettings::shared().lifeNight); break;
+        case CMD_LIFE_MORNING: CatSettings::shared().setLifeMorning(!CatSettings::shared().lifeMorning); break;
+        case CMD_LIFE_BATTERY: CatSettings::shared().setLifeBattery(!CatSettings::shared().lifeBattery); break;
+        case CMD_LIFE_WORK_BREAK: CatSettings::shared().setLifeWorkBreak(!CatSettings::shared().lifeWorkBreak); break;
+        case CMD_KEY_HABITS:
+            CatSettings::shared().setKeyHabitReactions(!CatSettings::shared().keyHabitReactions);
+            break;
+        case CMD_IDLE_ANIMATIONS: CatSettings::shared().setIdleAnimations(!CatSettings::shared().idleAnimations); break;
+        case CMD_CURSOR_PLAY: CatSettings::shared().setCursorPlay(!CatSettings::shared().cursorPlay); break;
         case CMD_TOGGLE_FOOT:
             app.settings.footEasterEgg = !app.settings.footEasterEgg;
             app.settings.saveToRegistry();
@@ -1007,17 +1125,21 @@ void showContextMenu(AppState& app, POINT screenPt) {
             app.settings.saveToRegistry();
             break;
         case CMD_COAT_BLACK:
+            PetLibrary::shared().select(static_cast<const PetSpec*>(nullptr));
             app.settings.coatTheme = CatCoatTheme::classicBlack;
             app.settings.eyeTheme = EyeColorTheme::neonChartreuse;
             app.settings.saveToRegistry();
             break;
         case CMD_COAT_SIAMESE:
+            PetLibrary::shared().select(static_cast<const PetSpec*>(nullptr));
             app.settings.coatTheme = CatCoatTheme::siamese;
             app.settings.eyeTheme = EyeColorTheme::siameseBlue;
             app.settings.saveToRegistry();
             break;
         case CMD_COAT_SHORTHAIR:
+            PetLibrary::shared().select(static_cast<const PetSpec*>(nullptr));
         case CMD_COAT_ORANGE_WHITE:
+            PetLibrary::shared().select(static_cast<const PetSpec*>(nullptr));
             app.settings.coatTheme = cmd == CMD_COAT_SHORTHAIR ? CatCoatTheme::shorthair : CatCoatTheme::orangeWhite;
             app.settings.eyeTheme = EyeColorTheme::softAmber;
             app.settings.saveToRegistry();
@@ -1072,6 +1194,40 @@ void showContextMenu(AppState& app, POINT screenPt) {
     }
 }
 
+/// 生活陪伴每 5 秒一次（macOS 版 AppDelegate.startLifeCompanion 的 tick）：时间、电量、键鼠活动 → 小猫的反应
+void lifeTick(AppState& app) {
+    const CatSettings& settings = CatSettings::shared();
+    LifeCompanion::Options options;
+    options.night = settings.lifeNight;
+    options.morning = settings.lifeMorning;
+    options.battery = settings.lifeBattery;
+    // 番茄钟还没移植（第四期）：久坐提醒照常
+    options.workBreak = settings.lifeWorkBreak;
+    const InputEngine& engine = InputEngine::shared();
+    const double lastInput =
+        std::max(engine.lastKeyActivityTime(), std::max(engine.lastMouseMoveTime(), engine.lastMouseClickTime()));
+    const std::optional<BatteryStatus> battery = PowerSourceProbe::read();
+    const std::vector<LifeEvent> events = app.life.update(coolcat::now(), nowSeconds(), lastInput, battery, options);
+    if (const std::optional<std::string>& day = app.life.coffeeDay()) {
+        Defaults::standard().setString("CoolCat.LastCoffeeDay", *day);
+    }
+    app.physics->setHoliday(HolidaySeason::on(coolcat::now()));
+    app.physics->setLife(app.life.isNight(), battery, static_cast<float>(app.life.tiredness()));
+    for (const LifeEvent& event : events) app.physics->react(event);
+}
+
+/// 电量：GetSystemPowerStatus（台式机没电池返回空，和 macOS 版一样）
+std::optional<BatteryStatus> readWindowsBattery() {
+    SYSTEM_POWER_STATUS status = {};
+    if (!GetSystemPowerStatus(&status)) return std::nullopt;
+    // 128 = 没有电池，255 = 不知道
+    if (status.BatteryFlag == 128 || status.BatteryFlag == 255 || status.BatteryLifePercent > 100) return std::nullopt;
+    BatteryStatus battery;
+    battery.percent = status.BatteryLifePercent;
+    battery.onAC = status.ACLineStatus == 1;
+    return battery;
+}
+
 bool physicsLooksSane(const CatPhysics& p) {
     const float vals[] = {
         p.leftPaw.x.value, p.leftPaw.y.value, p.rightPaw.x.value, p.rightPaw.y.value,
@@ -1115,6 +1271,10 @@ void tickAndRender(AppState& app) {
     int w = std::max(1, (int)(wr.right - wr.left));
     int h = std::max(1, (int)(wr.bottom - wr.top));
 
+    if (now >= app.nextLifeTick) {
+        app.nextLifeTick = now + 5.0;
+        lifeTick(app);
+    }
     app.physics->step(dt, toMacScreen(wr));
     if (!physicsLooksSane(*app.physics)) {
         // A single non-finite value would otherwise make every later frame draw nothing (the cat
@@ -1502,6 +1662,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     }
     bootstrapCore();
     KeyHabitDetector::windowsShortcuts() = true;
+    PowerSourceProbe::install(readWindowsBattery);
 
     AppState app;
     g_app = &app;

@@ -54,7 +54,7 @@ tests/windows-core/
 - **1c 品种**：`PetSpec`、内置 9 只猫（`Resources/pets/*.json`，打进 exe 资源）、自定义 JSON 猫、名字牌。
 - **1d 装扮与亲密度**：`CatAccessories`、`CatBond`（亲密度等级、解锁装扮、每日问候、礼物、蹭蹭）、喂小鱼干。
 - **1e 生活小事**：`LifeCompanion`（睡帽、早上咖啡、电量情绪、休息提醒）、`CatProps`、`KeyHabits`、`Holiday`（圣诞帽、雪、礼物）。
-- **1f 设置窗口**：对齐 `SettingsWindow.swift` 里桌面猫相关的选项。
+- **1f 设置窗口**：挪到全部功能移植完之后做（见「第六期」）。设置窗口横跨所有功能（串门、番茄钟、音乐都有选项），最后一次做齐；在那之前桌面猫的选项都在右键 / 托盘菜单里。
 
 ### 第二期：满屏溜达
 
@@ -71,6 +71,10 @@ tests/windows-core/
 ### 第五期：音乐
 
 `MusicMonitor`（SMTC 认出在放歌的播放器）、`AudioSpectrumAnalyzer`（WASAPI loopback + FFT）、`BeatCalibration`、`Choreography`（戴耳机跟鼓点跳）、频谱墙。
+
+### 第六期：设置窗口
+
+对齐 `SettingsWindow.swift` 的全部分区和选项（外观、互动、串门、专注、音乐、Claude Code、关于），Win32 窗口实现；菜单里只留和 macOS 菜单一样的常用项。
 
 ### 不移植
 
