@@ -3,6 +3,17 @@
 // （各模块为了不互相 include，有几处要在这里装上）。Windows 的 main.cpp 和 Mac 上的测试都从这里进。
 #include "BuiltInPets.hpp"
 #include "CatRenderer.hpp"
+#include "CatProfileMine.hpp"
+#include "NotebookArt.hpp"
+#include "NotebookWindow.hpp"
+#include "RoamScan.hpp"
+#include "Snowpack.hpp"
+#include "VisitBubbleArt.hpp"
+#include "VisitNoteArt.hpp"
+#include "VisitNotebook.hpp"
+#include "VisitTripLog.hpp"
+#include "VisitTripReport.hpp"
+#include "VisitUrgentArt.hpp"
 
 namespace coolcat {
 

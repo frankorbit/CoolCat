@@ -18,11 +18,20 @@ public:
         CGColorSpaceRelease(space_);
     }
 
+    /// 串门带话的三种窗口（VisitBubbleArt / VisitNoteArt / VisitUrgentArt）按 NSAttributedString 的排版逐像素比时打开：
+    /// 行高、基线按 AppKit 的取整规则算，而且只看请求的系统字体（中文落到 PingFang、emoji 落到 Apple Color Emoji 都不影响）。
+    /// 在 Mac 上实测：draw(at:) 的基线 = 顶 + round(ascent)；size().height = round(ascent) + 下沉（字号 < 24 向上取整、否则四舍五入）
+    void setAppKitTextMetrics(bool on) { appKitTextMetrics_ = on; }
+
     Size measureText(const std::string& utf8, const Font& font) override {
         CTLineRef line = makeLine(utf8, font, Color{});
         CGFloat ascent = 0, descent = 0, leading = 0;
         const double width = CTLineGetTypographicBounds(line, &ascent, &descent, &leading);
         CFRelease(line);
+        if (appKitTextMetrics_) {
+            const AppKitMetrics m = appKitMetrics(font);
+            return {static_cast<float>(width), static_cast<float>(m.ascent + m.descent)};
+        }
         // NSAttributedString.size() 的高度是向上取整的行高：照着取整，渲染器里按文字高度排版的东西才对得上
         return {static_cast<float>(width), static_cast<float>(std::ceil(ascent + descent + leading))};
     }
@@ -109,13 +118,40 @@ protected:
         CGContextConcatCTM(ctx_, toCG(ctm));
         // 翻转坐标里画字：文字矩阵上下翻一下，基线 = 左上角 + ascent
         CGContextSetTextMatrix(ctx_, CGAffineTransformMakeScale(1, -1));
+        if (appKitTextMetrics_) ascent = appKitMetrics(font).ascent;
         CGContextSetTextPosition(ctx_, topLeft.x, topLeft.y + ascent);
         CTLineDraw(line, ctx_);
         CGContextRestoreGState(ctx_);
         CFRelease(line);
     }
 
+    void backendBeginLayer(float alpha) override {
+        // CG 在 end 时按开层那一刻的全局透明度合成整层
+        CGContextSaveGState(ctx_);
+        CGContextSetAlpha(ctx_, alpha);
+        CGContextBeginTransparencyLayer(ctx_, nullptr);
+    }
+
+    void backendEndLayer(float) override {
+        CGContextEndTransparencyLayer(ctx_);
+        CGContextRestoreGState(ctx_);
+    }
+
 private:
+    struct AppKitMetrics {
+        double ascent;
+        double descent;
+    };
+
+    /// 见 setAppKitTextMetrics：AppKit 取整后的 ascent / descent（只看请求的系统字体）
+    AppKitMetrics appKitMetrics(const Font& font) const {
+        CTFontRef base = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, font.size, nullptr);
+        const double ascent = CTFontGetAscent(base);
+        const double descent = CTFontGetDescent(base);
+        CFRelease(base);
+        return {std::round(ascent), font.size < 24 ? std::ceil(descent) : std::round(descent)};
+    }
+
     static CGAffineTransform toCG(const Affine& t) { return CGAffineTransformMake(t.a, t.b, t.c, t.d, t.tx, t.ty); }
 
     static CGGradientDrawingOptions options(GradientExtend extend) {
@@ -214,6 +250,7 @@ private:
 
     CGContextRef ctx_;
     CGColorSpaceRef space_ = nullptr;
+    bool appKitTextMetrics_ = false;
     std::vector<CGColorRef> colors_;
 };
 

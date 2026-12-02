@@ -2,8 +2,10 @@ import AppKit
 
 // tests/windows-core 的 Swift 那一半：按 scenarios.txt 用 Swift 渲染器把每个场景画成 PNG，
 // C++ 渲染器画同样的场景，两边逐像素比。由 scripts/check-windows-core.sh 编译运行（和全部 Sources 一起，除了 main.swift）。
-// 用法：golden <scenarios.txt> <输出目录> [walker-scenarios.txt]
+// 用法：golden <scenarios.txt> <输出目录> [walker-scenarios.txt [visit-scenarios.txt [visit-art-scenarios.txt]]]
 //   第三个参数：满屏溜达的侧身小猫（CatRenderer.drawWalker）的场景，画到 <输出目录>/walker/ 里
+//   第四个参数：串门带话的三种窗口（visit.swift）的场景，画到 <输出目录>/visit/ 里
+//   第五个参数：小本本、客人猫的互动特效、打架烟尘（visit-art.swift）的场景，画到 <输出目录>/visit-art/ 里
 
 let arguments = CommandLine.arguments
 guard arguments.count >= 3 else {
@@ -204,4 +206,16 @@ if arguments.count >= 4 {
         walkerCount += 1
     }
     print("Swift 画了 \(walkerCount) 个侧身小猫场景")
+}
+
+// MARK: - 串门带话的三种窗口（visit.swift）
+
+if arguments.count >= 5 {
+    try renderVisitScenes(arguments[4], into: outDir.appendingPathComponent("visit", isDirectory: true))
+}
+
+// MARK: - 小本本、客人猫的互动特效、打架烟尘（visit-art.swift）
+
+if arguments.count >= 6 {
+    try renderVisitArtScenes(arguments[5], into: outDir.appendingPathComponent("visit-art", isDirectory: true))
 }

@@ -33,6 +33,7 @@
 #include "FightArt.hpp"
 #include "Trinkets.hpp"
 #include "VisitFight.hpp"
+#include "VisitInteraction.hpp"
 
 namespace coolcat {
 
@@ -194,6 +195,7 @@ public:
 
 #include "CatRendererExtensions.inc"
 #include "CatRendererWalker.inc"
+#include "CatRendererVisits.inc"
 
     static bool patterned(CatCoatTheme coat) {
         return coat == CatCoatTheme::shorthair || coat == CatCoatTheme::orangeWhite;
@@ -2899,3 +2901,4 @@ private:
 #include "CatWalkerKick.hpp"
 #include "CatWalkerInjuries.hpp"
 #include "TrinketArt.hpp"
+#include "VisitorEffectArt.hpp"

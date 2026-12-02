@@ -1,6 +1,6 @@
 // tests/windows-core：Windows 版公共层（windows/src/core）在 Mac 上的测试。
 // 画布部分：同一张图一边直接调 CoreGraphics，一边经过 C++ 画布（CGCanvas 后端）画，逐像素比，确认画布语义和 CG 一致。
-// 用法：tests/windows-core/check <输出目录> [scenarios.txt Swift参考图目录 [walker-scenarios.txt]]（不一致时把两张图存下来对比）
+// 用法：tests/windows-core/check <输出目录> [scenarios.txt Swift参考图目录 [walker-scenarios.txt [visit-scenarios.txt [visit-art-scenarios.txt]]]]（不一致时把两张图存下来对比）
 #include <algorithm>
 #include <cstdio>
 #include <functional>
@@ -697,11 +697,18 @@ void runWalkerScenes(const std::string& scenariosPath, const std::string& swiftD
 
 }  // namespace
 
+// 串门带话的三种窗口（第五个参数 visit-scenarios.txt，Swift 参考图在 Swift参考图目录/visit 里）
+#include "VisitScenes.hpp"
+// 小本本、客人猫的互动特效、打架烟尘（第六个参数 visit-art-scenarios.txt，Swift 参考图在 Swift参考图目录/visit-art 里）
+#include "VisitArtScenes.hpp"
+
 int main(int argc, char** argv) {
     if (argc > 1) outDir = argv[1];
     runCanvasScenes();
     if (argc > 3) runRendererScenes(argv[2], argv[3]);
     if (argc > 4) runWalkerScenes(argv[4], argv[3]);
+    if (argc > 5) visit_scenes::runVisitScenes(argv[5], argv[3]);
+    if (argc > 6) visit_art_scenes::runVisitArtScenes(argv[6], argv[3]);
     std::printf(failures == 0 ? "ALL PASS\n" : "%d FAILED\n", failures);
     return failures == 0 ? 0 : 1;
 }

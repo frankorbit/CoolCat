@@ -69,6 +69,26 @@ public:
         backendSetAntialias(on);
     }
 
+    /// CGContextBeginTransparencyLayer：之后画的东西先画进一张全透明的层里，endTransparencyLayer 时整层按开层那一刻的
+    /// 全局透明度合成回去（叠在一起的部分不会互相透出来）。层里面全局透明度从 1 开始，其余状态照旧
+    void beginTransparencyLayer() {
+        layerAlphas_.push_back(state_.alpha);
+        stack_.push_back(state_);
+        state_.alpha = 1;
+        backendBeginLayer(layerAlphas_.back());
+    }
+
+    void endTransparencyLayer() {
+        if (layerAlphas_.empty()) return;
+        const float alpha = layerAlphas_.back();
+        layerAlphas_.pop_back();
+        backendEndLayer(alpha);
+        if (!stack_.empty()) {
+            state_ = stack_.back();
+            stack_.pop_back();
+        }
+    }
+
     // MARK: 当前路径（点按 CTM 换算后存进去）
 
     void beginPath() { path_.clear(); }
@@ -179,6 +199,9 @@ protected:
                                        Pt endCenter, float endRadius, GradientExtend extend, const Affine& ctm) = 0;
     virtual void backendText(const std::string& utf8, const Font& font, const Color& color, Pt topLeft,
                              const Affine& ctm) = 0;
+    /// 开一张透明层（之后的绘制都进这张层）；结束时按 alpha 合成回上一层
+    virtual void backendBeginLayer(float alpha) = 0;
+    virtual void backendEndLayer(float alpha) = 0;
 
     float alpha() const { return state_.alpha; }
 
@@ -230,6 +253,7 @@ private:
 
     State state_;
     std::vector<State> stack_;
+    std::vector<float> layerAlphas_;
     Path path_;
 };
 

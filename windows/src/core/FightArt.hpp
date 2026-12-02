@@ -1,13 +1,15 @@
 #pragma once
 // 打架的样子：Sources/FightArt.swift 逐函数翻译（Fighter 来自 FightBrawlArt.swift 的 extension FightArt）。
-// 侧身小猫的伤（CatWalkerInjuries）要用这里的纱布色、创可贴；扭打烟尘（FightBrawlArt / FightBrawlParts）还没移植，
-// 移植时把那两个文件的成员加进 struct FightArt（照 CatRenderer 的做法用 .inc 声明）。
+// 侧身小猫的伤（CatWalkerInjuries）要用这里的纱布色、创可贴；扭打烟尘（FightBrawlArt / FightBrawlParts）的成员
+// 照 CatRenderer 的做法在 FightArtBrawl.inc 里声明，定义在 FightBrawlArt.hpp / FightBrawlParts.hpp（struct 之后 include）。
 // Swift 的 enum FightArt（没有 case，只当命名空间）→ struct + static 成员，和 HexColor 一样。
 #include <cmath>
+#include <utility>
 #include <unordered_set>
 #include "Canvas.hpp"
 #include "CatRoam.hpp"
 #include "Color.hpp"
+#include "FightBrawlFX.hpp"
 #include "Geometry.hpp"
 #include "Path.hpp"
 #include "VisitFight.hpp"
@@ -159,6 +161,11 @@ public:
             ctx.strokePath();
         });
     }
+
+#include "FightArtBrawl.inc"
 };
 
 }  // namespace coolcat
+
+#include "FightBrawlArt.hpp"
+#include "FightBrawlParts.hpp"

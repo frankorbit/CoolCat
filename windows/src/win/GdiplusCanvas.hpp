@@ -20,38 +20,40 @@ namespace coolcat {
 class GdiplusCanvas final : public Canvas {
 public:
     /// graphics 当前的世界变换当作「设备坐标」（比如按 DPI 缩放过），画布在它上面叠用户变换
-    explicit GdiplusCanvas(Gdiplus::Graphics& graphics) : g_(graphics) {
-        g_.GetTransform(&base_);
-        g_.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-        g_.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHighQuality);
-        g_.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
+    explicit GdiplusCanvas(Gdiplus::Graphics& graphics) : root_(graphics), g_(&graphics) {
+        g_->GetTransform(&base_);
+        g_->SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        g_->SetPixelOffsetMode(Gdiplus::PixelOffsetModeHighQuality);
+        g_->SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
     }
 
     ~GdiplusCanvas() override {
+        // 没配对关上的透明层：照样合成回去
+        while (!layers_.empty()) backendEndLayer(1);
         // 画完把世界变换还给调用方
-        g_.SetTransform(&base_);
+        g_->SetTransform(&base_);
     }
 
     Size measureText(const std::string& utf8, const Font& font) override {
         const std::wstring text = widen(utf8);
         std::unique_ptr<Gdiplus::Font> gdiFont = makeFont(font);
         Gdiplus::RectF box;
-        g_.MeasureString(text.c_str(), static_cast<INT>(text.size()), gdiFont.get(), Gdiplus::PointF(0, 0),
+        g_->MeasureString(text.c_str(), static_cast<INT>(text.size()), gdiFont.get(), Gdiplus::PointF(0, 0),
                          Gdiplus::StringFormat::GenericTypographic(), &box);
         return {box.Width, box.Height};
     }
 
 protected:
-    void backendSave() override { states_.push_back(g_.Save()); }
+    void backendSave() override { states_.push_back(g_->Save()); }
 
     void backendRestore() override {
         if (states_.empty()) return;
-        g_.Restore(states_.back());
+        g_->Restore(states_.back());
         states_.pop_back();
     }
 
     void backendSetAntialias(bool on) override {
-        g_.SetSmoothingMode(on ? Gdiplus::SmoothingModeAntiAlias : Gdiplus::SmoothingModeNone);
+        g_->SetSmoothingMode(on ? Gdiplus::SmoothingModeAntiAlias : Gdiplus::SmoothingModeNone);
     }
 
     void backendFill(const Path& devicePath, const Color& color, FillRule rule) override {
@@ -59,7 +61,7 @@ protected:
         Gdiplus::GraphicsPath path(rule == FillRule::EvenOdd ? Gdiplus::FillModeAlternate : Gdiplus::FillModeWinding);
         addToGdiPath(path, devicePath);
         Gdiplus::SolidBrush brush(toGdi(color));
-        g_.FillPath(&brush, &path);
+        g_->FillPath(&brush, &path);
     }
 
     void backendStroke(const Path& devicePath, const Affine& ctm, const StrokeStyle& style,
@@ -71,18 +73,18 @@ protected:
         Gdiplus::GraphicsPath path(Gdiplus::FillModeWinding);
         addToGdiPath(path, devicePath.transformed(inverse));
         std::unique_ptr<Gdiplus::Pen> pen = makePen(style, color);
-        g_.DrawPath(pen.get(), &path);
+        g_->DrawPath(pen.get(), &path);
     }
 
     void backendClip(const Path& devicePath, FillRule rule) override {
         useTransform(Affine::identity());
         if (devicePath.empty()) {
-            g_.SetClip(Gdiplus::RectF(0, 0, 0, 0), Gdiplus::CombineModeIntersect);
+            g_->SetClip(Gdiplus::RectF(0, 0, 0, 0), Gdiplus::CombineModeIntersect);
             return;
         }
         Gdiplus::GraphicsPath path(rule == FillRule::EvenOdd ? Gdiplus::FillModeAlternate : Gdiplus::FillModeWinding);
         addToGdiPath(path, devicePath);
-        g_.SetClip(&path, Gdiplus::CombineModeIntersect);
+        g_->SetClip(&path, Gdiplus::CombineModeIntersect);
     }
 
     void backendLinearGradient(const std::vector<GradientStop>& stops, Pt start, Pt end, GradientExtend extend,
@@ -96,7 +98,7 @@ protected:
         const Pt n = {-u.y, u.x};
         // 要铺满的范围：当前裁剪区（用户坐标）的对角线够长
         Gdiplus::RectF clip;
-        g_.GetVisibleClipBounds(&clip);
+        g_->GetVisibleClipBounds(&clip);
         const float reach = std::hypot(clip.Width, clip.Height) + length +
                             std::hypot(clip.X + clip.Width / 2 - start.x, clip.Y + clip.Height / 2 - start.y);
         const float t0 = extend.beforeStart ? -reach / length : 0.0f;
@@ -115,7 +117,7 @@ protected:
         brush.SetInterpolationColors(colors.data(), positions.data(), static_cast<INT>(colors.size()));
         // 两头已经补了颜色，翻转平铺只是防止边缘一像素的接缝
         brush.SetWrapMode(Gdiplus::WrapModeTileFlipXY);
-        g_.FillPolygon(&brush, band, 4);
+        g_->FillPolygon(&brush, band, 4);
     }
 
     void backendRadialGradient(const std::vector<GradientStop>& stops, Pt startCenter, float startRadius,
@@ -137,16 +139,16 @@ protected:
         Gdiplus::PathGradientBrush brush(&circle);
         brush.SetCenterPoint(Gdiplus::PointF(startCenter.x, startCenter.y));
         brush.SetInterpolationColors(colors.data(), positions.data(), static_cast<INT>(colors.size()));
-        g_.FillPath(&brush, &circle);
+        g_->FillPath(&brush, &circle);
         if (extend.afterEnd) {
             // 圆外面铺最后一个颜色（裁剪区里）
             Gdiplus::RectF clip;
-            g_.GetVisibleClipBounds(&clip);
+            g_->GetVisibleClipBounds(&clip);
             Gdiplus::GraphicsPath outside(Gdiplus::FillModeAlternate);
             outside.AddRectangle(clip);
             outside.AddEllipse(endCenter.x - endRadius, endCenter.y - endRadius, endRadius * 2, endRadius * 2);
             Gdiplus::SolidBrush last(toGdi(stops.back().color));
-            g_.FillPath(&last, &outside);
+            g_->FillPath(&last, &outside);
         }
     }
 
@@ -156,8 +158,73 @@ protected:
         const std::wstring text = widen(utf8);
         std::unique_ptr<Gdiplus::Font> gdiFont = makeFont(font);
         Gdiplus::SolidBrush brush(toGdi(color));
-        g_.DrawString(text.c_str(), static_cast<INT>(text.size()), gdiFont.get(),
+        g_->DrawString(text.c_str(), static_cast<INT>(text.size()), gdiFont.get(),
                       Gdiplus::PointF(topLeft.x, topLeft.y), Gdiplus::StringFormat::GenericTypographic(), &brush);
+    }
+
+    // 透明层：开一张和目标一样大的离屏位图（ARGB，全透明），之后都画进去；结束时整张按 alpha 合成回上一层。
+    // 离屏位图的世界变换、裁剪和质量设置照搬上一层，画出来的位置和直接画一样
+    void backendBeginLayer(float) override {
+        Layer layer;
+        layer.previous = g_;
+        layer.previousStates = std::move(states_);
+        states_.clear();
+        // 和最外层目标一样大的离屏位图（设备像素），裁剪区照搬上一层的（换成设备坐标）
+        const Gdiplus::Size size = targetPixelSize();
+        layer.bitmap = std::make_unique<Gdiplus::Bitmap>(size.Width, size.Height, PixelFormat32bppPARGB);
+        layer.graphics = std::make_unique<Gdiplus::Graphics>(layer.bitmap.get());
+        layer.graphics->SetSmoothingMode(g_->GetSmoothingMode());
+        layer.graphics->SetPixelOffsetMode(g_->GetPixelOffsetMode());
+        layer.graphics->SetTextRenderingHint(g_->GetTextRenderingHint());
+        layer.graphics->Clear(Gdiplus::Color(0, 0, 0, 0));
+        Gdiplus::Region clip;
+        g_->ResetTransform();
+        g_->GetClip(&clip);
+        layer.graphics->SetClip(&clip);
+        layers_.push_back(std::move(layer));
+        g_ = layers_.back().graphics.get();
+    }
+
+    void backendEndLayer(float alpha) override {
+        if (layers_.empty()) return;
+        Layer layer = std::move(layers_.back());
+        layers_.pop_back();
+        g_ = layer.previous;
+        states_ = std::move(layer.previousStates);
+        // 整张位图按 alpha 合成到上一层（设备像素对齐，不再走世界变换）
+        g_->ResetTransform();
+        Gdiplus::ColorMatrix matrix = {{{1, 0, 0, 0, 0}, {0, 1, 0, 0, 0}, {0, 0, 1, 0, 0},
+                                        {0, 0, 0, std::min(1.0f, std::max(0.0f, alpha)), 0}, {0, 0, 0, 0, 1}}};
+        Gdiplus::ImageAttributes attributes;
+        attributes.SetColorMatrix(&matrix);
+        const INT width = static_cast<INT>(layer.bitmap->GetWidth());
+        const INT height = static_cast<INT>(layer.bitmap->GetHeight());
+        g_->DrawImage(layer.bitmap.get(), Gdiplus::Rect(0, 0, width, height), 0, 0, width, height, Gdiplus::UnitPixel,
+                      &attributes);
+    }
+
+private:
+    struct Layer {
+        Gdiplus::Graphics* previous = nullptr;
+        std::vector<Gdiplus::GraphicsState> previousStates;
+        std::unique_ptr<Gdiplus::Bitmap> bitmap;
+        std::unique_ptr<Gdiplus::Graphics> graphics;
+    };
+
+    /// 最外层目标的像素大小：没有裁剪、单位矩阵时，可见范围就是整张目标位图
+    Gdiplus::Size targetPixelSize() const {
+        Gdiplus::Matrix saved;
+        root_.GetTransform(&saved);
+        Gdiplus::Region savedClip;
+        root_.GetClip(&savedClip);
+        root_.ResetTransform();
+        root_.ResetClip();
+        Gdiplus::RectF r;
+        root_.GetVisibleClipBounds(&r);
+        root_.SetClip(&savedClip);
+        root_.SetTransform(&saved);
+        return Gdiplus::Size(std::max(1, static_cast<INT>(std::ceil(r.X + r.Width))),
+                             std::max(1, static_cast<INT>(std::ceil(r.Y + r.Height))));
     }
 
 private:
@@ -179,7 +246,7 @@ private:
     void useTransform(const Affine& user) {
         Gdiplus::Matrix m(user.a, user.b, user.c, user.d, user.tx, user.ty);
         m.Multiply(&base_, Gdiplus::MatrixOrderAppend);
-        g_.SetTransform(&m);
+        g_->SetTransform(&m);
     }
 
     static void addToGdiPath(Gdiplus::GraphicsPath& out, const Path& path) {
@@ -258,9 +325,12 @@ private:
         }
     }
 
-    Gdiplus::Graphics& g_;
+    Gdiplus::Graphics& root_;
+    /// 正在画的那一层（平时就是 root_，开透明层时是离屏位图的）
+    Gdiplus::Graphics* g_;
     Gdiplus::Matrix base_;
     std::vector<Gdiplus::GraphicsState> states_;
+    std::vector<Layer> layers_;
 };
 
 }  // namespace coolcat
