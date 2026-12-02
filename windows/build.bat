@@ -6,7 +6,7 @@ echo ==> Building CoolCat.exe (Windows native C++17 / Win32 + GDI+ + Raw Input).
 
 where cl >nul 2>nul
 if %ERRORLEVEL%==0 (
-    cl /nologo /std:c++17 /O2 /MT /EHsc /utf-8 /DUNICODE /D_UNICODE /D_WIN32_WINNT=0x0A00 /DWINVER=0x0A00 ^
+    cl /nologo /std:c++17 /O2 /MT /EHsc /utf-8 /bigobj /DUNICODE /D_UNICODE /D_WIN32_WINNT=0x0A00 /DWINVER=0x0A00 ^
        /W3 src\main.cpp /Fe:CoolCat.exe ^
        /link /SUBSYSTEM:WINDOWS,10.0 /MANIFEST:EMBED /MANIFESTINPUT:app.manifest ^
        user32.lib gdi32.lib gdiplus.lib shell32.lib advapi32.lib winhttp.lib wtsapi32.lib dwmapi.lib ws2_32.lib dnsapi.lib iphlpapi.lib ole32.lib oleaut32.lib windowscodecs.lib shlwapi.lib comdlg32.lib imm32.lib uuid.lib
