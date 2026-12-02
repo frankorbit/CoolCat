@@ -248,7 +248,9 @@ private final class VisitBubbleView: NSView {
             sealedIconRect = .zero
 
             let dismissReserve: CGFloat = content.showDismissButton ? Self.dismissSize + 6 : 0
-            let replyWidth: CGFloat = content.showReplyButton ? 44 : 0
+            // 药丸跟着字宽走：「回话」两个字 44 点，「开门看信」这种四个字的要更宽
+            let replyLabelWidth = ceil(Self.replyLabel(content.replyTitle).size().width)
+            let replyWidth: CGFloat = content.showReplyButton ? max(44, replyLabelWidth + 18) : 0
             let firstLineW = headerAttr != nil ? headerSize.width + dismissReserve : textW + dismissReserve
             let bodyMinW = max(firstLineW, textW, replyWidth, imageSize?.width ?? 0)
             let paperW = max(124, Self.padX * 2 + bodyMinW)
@@ -642,13 +644,7 @@ private final class VisitBubbleView: NSView {
         ctx.strokePath()
         ctx.restoreGState()
 
-        let label = NSAttributedString(
-            string: content.replyTitle,
-            attributes: [
-                .font: NSFont.systemFont(ofSize: 10.5, weight: .semibold),
-                .foregroundColor: NSColor(calibratedRed: 184/255, green: 56/255, blue: 64/255, alpha: 1)
-            ]
-        )
+        let label = Self.replyLabel(content.replyTitle)
         let ls = label.size()
         label.draw(at: CGPoint(x: rect.midX - ls.width / 2, y: rect.midY - ls.height / 2))
     }
@@ -668,6 +664,13 @@ private final class VisitBubbleView: NSView {
         ctx.setLineWidth(hoveredButton == .image ? 1.5 : 1)
         ctx.strokePath()
         ctx.restoreGState()
+    }
+
+    private static func replyLabel(_ title: String) -> NSAttributedString {
+        NSAttributedString(string: title, attributes: [
+            .font: NSFont.systemFont(ofSize: 10.5, weight: .semibold),
+            .foregroundColor: NSColor(calibratedRed: 184/255, green: 56/255, blue: 64/255, alpha: 1)
+        ])
     }
 
     private func drawDismissButton(in ctx: CGContext, rect: CGRect) {

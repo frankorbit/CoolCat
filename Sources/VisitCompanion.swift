@@ -113,6 +113,19 @@ final class VisitCompanion {
     /// 自家猫往哪条屏幕边走出去（给漫游世界的 visitExit）；nil = 不串门 / 回来了
     private(set) var exitEdge: RoamEdge?
     var isOut: Bool { trip != nil }
+
+    /// 正在同事家门口敲门（还没进门：自家猫其实还在家，菜单里别显示成已经出去了）
+    struct KnockingStatus {
+        let hostName: String
+        let hasLetter: Bool
+        /// 对方关着门、主人在决定开不开
+        let answering: Bool
+    }
+
+    var knocking: KnockingStatus? {
+        guard let trip, trip.state == .knocking else { return nil }
+        return KnockingStatus(hostName: trip.hostName, hasLetter: trip.letter != nil, answering: trip.answering)
+    }
     /// 自家猫正叼着信往外走（画信封）
     var isCarryingLetter: Bool { trip?.letter != nil && trip?.state != .away }
     /// 自家猫刚带着回话走回屏幕、还没拆开信封（嘴里叼信封）
@@ -365,18 +378,13 @@ extension VisitCompanion {
             current.since = CACurrentMediaTime()
             trip = current
             exitEdge = Bool.random() ? .left : .right
-            if current.letter == nil {
-                onNotice?("🏠 去「\(current.hostName)」家串门啦")
-            } else if current.noteStyle == .urgent {
-                onNotice?("🚨 带着加急带话冲去「\(current.hostName)」家啦")
-            } else {
-                onNotice?("💌 叼着带话去「\(current.hostName)」家啦")
-            }
+            onNotice?(Self.setOffNotice(for: current))
         case .answering where current.state == .knocking && !current.answering:
             current.answering = true
             current.since = CACurrentMediaTime()
             trip = current
-            onNotice?("🔔 在「\(current.hostName)」家门口敲门，等主人开门…")
+            onNotice?(current.letter == nil ? "🔔 在「\(current.hostName)」家门口敲门，等主人开门…"
+                : "🔔 叼着带话在「\(current.hostName)」家门口敲门，告诉主人有信，等主人开门…")
         case .busy(let reason):
             tripEnded(notice: VisitBusyReason.notice(reason, host: current.hostName))
         case .fought(let won, let injuries):
@@ -408,6 +416,13 @@ extension VisitCompanion {
         default:
             break
         }
+    }
+
+    /// 对方开门了、自家猫出发时冒的气泡
+    private static func setOffNotice(for trip: Trip) -> String {
+        if trip.letter == nil { return "🏠 去「\(trip.hostName)」家串门啦" }
+        if trip.noteStyle == .urgent { return "🚨 带着加急带话冲去「\(trip.hostName)」家啦" }
+        return "💌 叼着带话去「\(trip.hostName)」家啦"
     }
 
     /// 这趟串门结束了（对方说走了、断了、超时了）：自家猫从屏幕边走回来
@@ -502,16 +517,27 @@ extension VisitCompanion {
     /// 关着门有猫来敲门：自家猫头顶冒个气泡问你开不开，告诉对方「在应门了」，让它多等一会儿
     private func askToOpen(for guest: PendingGuest) {
         let bubble = VisitBubbleWindow()
-        bubble.update(content: VisitBubbleContent(
-            header: "🔔 「\(guest.profile.displayName)」在敲门",
-            text: guest.letter == nil ? "让它进来吗？"
-                : (guest.imageData == nil ? "叼着带话来的，让它进来吗？" : "叼着带话（还有一张图）来的，让它进来吗？"),
-            showReplyButton: true, showDismissButton: true, style: .openedLetter, replyTitle: "开门"))
+        bubble.update(content: Self.knockBubbleContent(for: guest))
         bubble.setOpenProgress(0)
         bubble.onReply = { [weak self] in self?.answerKnock(open: true) }
         bubble.onDismiss = { [weak self] in self?.answerKnock(open: false) }
         knockRequest = KnockRequest(guest: guest, bubble: bubble)
         guest.link.send(.answering)
+    }
+
+    /// 敲门气泡：叼着信来的要说清楚有信（加急的标出来、附了图也说），按钮写「开门看信」
+    private static func knockBubbleContent(for guest: PendingGuest) -> VisitBubbleContent {
+        let name = guest.profile.displayName
+        guard guest.letter != nil else {
+            return VisitBubbleContent(header: "🔔 「\(name)」在敲门", text: "让它进来吗？", showReplyButton: true,
+                                      showDismissButton: true, style: .openedLetter, replyTitle: "开门")
+        }
+        let urgent = guest.noteStyle == .urgent
+        let letter = urgent ? "一封加急带话" : "一封带话"
+        let extra = guest.imageData == nil ? "" : "（还附了一张图）"
+        return VisitBubbleContent(header: urgent ? "🚨 「\(name)」叼着加急信在敲门" : "💌 「\(name)」叼着信在敲门",
+                                  text: "给你带了\(letter)\(extra)，开门就能看", showReplyButton: true,
+                                  showDismissButton: true, style: .openedLetter, replyTitle: "开门看信")
     }
 
     /// 应门：开门就照常请进来（从现在起等它进门）；不开、没人应、门换了就告诉对方为什么

@@ -1192,6 +1192,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             submenu.addItem(.separator())
             if let left = visits.leashedLeft {
                 _ = add("🪢 小猫在同事家被拴住了，还有 \(VisitorLeash.countdown(left))", nil)
+            } else if let knock = visits.knocking {
+                // 还在门口敲门：猫没进对方家，说清楚在等开门，可以不等了
+                let what = knock.hasLetter ? "叼着带话在" : "在"
+                let wait = knock.answering ? "，等主人开门…" : "…"
+                _ = add("🔔 \(what)「\(knock.hostName)」家门口敲门\(wait)", nil)
+                _ = add("不等了，叫小猫回来", #selector(recallFromMenu))
             } else if visits.isOut {
                 _ = add("叫小猫回来", #selector(recallFromMenu))
             } else if CatSettings.shared.visitDoorMode.staysHome {
