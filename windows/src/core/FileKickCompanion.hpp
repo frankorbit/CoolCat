@@ -165,7 +165,7 @@ public:
         targetsByCat_.clear();
         kickedNames_.clear();
         assistedByVisitor_ = false;
-        size_ = iconUnits * CatSettings::shared().scale * CatRenderer::walkerArtScale;
+        size_ = iconUnits * CatSettings::shared().scale * CatRenderer::walkerArtScale * screenPixelsPerPoint();
         // 先照资源管理器的样子拿图标（文件还在原处才拿得到），再移进回收站
         auto proceed = [this, targets, point](FileKickPlatform::Icons icons) {
             icons.resize(targets.size());

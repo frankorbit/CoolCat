@@ -65,6 +65,15 @@ inline LocalTime localTime(Date date) {
     return out;
 }
 
+// MARK: - 屏幕缩放
+
+/// 屏幕上一个「点」占几个像素：macOS 坐标本来就是点，恒为 1；Windows 坐标是物理像素，
+/// 由外壳每帧按小猫所在屏幕的 DPI 设（150% 缩放就是 1.5）。按「点」算大小的地方（踢文件的图标、举牌边距）乘上它
+inline float& screenPixelsPerPoint() {
+    static float value = 1;
+    return value;
+}
+
 // MARK: - 随机数
 
 /// 全局随机源（测试里 seed 固定，结果可复现）

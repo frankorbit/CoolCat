@@ -180,7 +180,9 @@ private:
 
     static std::string today() { return LifeCompanion::dayKey(now()); }
     /// 侧身小猫画布单位到屏幕点的缩放（离窗口两端留多少地方）
-    static float walkerScale() { return CatSettings::shared().scale * CatRenderer::walkerArtScale; }
+    static float walkerScale() {
+        return CatSettings::shared().scale * CatRenderer::walkerArtScale * screenPixelsPerPoint();
+    }
     /// 墙上时间：合盖睡眠期间也在走
     static double wallNow() { return now(); }
 

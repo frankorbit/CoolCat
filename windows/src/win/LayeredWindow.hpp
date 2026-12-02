@@ -22,6 +22,11 @@ public:
 
     /// 在 screenRect（Windows 屏幕像素坐标）这块区域里画一帧并显示。draw 拿到的画布：原点在区域左上角，单位是像素
     void render(const RECT& screenRect, const std::function<void(Canvas&)>& draw) {
+        renderWithGraphics(screenRect, [&](Gdiplus::Graphics&, Canvas& canvas) { draw(canvas); });
+    }
+
+    /// 同 render，回调还拿到画布底下的 GDI+ Graphics：要画位图（文件图标）时挂 visit_win::ImageRenderScope 用
+    void renderWithGraphics(const RECT& screenRect, const std::function<void(Gdiplus::Graphics&, Canvas&)>& draw) {
         const int w = std::max(1, static_cast<int>(screenRect.right - screenRect.left));
         const int h = std::max(1, static_cast<int>(screenRect.bottom - screenRect.top));
         if (!ensureWindow()) return;
@@ -32,7 +37,7 @@ public:
             Gdiplus::Graphics graphics(&bitmap);
             graphics.Clear(Gdiplus::Color(0, 0, 0, 0));
             GdiplusCanvas canvas(graphics);
-            draw(canvas);
+            draw(graphics, canvas);
         }
         POINT dst = {screenRect.left, screenRect.top};
         SIZE size = {w, h};

@@ -31,12 +31,27 @@
 #include "core/Core.hpp"
 #include "win/GdiplusCanvas.hpp"
 #include "win/RegistryDefaults.hpp"
+// 好几个 win/ 头文件里有 MSVC 的 #pragma comment(lib, …)：mingw 不认，链接库在构建脚本里列全了
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunknown-pragmas"
+#endif
 // 串门：VisitCompanion（经 RoamShell.hpp 进来）、写带话 / 回话的输入框、小本本
 #include "win/RoamShell.hpp"
 #include "win/VisitComposeDialog.hpp"
 #include "win/NotebookWindow.hpp"
 #include "win/ShellSettings.hpp"
 #include "win/WinInputEngine.hpp"
+// 第四期：编程助手的 hook 中继和 `ctl` 命令行、番茄钟、开会、踢飞文件；第五期：音乐（SMTC + 系统声音频谱）
+#include "win/ClaudeRelayWin.hpp"
+#include "win/AgentControlWin.hpp"
+#include "win/FileKickWin.hpp"
+#include "win/ForegroundApp.hpp"
+#include "win/MeetingProbeWin.hpp"
+#include "win/MusicWin.hpp"
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
 
 using namespace coolcat;
 
@@ -53,6 +68,8 @@ inline double nowSeconds() { return mediaTime(); }
 #define WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 0x00000800
 #endif
 
+// MSVC 自动链接（mingw 的库列在 build.bat / CMakeLists.txt / build-windows-mingw.sh 里）
+#if defined(_MSC_VER)
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "gdiplus.lib")
@@ -70,6 +87,8 @@ inline double nowSeconds() { return mediaTime(); }
 #pragma comment(lib, "comdlg32.lib")
 #pragma comment(lib, "imm32.lib")
 #pragma comment(lib, "uuid.lib")
+#pragma comment(lib, "oleaut32.lib")
+#endif
 
 namespace {
 
@@ -145,7 +164,10 @@ enum MenuCmd : UINT {
     CMD_ACCESSORY_BASE = 2300,
     /// 「🏠 串门」子菜单：VisitMenuBuilder 从这里往上分命令号（每项一个闭包）
     CMD_VISIT_BASE = 3000,
-    CMD_VISIT_END = 3900
+    CMD_VISIT_END = 3900,
+    /// 番茄钟、踢文件、编程助手、听歌、开会这几个子菜单：同样每项一个闭包
+    CMD_WORK_BASE = 4000,
+    CMD_WORK_END = 4900
 };
 
 struct AppState {
@@ -179,8 +201,24 @@ struct AppState {
     std::vector<VisitDebugTask> visitDebugTasks;
     /// `--log-notices`：串门的气泡同时打到调试输出（OutputDebugString），联调时对着看
     bool logVisitNotices = false;
-    /// 托盘提示上次写的是什么（拴着时显示倒计时）
+    /// 托盘提示上次写的是什么（拴着时显示倒计时、番茄钟倒计时）
     std::wstring trayTip;
+
+    // 第四期（macOS 的 AppDelegate.focus / fileKick / statePublisher）
+    /// 番茄钟：专注时小猫趴在你的窗口上陪你，到点举牌叫你休息（wWinMain 里按命令行建，`--focus-seconds` 调试用）
+    std::unique_ptr<FocusCompanion> focus;
+    /// 踢飞文件：图标是 GDI+ 位图，GdiplusShutdown 之前放掉
+    std::unique_ptr<FileKickCompanion> fileKick;
+    /// %APPDATA%\CoolCat\state.json：给 `CoolCat.exe ctl state` 和 AI agent 读
+    CatStatePublisher statePublisher;
+    double lastStateCheck = 0.0;
+    /// 气泡里的逐行明细每秒刷 4 次就够
+    double lastClaudeLinesUpdate = 0.0;
+    /// 番茄钟每秒推进一次、开会每 1.5 秒查一次（Swift 里各自的 Timer）
+    double nextFocusTick = 0.0;
+    double nextMeetingPoll = 0.0;
+    /// 最近一次在前台的别人的窗口（点托盘时前台会变成任务栏）：菜单里「踢选中的文件」要回到它那儿去拿选中项
+    HWND lastUserForeground = nullptr;
 
     bool isVisible = true;
     bool isDragging = false;
@@ -1221,12 +1259,24 @@ void visitsHeartbeat(AppState& app) {
     app.inVisitHeartbeat = false;
 }
 
-/// 托盘提示：自家猫在同事家被拴着时显示还要拴多久（macOS 是菜单栏图标旁边的 🪢 倒计时），每秒刷一次
+/// 托盘提示（macOS 的 refreshFocusStatus：菜单栏图标旁边的文字）：自家猫在同事家被拴着时显示还要拴多久（🪢），
+/// 番茄钟开着时显示倒计时（休息时带个 ☕）。每秒刷一次
 void refreshTrayTip(AppState& app) {
     if (!app.visits || !app.nid.hWnd) return;
     std::wstring tip = L"CoolCat 黑猫键盘桌宠 (右键/左键打开菜单)";
-    if (const std::optional<double> left = app.visits->leashedLeft()) {
-        tip = L"CoolCat 🪢 " + utf8ToWide(VisitorLeash::countdown(*left)) + L"（小猫在同事家被拴着）";
+    const std::optional<double> leash = app.visits->leashedLeft();
+    const bool focusRunning = app.focus && app.focus->timer().isRunning();
+    if (leash || focusRunning) {
+        std::string text = "CoolCat";
+        if (leash) text += " 🪢 " + VisitorLeash::countdown(*leash);
+        const bool resting = focusRunning && app.focus->timer().phase() == FocusTimer::Phase::resting;
+        if (focusRunning) text += std::string(resting ? " ☕ " : " 🍅 ") + FocusTimer::clock(app.focus->remaining());
+        if (leash) {
+            text += "（小猫在同事家被拴住了，到点就跑回来）";
+        } else {
+            text += resting ? "（休息中，到点小猫会叫你）" : "（专注中，小猫在你的窗口上陪你）";
+        }
+        tip = utf8ToWide(text);
     }
     if (tip == app.trayTip) return;
     app.trayTip = tip;
@@ -1339,7 +1389,7 @@ void setupVisits(AppState& app) {
         app.physics->clearVisitNotice();
     };
     visits.onRequestReply = [&app](const VisitCompanion::ActiveVisitorInfo& info) { presentVisitReply(app, info); };
-    // 开会时（可能在共享屏幕）、小猫藏起来时不接待客人（开会的检测在第四期接上，接上前 isInMeeting 一直是 false）
+    // 开会时（可能在共享屏幕）、小猫藏起来时不接待客人
     visits.busyReason = [&app]() -> std::optional<VisitBusyReason> {
         // 小猫藏起来了：每帧的循环停了，客人猫画不出来
         if (!app.isVisible) return VisitBusyReason::hidden;
@@ -1348,6 +1398,505 @@ void setupVisits(AppState& app) {
     app.roamShell.connectVisits(visits);
     applyVisitSettings(app);
     setupVisitDebugFlags(app);
+}
+
+// MARK: - 陪你干活（第四期）、音乐（第五期）：macOS 版 AppDelegate 的对应部分
+//
+// 全部在 UI 线程上：hook 中继、`ctl` 命令经 WM_COPYDATA 进来（RelayReceiver 的窗口过程）；踢文件的后台线程做完了经
+// MainThreadQueue 交回来（workHeartbeat 里 drain）；音乐的探测线程的结果每帧 MusicWin::frame 取。
+
+/// 过一会儿在 UI 线程上做（Swift 的 DispatchQueue.main.asyncAfter）：借串门的调试任务队列，visitsHeartbeat 里到点就跑
+void runAfter(AppState& app, double delay, std::function<void()> work) {
+    scheduleVisitDebug(app, delay, [work = std::move(work)] {
+        work();
+        return true;
+    });
+}
+
+/// 按着 Ctrl / Alt / Win：这时的回车、数字键不算回应 agent（macOS 的 commandModifierHeld 看 ⌘ / ⌃ / ⌥）
+bool commandModifierHeld() {
+    static const PhysicalKey modifiers[] = {PhysicalKey::leftCommand, PhysicalKey::rightCommand,
+                                            PhysicalKey::leftControl, PhysicalKey::rightControl,
+                                            PhysicalKey::leftOption,  PhysicalKey::rightOption};
+    const std::unordered_set<PhysicalKey>& active = InputEngine::shared().activeKeys();
+    return std::any_of(std::begin(modifiers), std::end(modifiers),
+                       [&](PhysicalKey key) { return active.count(key) > 0; });
+}
+
+/// 开会的状态交给小猫（MeetingMonitor.onChange）
+void applyMeetingState(AppState& app, const MeetingState& state) {
+    app.physics->setMeeting(state.micActive, state.micApp, state.cameraActive);
+}
+
+/// 出了 NaN 换了一个新的 CatPhysics：握着旧引用的门面重新接上，开会 / 听歌这些「状态」重新灌一次
+void rebindPhysics(AppState& app) {
+    MusicWin::shared().bind(*app.physics);
+    MusicWin::shared().audioSettingsChanged(false);
+    applyMeetingState(app, MeetingMonitor::shared().state());
+    // `--beat-log <文件>`：每 5 秒记一行锁拍统计
+    const std::vector<std::wstring> args = commandLineArgs();
+    auto it = std::find(args.begin(), args.end(), L"--beat-log");
+    if (it != args.end() && std::next(it) != args.end()) app.physics->beatLogPath = wideToUtf8(*std::next(it));
+}
+
+// MARK: 状态文件（CatStatePublisher）
+
+CatStateSnapshot::Appearance currentAppearanceSnapshot() {
+    const CatSettings& settings = CatSettings::shared();
+    PetLibrary& library = PetLibrary::shared();
+    const std::optional<PetSpec> pet = library.active();
+    return CatStateSnapshot::buildAppearance(settings.catName, settings.coatTheme, settings.eyeTheme,
+                                             settings.keyboardTheme, settings.accessory, settings.scale, pet,
+                                             pet ? library.isBuiltIn(pet->id) : false);
+}
+
+CatStateSnapshot buildStateSnapshot(AppState& app) {
+    const CatPhysics& p = *app.physics;
+    const RoamDirector& roam = app.roamShell.roam;
+    CatStateSnapshot::Activity activity;
+    activity.visible = app.isVisible;
+    if (!app.isVisible) {
+        activity.mode = "hidden";
+    } else if (roam.isAwayVisiting()) {
+        activity.mode = "visiting_away";
+    } else if (!roam.isHome) {
+        activity.mode = "roaming";
+    } else {
+        activity.mode = "seated";
+    }
+    if (app.isVisible && !roam.isHome) activity.roamPose = apiName(roam.pose());
+    activity.holdingSign = roam.isHoldingSign();
+    activity.dancing = p.danceAmount > 0.2f;
+    if (p.currentDanceMove) activity.danceMove = apiName(*p.currentDanceMove);
+    if (p.currentIdleAction) activity.idleAction = apiName(*p.currentIdleAction);
+    activity.listening = p.isListening;
+    activity.inMeeting = p.micActive || p.cameraActive;
+    activity.micActive = p.micActive;
+    activity.cameraActive = p.cameraActive;
+    activity.sleepy = p.sleepiness > 0.5f;
+    activity.focus.phase = apiName(app.focus->timer().phase());
+    activity.focus.remainingSeconds = static_cast<int>(std::ceil(app.focus->remaining()));
+    activity.focus.completedToday = app.focus->timer().completedToday();
+    activity.codingAgents = AgentControlLive::codingAgentActivities(p.claudeLines);
+    activity.visitorsCount = app.visits->visitorCount();
+
+    const BondLog bond = p.bondForDisplay();
+    CatStateSnapshot::BondState bondState;
+    bondState.level = bond.level().level;
+    bondState.title = bond.level().title;
+    bondState.points = bond.points();
+    if (const std::optional<BondLevel> next = bond.nextLevel()) bondState.nextLevelPoints = next->threshold;
+    bondState.petsTotal = p.totalPetSessions;
+    bondState.fedToday = p.feedLog.count;
+    bondState.feedDailyLimit = FeedLog::dailyLimit;
+
+    CatStateSnapshot snapshot;
+    snapshot.running = true;
+    snapshot.pid = static_cast<int32_t>(GetCurrentProcessId());
+    snapshot.appearance = currentAppearanceSnapshot();
+    snapshot.activity = activity;
+    snapshot.bond = bondState;
+    return snapshot;
+}
+
+/// 每 0.25 秒看一眼（离散状态一变就写，倒计时最多 2 秒写一次）；force：藏起来 / 显示、收到 ctl 命令时马上写
+void publishStateSnapshot(AppState& app, double now, bool force = false) {
+    if (!app.focus || !app.visits) return;
+    if (!(force || now - app.lastStateCheck >= 0.25)) return;
+    app.lastStateCheck = now;
+    app.statePublisher.publish(buildStateSnapshot(app), now, force);
+}
+
+/// `CoolCat.exe ctl …` 发来的命令（macOS 的 handleAgentControlCommand）
+void handleAgentControlCommand(AppState& app, const std::string& json) {
+    const std::optional<AgentControlMessage> message = AgentControlWin::decodeCommand(json);
+    if (!message) return;
+    AgentControlLive::Hooks hooks;
+    // app.settings 是 CatSettings 的镜像、saveToRegistry 会整体写回：先重读一遍，免得把 apply 刚改的项改回去
+    hooks.selectCoat = [&app](CatCoatTheme coat) {
+        // 选回经典猫：清掉新猫的选择，换毛色时配上招牌瞳色（和菜单里选毛色一样）
+        PetLibrary::shared().select(static_cast<const PetSpec*>(nullptr));
+        app.settings.loadFromRegistry();
+        app.settings.coatTheme = coat;
+        app.settings.eyeTheme = signatureEye(coat);
+        app.settings.saveToRegistry();
+    };
+    hooks.applyScale = [&app](float scale) {
+        app.settings.loadFromRegistry();
+        app.settings.scale = scale;
+        applyWindowScaleAndPosition(app, true);
+    };
+    // 设置窗口（第六期）之前没有毛色缩略图缓存
+    hooks.invalidateThumbnails = [](const std::optional<std::string>&) {};
+    hooks.visitSettingsChanged = [&app] { applyVisitSettings(app); };
+    // 下一帧就照新设置画：重新读一遍外观设置
+    hooks.redraw = [&app] { app.settings.loadFromRegistry(); };
+    hooks.publishState = [&app] { publishStateSnapshot(app, nowSeconds(), true); };
+    AgentControlLive::apply(*message, hooks);
+}
+
+// MARK: 编程助手（Claude Code / Codex / Antigravity）
+
+/// 这台机器装了某个助手（有配置目录）但还没连接时，启动后各提示一次去哪里开（macOS 的 suggestAgentIntegrationIfNeeded）
+void suggestAgentIntegrationIfNeeded(AppState& app) {
+    double delay = 3;
+    for (const CodingAgent agent : CodingAgentAllCases()) {
+        const AgentHookInstaller installer = AgentHookInstaller::installer(agent);
+        // 键名和 macOS 一样
+        std::string key;
+        switch (agent) {
+            case CodingAgent::claude: key = "CoolCat.SuggestedClaudeIntegration"; break;
+            case CodingAgent::codex: key = "CoolCat.SuggestedCodexIntegration"; break;
+            case CodingAgent::agy: key = "CoolCat.SuggestedAgyIntegration"; break;
+        }
+        if (Defaults::standard().boolean(key).value_or(false) || !installer.isAgentPresent() ||
+            installer.state() != HookInstallState::notInstalled) {
+            continue;
+        }
+        Defaults::standard().setBool(key, true);
+        const std::string name = displayName(agent);
+        // macOS 指向「设置…」；Windows 还没有设置窗口，连接在菜单「🤖 编程助手」里
+        runAfter(app, delay, [&app, name] {
+            app.physics->showNotice("🤖 发现 " + name + "：右键我 →「🤖 编程助手」→ 连接 " + name);
+        });
+        delay += 6;
+    }
+}
+
+void showInfoMessage(AppState& app, const std::string& title, const std::string& message) {
+    MessageBoxW(app.menuOwnerHwnd, utf8ToWide(message).c_str(), utf8ToWide(title).c_str(),
+                MB_OK | MB_ICONINFORMATION | MB_TOPMOST | MB_SETFOREGROUND);
+}
+
+/// 连接（macOS 的 installHooks）：先说清楚会改哪个文件、加几个 hook，点「是」才写
+void installAgentHooks(AppState& app, CodingAgent agent) {
+    const AgentHookInstaller installer = AgentHookInstaller::installer(agent);
+    const std::string name = displayName(agent);
+    std::string events;
+    for (size_t i = 0; i < installer.events.size(); ++i) events += (i ? "、" : "") + installer.events[i];
+    const size_t slash = installer.displayPath.find_last_of("\\/");
+    const std::string fileName = slash == std::string::npos ? installer.displayPath : installer.displayPath.substr(slash + 1);
+    std::string info = "CoolCat 会在 " + installer.displayPath + " 里加入 " + std::to_string(installer.events.size()) +
+                       " 个 hook（" + events + "）。\n\n• 只把事件名、工具名、项目文件夹名发给小猫，不读取你的提示词和代码\n" +
+                       "• 原文件会备份为 " + fileName + ".coolcat-backup";
+    switch (agent) {
+        case CodingAgent::claude: info += "\n• 已打开的 Claude Code 会话需要重启（或执行 /hooks）后生效"; break;
+        case CodingAgent::codex:
+            info += "\n• Codex 要求先信任新 hook：在 Codex 桌面 App「设置 → Hooks → needs review」（CLI 输入 /hooks）里"
+                    "信任标题为「CoolCat 桌面小猫」的条目后才会生效";
+            break;
+        case CodingAgent::agy: info += "\n• 新开或下一轮 Antigravity 对话生效，无需手动信任"; break;
+    }
+    info += "\n\n连接吗？";
+    if (MessageBoxW(app.menuOwnerHwnd, utf8ToWide(info).c_str(), utf8ToWide("连接 " + name).c_str(),
+                    MB_YESNO | MB_ICONQUESTION | MB_TOPMOST | MB_SETFOREGROUND) != IDYES) {
+        return;
+    }
+    if (const AgentHookInstaller::Failure failure = installer.install()) {
+        showInfoMessage(app, "连接失败", failure->errorDescription());
+        return;
+    }
+    CatSettings::shared().setIntegration(agent, true);
+    switch (agent) {
+        case CodingAgent::claude:
+            showInfoMessage(app, "已连接 Claude Code 🎉",
+                            "新开的 Claude Code 会话里，小猫会跟着思考、等你批准、完成任务做出反应。");
+            break;
+        case CodingAgent::codex:
+            showInfoMessage(app, "已写入 Codex hook，还差一步 🔑",
+                            "打开 Codex「设置 → Hooks」，点「needs review」，把标题为「CoolCat 桌面小猫」的 8 条 hook "
+                            "标记为信任（CLI 里输入 /hooks）。\n信任之后，小猫会跟着 Codex 干活、等你批准、完成任务做出反应；"
+                            "菜单里看到「已收到事件」就说明通了。");
+            break;
+        case CodingAgent::agy:
+            showInfoMessage(app, "已连接 Antigravity 🎉",
+                            "下一轮 Antigravity 对话里，小猫会跟着思考、等你回复、完成任务做出反应。");
+            break;
+    }
+}
+
+void uninstallAgentHooks(AppState& app, CodingAgent agent) {
+    const AgentHookInstaller installer = AgentHookInstaller::installer(agent);
+    if (const AgentHookInstaller::Failure failure = installer.uninstall()) {
+        showInfoMessage(app, "断开失败", failure->errorDescription());
+        return;
+    }
+    showInfoMessage(app, std::string("已断开 ") + displayName(agent),
+                    "CoolCat 的 hook 已从 " + installer.displayPath + " 移除，其他配置未改动。");
+}
+
+/// 不依赖 hook，直接给 tracker 喂一串假事件，预览动画（macOS 的 runAgentDemo）
+void runAgentDemo(AppState& app, CodingAgent agent) {
+    struct Step {
+        double delay;
+        const char* event;
+        const char* tool;
+        const char* type;
+    };
+    std::string project;
+    std::vector<Step> steps;
+    switch (agent) {
+        case CodingAgent::claude:
+            project = "Claude 演示";
+            steps = {{0.0, "UserPromptSubmit", nullptr, nullptr}, {2.0, "PreToolUse", "Read", nullptr},
+                     {4.0, "PreToolUse", "Edit", nullptr},       {6.5, "Notification", nullptr, "permission_prompt"},
+                     {10.0, "PostToolUse", "Bash", nullptr},     {11.5, "Stop", nullptr, nullptr},
+                     {16.0, "SessionEnd", nullptr, nullptr}};
+            break;
+        case CodingAgent::codex:
+            project = "Codex 演示";
+            steps = {{0.0, "UserPromptSubmit", nullptr, nullptr},  {2.0, "PreToolUse", "Read", nullptr},
+                     {4.0, "PreToolUse", "apply_patch", nullptr},  {6.5, "PermissionRequest", "Bash", "permission_prompt"},
+                     {10.0, "PostToolUse", "Bash", nullptr},       {11.5, "Stop", nullptr, nullptr},
+                     {16.0, "SessionEnd", nullptr, nullptr}};
+            break;
+        case CodingAgent::agy:
+            project = "Antigravity 演示";
+            steps = {{0.0, "PreInvocation", nullptr, nullptr},      {2.0, "PreToolUse", "read_file", nullptr},
+                     {4.0, "PreToolUse", "edit_file", nullptr},     {6.5, "PreToolUse", "ask_question", nullptr},
+                     {10.0, "PostToolUse", "ask_question", nullptr}, {11.5, "Stop", nullptr, nullptr},
+                     {16.0, "SessionEnd", nullptr, nullptr}};
+            break;
+    }
+    for (const Step& step : steps) {
+        const std::string event = step.event;
+        const std::optional<std::string> tool = step.tool ? std::optional<std::string>(step.tool) : std::nullopt;
+        const std::optional<std::string> type = step.type ? std::optional<std::string>(step.type) : std::nullopt;
+        runAfter(app, step.delay, [event, tool, type, project, agent] {
+            ClaudeActivityTracker::shared().apply(event, "coolcat-demo", tool, type, mediaTime(), project, std::nullopt,
+                                                  agent);
+        });
+    }
+}
+
+/// 「…前」：最近一次收到事件距今多久（设置里的 RelativeDateTimeFormatter）
+std::string relativeAgo(Date date) {
+    const double seconds = std::max(0.0, coolcat::now() - date);
+    if (seconds < 60) return "刚刚";
+    if (seconds < 3600) return std::to_string(static_cast<int>(seconds / 60)) + " 分钟前";
+    if (seconds < 86400) return std::to_string(static_cast<int>(seconds / 3600)) + " 小时前";
+    return std::to_string(static_cast<int>(seconds / 86400)) + " 天前";
+}
+
+/// 菜单「🤖 编程助手」：macOS 设置里 Claude Code / Codex / Antigravity 三页的连接、状态气泡开关、演示，外加举牌提醒
+void appendAgentMenu(AppState& app, HMENU menu, VisitMenuBuilder& builder) {
+    HMENU sub = builder.submenu(menu, "🤖 编程助手");
+    for (const CodingAgent agent : CodingAgentAllCases()) {
+        const AgentHookInstaller installer = AgentHookInstaller::installer(agent);
+        const HookInstallState state = installer.state();
+        const std::string name = displayName(agent);
+        const std::optional<Date> lastEvent = ClaudeActivityTracker::lastEventDate(agent);
+        std::string status;
+        switch (state) {
+            case HookInstallState::notInstalled:
+                status = "未连接 " + name + (installer.isAgentPresent() ? "" : "（这台电脑上没找到它）");
+                break;
+            case HookInstallState::outdated: status = "⚠️ " + name + "：需要重新连接（hook 指向旧位置或缺事件）"; break;
+            case HookInstallState::installed:
+                if (lastEvent) {
+                    status = "✅ 已连接 " + name + " · 已收到事件（最近一次 " + relativeAgo(*lastEvent) + "）";
+                } else if (agent == CodingAgent::codex) {
+                    status = "已连接 Codex · 还没收到事件：先在 Codex 里信任 hook";
+                } else {
+                    status = "已连接 " + name + " · 还没收到事件";
+                }
+                break;
+        }
+        HMENU agentMenu = builder.submenu(sub, status);
+        builder.add(agentMenu, state == HookInstallState::notInstalled ? "连接 " + name + "…" : "重新连接…", true,
+                    [&app, agent] { installAgentHooks(app, agent); });
+        if (state != HookInstallState::notInstalled) {
+            builder.add(agentMenu, "断开", true, [&app, agent] { uninstallAgentHooks(app, agent); });
+        }
+        builder.separator(agentMenu);
+        builder.add(agentMenu, "显示状态气泡和动作（思考中、等你批准、完成撒花）", true, [agent] {
+            CatSettings::shared().setIntegration(agent, !CatSettings::shared().isIntegrationEnabled(agent));
+        }, CatSettings::shared().isIntegrationEnabled(agent));
+        // 会话明细（设置里的「会话」卡片）
+        const std::vector<ClaudeSessionLine> lines =
+            ClaudeActivityTracker::shared().lines(mediaTime(), std::unordered_set<CodingAgent>{agent});
+        builder.separator(agentMenu);
+        if (lines.empty()) {
+            builder.add(agentMenu, state == HookInstallState::installed ? "所有会话都空闲" : "还没有会话", false);
+        } else {
+            for (const ClaudeSessionLine& line : lines) {
+                std::string text = "　" + line.project + "：" + line.detail;
+                if (line.elapsed) text += " · " + ClaudeActivityTracker::formatElapsed(*line.elapsed);
+                builder.add(agentMenu, text, false);
+            }
+        }
+        builder.separator(agentMenu);
+        builder.add(agentMenu, "▶ 演示（思考 → 等批准 → 搞定）", true, [&app, agent] { runAgentDemo(app, agent); });
+    }
+    builder.separator(sub);
+    builder.add(sub, "🙋 举牌提醒：等你批准、你又在看别的窗口时，跑到那扇窗口顶上举牌", true, [] {
+        CatSettings::shared().setAgentSign(!CatSettings::shared().agentSign);
+    }, CatSettings::shared().agentSign);
+    builder.add(sub, "▶ 举牌预览（假装 agent 等你批准 20 秒）", true,
+                [&app] { app.roamShell.signDemoUntil = nowSeconds() + 20; });
+}
+
+// MARK: 番茄钟
+
+/// 菜单里的番茄钟（macOS 的 focusMenuItem）：没开时选时长，专注 / 休息时显示还剩多久和能做的事
+void appendFocusMenu(AppState& app, HMENU menu, VisitMenuBuilder& builder) {
+    FocusCompanion& focus = *app.focus;
+    const FocusTimer& timer = focus.timer();
+    const int left = static_cast<int>(std::ceil(focus.remaining() / 60));
+    std::string title;
+    switch (timer.phase()) {
+        case FocusTimer::Phase::idle: title = "🍅 番茄钟"; break;
+        case FocusTimer::Phase::focusing: title = "🍅 专注中 · 还剩 " + std::to_string(left) + " 分钟"; break;
+        case FocusTimer::Phase::resting: title = "☕ 休息中 · 还剩 " + std::to_string(left) + " 分钟"; break;
+    }
+    HMENU sub = builder.submenu(menu, title);
+    switch (timer.phase()) {
+        case FocusTimer::Phase::idle:
+            for (const int minutes : FocusTimer::choices()) {
+                builder.add(sub, "专注 " + std::to_string(minutes) + " 分钟", true,
+                            [&app, minutes] { app.focus->startFocus(minutes); });
+            }
+            break;
+        case FocusTimer::Phase::focusing:
+            builder.add(sub, "提前结束这个番茄", true, [&app] { app.focus->stop(); });
+            break;
+        case FocusTimer::Phase::resting:
+            builder.add(sub,
+                        "跳过休息，再专注 " + std::to_string(std::max(1, static_cast<int>(timer.focusDuration() / 60))) +
+                            " 分钟",
+                        true, [&app] { app.focus->skipRest(); });
+            builder.add(sub, "结束番茄钟", true, [&app] { app.focus->stop(); });
+            break;
+    }
+    builder.separator(sub);
+    builder.add(sub,
+                timer.completedToday() > 0 ? "今天完成了 " + std::to_string(timer.completedToday()) + " 个番茄"
+                                           : "专注时小猫趴在你的窗口上陪你，到点举牌叫你休息",
+                false);
+}
+
+void setupFocus(AppState& app) {
+    FocusCompanion& focus = *app.focus;
+    focus.onEvent = [&app](const FocusTimer::Event& event) {
+        switch (event.kind) {
+            case FocusTimer::Event::Kind::focusDone:
+                // 调试时几十秒一个番茄：不算亲密度
+                if (!app.focus->isDebug()) app.physics->completedFocus();
+                break;
+            case FocusTimer::Event::Kind::restDone: app.physics->showNotice("☕ 休息好啦，再来一个番茄？"); break;
+        }
+    };
+    // 托盘提示里的倒计时（macOS 是菜单栏图标旁边的数字）
+    focus.onTick = [&app] { refreshTrayTip(app); };
+    focus.startTicking();
+}
+
+// MARK: 踢飞文件
+
+void setupFileKick(AppState& app, const std::vector<std::string>& pendingKickFiles) {
+    FileKickCompanion& fileKick = *app.fileKick;
+    fileKick.onNotice = [&app](const std::string& text) { app.physics->showNotice(text); };
+    fileKick.canKick = [&app] { return app.isVisible; };
+    FileKickWin::install(fileKick);
+    // 「发送到」快捷方式装过：exe 挪了位置时顺手改成现在的路径（和 hook 的 repairIfOutdated 一个意思）
+    if (FileKickWin::isSendToShortcutInstalled()) FileKickWin::installSendToShortcut();
+    // 小猫没在跑时从「发送到」启动的：起来、溜达的世界建好以后再踢（macOS 的 `--kick-file` 也是等 2 秒）
+    if (!pendingKickFiles.empty()) {
+        runAfter(app, 2, [&app, pendingKickFiles] { FileKickWin::kickSentFiles(*app.fileKick, pendingKickFiles); });
+    }
+}
+
+/// 菜单「踢资源管理器里选中的文件」：点托盘 / 小猫时前台被换走了，先把你刚才那扇资源管理器（或桌面）放回前台再取选中项
+void kickExplorerSelectionFromMenu(AppState& app) {
+    if (app.lastUserForeground && IsWindow(app.lastUserForeground)) SetForegroundWindow(app.lastUserForeground);
+    FileKickWin::kickExplorerSelection(*app.fileKick);
+}
+
+/// 菜单「👟 小猫踢飞文件」（macOS 的「小猫踢飞文件（移到废纸篓）…」+ Finder 右键服务）
+void appendFileKickMenu(AppState& app, HMENU menu, VisitMenuBuilder& builder) {
+    HMENU sub = builder.submenu(menu, "👟 小猫踢飞文件（移到回收站）");
+    builder.add(sub, "踢资源管理器里选中的文件", !app.fileKick->isBusy(),
+                [&app] { kickExplorerSelectionFromMenu(app); });
+    const bool installed = FileKickWin::isSendToShortcutInstalled();
+    builder.add(sub, "右键「发送到」里放「CoolCat 小猫踢飞」", true, [installed] {
+        if (installed) {
+            FileKickWin::removeSendToShortcut();
+        } else {
+            FileKickWin::installSendToShortcut();
+        }
+    }, installed);
+    builder.separator(sub);
+    builder.add(sub, "小猫跑过去一脚踢飞，文件进回收站（能还原）；踢之前按 Esc 不踢了", false);
+}
+
+// MARK: 音乐
+
+/// 菜单「🎧 听歌」：macOS 设置里「听歌时」「节拍来源」两张卡片
+void appendMusicMenu(AppState& app, HMENU menu, VisitMenuBuilder& builder) {
+    (void)app;
+    MusicWin& music = MusicWin::shared();
+    const CatSettings& settings = CatSettings::shared();
+    HMENU sub = builder.submenu(menu, "🎧 听歌");
+    const AudioActivity& activity = music.activity();
+    std::string now;
+    switch (activity.kind) {
+        case AudioActivity::Kind::silent: now = "当前：安静"; break;
+        case AudioActivity::Kind::music: now = "当前：正在听「" + activity.app + "」"; break;
+        case AudioActivity::Kind::otherAudio: now = "当前：有别的声音（视频、游戏…）"; break;
+    }
+    if (!music.smtcAvailable()) now += "（拿不到系统媒体信息：没有歌名）";
+    builder.add(sub, now, false);
+    builder.separator(sub);
+    builder.add(sub, "戴耳机、跟着节拍摇头 🎧", true,
+                [] { MusicWin::shared().setMusicHeadphones(!CatSettings::shared().musicHeadphones); },
+                settings.musicHeadphones);
+    builder.add(sub, "看视频 / 玩游戏有声音时也戴", true,
+                [] { MusicWin::shared().setHeadphonesForAnyAudio(!CatSettings::shared().headphonesForAnyAudio); },
+                settings.headphonesForAnyAudio);
+    builder.add(sub, "切歌时冒出歌名气泡", true,
+                [] { CatSettings::shared().setShowTrackBubble(!CatSettings::shared().showTrackBubble); },
+                settings.showTrackBubble);
+    builder.add(sub, "猫身后的频谱墙", true,
+                [] { MusicWin::shared().setMusicVisualizer(!CatSettings::shared().musicVisualizer); },
+                settings.musicVisualizer);
+    builder.add(sub, "没在打字时跟着节奏跳舞 💃", true,
+                [] { MusicWin::shared().setMusicDance(!CatSettings::shared().musicDance); }, settings.musicDance);
+    builder.separator(sub);
+    builder.add(sub, "跟随真实音频节拍（关掉用模拟节拍）", true,
+                [] { MusicWin::shared().setRealAudioAnalysis(!CatSettings::shared().realAudioAnalysis); },
+                settings.realAudioAnalysis);
+    std::string analyzer;
+    switch (music.analyzerState().kind) {
+        case AudioSpectrumAnalyzer::State::Kind::off: analyzer = "实时音频：没在听（放歌时才打开）"; break;
+        case AudioSpectrumAnalyzer::State::Kind::starting: analyzer = "实时音频：正在打开…"; break;
+        case AudioSpectrumAnalyzer::State::Kind::running: analyzer = "实时音频：正在分析"; break;
+        case AudioSpectrumAnalyzer::State::Kind::silentNoPermission: analyzer = "实时音频：一直是静音，用模拟节拍"; break;
+        case AudioSpectrumAnalyzer::State::Kind::unsupported: analyzer = "实时音频：这台电脑不支持"; break;
+        case AudioSpectrumAnalyzer::State::Kind::failed:
+            analyzer = "实时音频：出错了（" + music.analyzerState().message + "）";
+            break;
+    }
+    builder.add(sub, analyzer, false);
+}
+
+// MARK: 每一圈
+
+/// 主循环每一圈调（菜单、对话框的模态循环里经 WM_TIMER 也调），小猫藏起来时照样调：
+/// 后台线程交回来的事、番茄钟每秒一次、开会每 1.5 秒一次（Swift 里它们各有各的 Timer，藏起来照样走）
+void workHeartbeat(AppState& app) {
+    if (!app.focus || !app.fileKick) return;
+    MainThreadQueue::shared().drain();
+    const double now = nowSeconds();
+    if (now >= app.nextFocusTick) {
+        app.nextFocusTick = now + 1.0;
+        app.focus->tickIfRunning();
+    }
+    if (now >= app.nextMeetingPoll) {
+        app.nextMeetingPoll = now + MeetingMonitor::pollInterval;
+        MeetingMonitor::shared().poll();
+    }
+    // 藏起来时每帧的循环停了：听歌检测照样往前走（显示时由 tickAndRender 的 MusicWin::frame(physics) 推）
+    if (!app.isVisible) MusicWin::shared().frame();
 }
 
 // MARK: 菜单「🏠 串门」
@@ -1511,12 +2060,15 @@ void setPetVisible(AppState& app, bool visible) {
         app.roamShell.hideAll(app.visits.get());
         app.visits->sendEveryoneHome();
     }
+    publishStateSnapshot(app, nowSeconds(), true);
 }
 
 void showContextMenu(AppState& app, POINT screenPt) {
     HMENU menu = CreatePopupMenu();
     // 「🏠 串门」里的每一项都是闭包：按命令号找回来
     VisitMenuBuilder visitMenu(CMD_VISIT_BASE);
+    // 番茄钟、踢文件、编程助手、听歌、开会：同上
+    VisitMenuBuilder workMenu(CMD_WORK_BASE);
 
     // Status & live stats header
     std::wstring statusStr = app.input->isRawInputRegistered
@@ -1542,6 +2094,8 @@ void showContextMenu(AppState& app, POINT screenPt) {
                                                                               : L"🐟 喂小鱼干（今天 " + feedCount;
         AppendMenuW(menu, MF_STRING, CMD_FEED, feedTitle.c_str());
         AppendMenuW(menu, MF_STRING | (CatSettings::shared().focusMode ? MF_CHECKED : 0), CMD_FOCUS_MODE, L"🎯 专注模式");
+        appendFocusMenu(app, menu, workMenu);
+        appendFileKickMenu(app, menu, workMenu);
         appendVisitMenu(app, menu, visitMenu);
         const BondLog bond = app.physics->bondForDisplay();
         const BondLevel level = bond.level();
@@ -1626,12 +2180,22 @@ void showContextMenu(AppState& app, POINT screenPt) {
         item(cat.idleAnimations, CMD_IDLE_ANIMATIONS, L"😺 闲着时的小动作（伸懒腰、洗脸…）");
         item(cat.cursorPlay, CMD_CURSOR_PLAY, L"🐾 盯着鼠标、伸爪拍");
         item(cat.holidayDecor, CMD_HOLIDAY_DECOR, L"🎄 节日装扮（12 月圣诞帽、小雪）");
+        // macOS 设置里「开会时」那张卡片
+        AppendMenuW(lifeMenu, MF_SEPARATOR, 0, nullptr);
+        workMenu.add(lifeMenu, "🎙 开麦戴耳麦、开摄像头先洗脸", true,
+                     [] { CatSettings::shared().setMeetingMode(!CatSettings::shared().meetingMode); }, cat.meetingMode);
+        workMenu.add(lifeMenu, "🤫 开麦时打字太猛提醒「嘘」", true, [] {
+            CatSettings::shared().setKeyboardNoiseReminder(!CatSettings::shared().keyboardNoiseReminder);
+        }, cat.keyboardNoiseReminder);
         AppendMenuW(lifeMenu, MF_SEPARATOR, 0, nullptr);
         item(cat.roaming, CMD_ROAMING, L"🏃 闲着时跳下座位满屏溜达");
         item(cat.knockThings, CMD_KNOCK_THINGS, L"🖊 把窗口顶上的小东西推下去");
         AppendMenuW(lifeMenu, MF_STRING, CMD_ROAM_NOW, L"🐾 现在去溜达一圈");
         AppendMenuW(menu, MF_POPUP, (UINT_PTR)lifeMenu, L"生活与小动作");
     }
+    // macOS 设置里的「Claude Code / Codex / Antigravity」「音乐」两部分（设置窗口第六期才有）
+    appendAgentMenu(app, menu, workMenu);
+    appendMusicMenu(app, menu, workMenu);
 
     // Keyboard Theme submenu
     HMENU kbMenu = CreatePopupMenu();
@@ -1684,6 +2248,10 @@ void showContextMenu(AppState& app, POINT screenPt) {
     // 串门：菜单已经关了，闭包里弹输入框、改设置都行
     if (cmd >= CMD_VISIT_BASE && cmd < CMD_VISIT_END) {
         visitMenu.dispatch(cmd);
+        return;
+    }
+    if (cmd >= CMD_WORK_BASE && cmd < CMD_WORK_END) {
+        workMenu.dispatch(cmd);
         return;
     }
     // 品种猫 / 装扮：按下标找（菜单是现建的，下标和建菜单时一致）
@@ -1839,8 +2407,8 @@ void lifeTick(AppState& app) {
     options.night = settings.lifeNight;
     options.morning = settings.lifeMorning;
     options.battery = settings.lifeBattery;
-    // 番茄钟还没移植（第四期）：久坐提醒照常
-    options.workBreak = settings.lifeWorkBreak;
+    // 开着番茄钟时休息由番茄钟管，不再另外提醒久坐
+    options.workBreak = settings.lifeWorkBreak && !(app.focus && app.focus->timer().isRunning());
     const InputEngine& engine = InputEngine::shared();
     const double lastInput =
         std::max(engine.lastKeyActivityTime(), std::max(engine.lastMouseMoveTime(), engine.lastMouseClickTime()));
@@ -1916,7 +2484,24 @@ void tickAndRender(AppState& app) {
         app.nextLifeTick = now + 5.0;
         lifeTick(app);
     }
+    // 编程助手的状态 → 小猫（macOS 渲染循环的开头）
+    const std::unordered_set<CodingAgent> agents = CatSettings::shared().enabledAgents();
+    if (!agents.empty()) {
+        ClaudeActivityTracker& tracker = ClaudeActivityTracker::shared();
+        app.physics->updateClaude(tracker.status(now, agents));
+        // 明细每秒刷新 4 次就够（耗时按秒显示），不必每帧排序拼字符串
+        if (now - app.lastClaudeLinesUpdate >= 0.25) {
+            app.lastClaudeLinesUpdate = now;
+            app.physics->setClaudeLines(tracker.lines(now, agents));
+        }
+    } else {
+        app.physics->updateClaude(ClaudeStatus::idle());
+    }
+    // 听歌：消化探测结果、把频谱快照喂给小猫（outputSilentHint + updateAudio），要在 step 之前
+    MusicWin::shared().frame(*app.physics);
     app.physics->step(dt, toMacScreen(wr));
+    // 公共层里按「点」算大小的地方（踢文件图标、举牌边距）跟着小猫所在屏幕的 DPI
+    screenPixelsPerPoint() = dpiScale(app.hwnd);
     app.roamShell.update(dt, now, *app.physics, toMacScreen(wr), pixelsPerPoint(app), app.isVisible, *app.visits);
     if (!physicsLooksSane(*app.physics)) {
         // A single non-finite value would otherwise make every later frame draw nothing (the cat
@@ -1924,7 +2509,10 @@ void tickAndRender(AppState& app) {
         int pets = app.physics->totalPetSessions;
         app.physics = std::make_unique<CatPhysics>();
         app.physics->totalPetSessions = pets;
+        // 音乐门面握着旧 physics 的指针：重新接上，开会 / 听歌的状态重新灌一次
+        rebindPhysics(app);
     }
+    publishStateSnapshot(app, now);
 
     // Smart Click-Through + Petting Detection
     if (!app.isDragging) {
@@ -1996,6 +2584,8 @@ void tickAndRender(AppState& app) {
 void renderIfDue(AppState& app) {
     // 串门的网络消息、超时：每一圈都收（菜单、对话框开着时经 WM_TIMER 走到这里）
     visitsHeartbeat(app);
+    // 后台线程交回来的事、番茄钟、开会
+    workHeartbeat(app);
     double now = nowSeconds();
     if (now < app.nextFrameTime) return;
     app.nextFrameTime = (now - app.nextFrameTime < FRAME_INTERVAL) ? app.nextFrameTime + FRAME_INTERVAL
@@ -2237,10 +2827,27 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
-void CALLBACK onForegroundChanged(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD) {
+/// 任务栏、托盘溢出区、开始菜单 / 搜索这些系统外壳的窗口：点托盘时前台会短暂变成它们，不算「你刚才在用的窗口」
+bool isShellChromeWindow(HWND hwnd) {
+    wchar_t cls[96] = {};
+    GetClassNameW(hwnd, cls, 95);
+    static const wchar_t* const shell[] = {L"Shell_TrayWnd", L"Shell_SecondaryTrayWnd", L"NotifyIconOverflowWindow",
+                                          L"TopLevelWindowForOverflowXamlIsland", L"Windows.UI.Core.CoreWindow",
+                                          L"XamlExplorerHostIslandWindow", L"ForegroundStaging",
+                                          L"MultitaskingViewFrame", L"TaskListThumbnailWnd", L"#32768"};
+    for (const wchar_t* name : shell) {
+        if (wcscmp(cls, name) == 0) return true;
+    }
+    return false;
+}
+
+void CALLBACK onForegroundChanged(HWINEVENTHOOK, DWORD, HWND hwnd, LONG, LONG, DWORD, DWORD) {
+    if (!g_app) return;
     // A game just came to the front: many make themselves topmost right after showing, so
     // re-assert our own topmost state shortly afterwards instead of staying buried ("vanished").
-    if (g_app) g_app->pendingTopmostTime = nowSeconds() + 0.4;
+    g_app->pendingTopmostTime = nowSeconds() + 0.4;
+    // 菜单「踢资源管理器里选中的文件」要回到这扇窗口取选中项（自己进程的窗口不会进来：WINEVENT_SKIPOWNPROCESS）
+    if (hwnd && !isShellChromeWindow(hwnd)) g_app->lastUserForeground = hwnd;
 }
 
 /// Asks the already-running CoolCat to exit and waits for it. Builds <= 1.3.2 do not know
@@ -2267,6 +2874,13 @@ bool shutDownRunningInstance(HWND owner, DWORD timeoutMs) {
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
+    // 短命的辅助进程先走，不建任何窗口、不碰单实例锁：编程助手的 hook 中继（读完 stdin 发给小猫就退出）、
+    // 命令行装卸 hook、「发送到」踢文件（小猫在跑就交给它；没在跑就照常启动，起来后再踢）
+    const RelayCommandLine::Outcome relay = RelayCommandLine::dispatchCurrentProcess();
+    if (relay.exitCode) return *relay.exitCode;
+    // `CoolCat.exe ctl …`：给 AI agent 用的命令行（读写状态、换猫、出预览图）
+    if (const std::optional<int> code = AgentControlWin::runCLIIfRequested()) return *code;
+
     // Enable best available DPI awareness (Per-Monitor V2 on Win10/11, Per-Monitor on Win8.1, System DPI on Win7)
     enableBestDpiAwareness();
 
@@ -2306,13 +2920,12 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
 
     // 偏好设置存注册表（键名和 macOS 版一样）；要在任何人碰 CatSettings::shared() 之前装上
     Defaults::install(std::make_unique<RegistryDefaults>());
-    {
-        wchar_t appData[MAX_PATH] = {};
-        if (GetEnvironmentVariableW(L"APPDATA", appData, MAX_PATH)) {
-            PetLibrary::installDataDirectory(std::filesystem::path(appData) / L"CoolCat");
-        }
-    }
+    // 数据目录 %APPDATA%\CoolCat（自定义猫、state.json）和 AgentControl 的平台口子：第一次用 PetLibrary 之前
+    AgentControlWin::install();
     bootstrapCore();
+    // 编程助手的 hook：主目录、exe 路径、命令写法；exe 换了位置就顺手把已连接的 hook 路径修好（和 macOS 一样不看开关）
+    AgentHookPlatformWin::install();
+    for (const CodingAgent agent : CodingAgentAllCases()) AgentHookInstaller::installer(agent).repairIfOutdated();
     KeyHabitDetector::windowsShortcuts() = true;
     PowerSourceProbe::install(readWindowsBattery);
 
@@ -2350,8 +2963,51 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
         setAutoStartEnabled(true);
     }
 
-    app.input->onKeyDown = [&](PhysicalKey k) { app.physics->triggerKeyDown(k); };
-    app.input->onMouseClick = [&](int btn, bool down) { app.physics->triggerMouseClick(btn, down); };
+    // 键鼠 → 小猫；顺带：Esc 取消踢文件、在终端 / IDE 里按键算回应了 agent 的弹窗（macOS 的 engine.onKeyDown）。
+    // Raw Input 在 UI 线程上处理，回调就在 UI 线程上
+    app.input->onKeyDown = [&](PhysicalKey k) {
+        app.physics->triggerKeyDown(k);
+        // 踢之前按 Esc：不踢了，文件放回原处
+        if (k == PhysicalKey::escape && app.fileKick) app.fileKick->cancel();
+        // 只认在终端 / IDE 里、且没按修饰键的按键：在微信里按回车、Ctrl+1 切标签、Win+Shift+S 截图都不算回应 Claude
+        if (!ForegroundApp::isClaudeHost() || commandModifierHeld()) return;
+        const double now = nowSeconds();
+        ClaudeActivityTracker& tracker = ClaudeActivityTracker::shared();
+        switch (k) {
+            case PhysicalKey::arrowUp:
+            case PhysicalKey::arrowDown:
+                // 用方向键挑选项后再回车，就不知道选的是"是"还是"否"了
+                tracker.noteSelectionNavigation(now);
+                break;
+            case PhysicalKey::enter:
+            case PhysicalKey::k1:
+            case PhysicalKey::k2:
+                tracker.acknowledgeWaiting(now, ClaudeActivityTracker::UserResponse::approve);
+                break;
+            case PhysicalKey::escape:
+            case PhysicalKey::k3:
+                tracker.acknowledgeWaiting(now, ClaudeActivityTracker::UserResponse::reject);
+                // IDE 里 Esc 常用来关补全 / 退插入模式，只在终端和 Claude App 里当作打断
+                if (k == PhysicalKey::escape && ForegroundApp::isTerminal()) tracker.userPressedEscape(now);
+                break;
+            default:
+                break;
+        }
+    };
+    app.input->onMouseClick = [&](int btn, bool down) {
+        app.physics->triggerMouseClick(btn, down);
+        // 右键：记下在哪儿点的，「发送到 → CoolCat 小猫踢飞」的文件从这儿蹦出来（macOS 的全局右键监听）
+        if (down && btn == 1 && app.fileKick) {
+            POINT cursor = {};
+            GetCursorPos(&cursor);
+            app.fileKick->noteContextClick(toMacScreen(cursor));
+        }
+        // 只有能"点按钮批准"的宿主（Claude App、VS Code 类编辑器的 Claude 面板）才把点击当作回应
+        if (down && btn == 0 && ForegroundApp::hasClickablePrompt()) {
+            ClaudeActivityTracker::shared().acknowledgeWaiting(nowSeconds(),
+                                                               ClaudeActivityTracker::UserResponse::approve);
+        }
+    };
 
     WNDCLASSEXW wc = {};
     wc.cbSize = sizeof(wc);
@@ -2424,6 +3080,51 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     // 串门：登记自己、找同事（第一次监听时 Windows 防火墙可能弹窗，见 win/VisitNetwork.hpp）
     app.visits = std::make_unique<VisitCompanion>();
     setupVisits(app);
+    // 第四期：番茄钟、踢飞文件（溜达的小猫每帧要用，第一帧之前接好）
+    {
+        std::vector<std::string> arguments;
+        for (const std::wstring& arg : commandLineArgs()) arguments.push_back(wideToUtf8(arg));
+        app.focus = std::make_unique<FocusCompanion>(arguments);
+    }
+    app.fileKick = std::make_unique<FileKickCompanion>();
+    app.roamShell.connectCompanions(*app.focus, *app.fileKick);
+    setupFocus(app);
+    setupFileKick(app, relay.pendingKickFiles);
+    // 麦克风 / 摄像头占用 → 耳麦、嘘、洗脸（读隐私设置的记录，不碰设备）
+    MeetingProbeWin::install();
+    MeetingMonitor::shared().onChange = [&app](const MeetingState& state) { applyMeetingState(app, state); };
+    // 第五期：听歌检测 → 戴耳机 / 歌名气泡 / 频谱 / 跟着鼓点跳（探测、采集都在后台线程，结果每帧在 UI 线程上取）
+    MusicWin::shared().start();
+    rebindPhysics(app);
+    // hook 中继、`ctl` 命令、「发送到」踢文件：别的进程经 WM_COPYDATA 发进来。
+    // 命令和踢文件放到下一圈再做：在 SendMessage 的处理里不能再往外打跨进程的 COM 调用（资源管理器的选中项），也别让发送方干等
+    {
+        RelayReceiver& receiver = RelayReceiver::shared();
+        receiver.onClaudeEvent = [](const ClaudeHookRelay::Info& info) {
+            ClaudeActivityTracker::shared().handleEvent(info, mediaTime());
+        };
+        receiver.onControlCommand = [&app](const std::string& json) {
+            MainThreadQueue::shared().post([&app, json] { handleAgentControlCommand(app, json); });
+        };
+        receiver.onKickFiles = [&app](const std::vector<std::string>& paths, std::optional<Pt>) {
+            MainThreadQueue::shared().post([&app, paths] {
+                if (app.fileKick) FileKickWin::kickSentFiles(*app.fileKick, paths);
+            });
+        };
+        receiver.create(hInst);
+    }
+    suggestAgentIntegrationIfNeeded(app);
+    // `--sign-demo`：启动后假装 agent 等你批准 20 秒，看小猫跑去举牌
+    if (commandLineHasFlag(L"--sign-demo")) runAfter(app, 2, [&app] { app.roamShell.signDemoUntil = nowSeconds() + 20; });
+    // `--focus-now`：启动后马上开始一个番茄（配合 `--focus-seconds 40` 几分钟看完一整轮）
+    if (commandLineHasFlag(L"--focus-now")) {
+        runAfter(app, 2, [&app] { app.focus->startFocus(FocusTimer::choices()[0]); });
+    }
+    if (HWND foreground = GetForegroundWindow(); foreground && !isShellChromeWindow(foreground)) {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(foreground, &pid);
+        if (pid != GetCurrentProcessId()) app.lastUserForeground = foreground;
+    }
     // Foreground changes (games launching) -> re-assert topmost
     app.foregroundHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr,
                                          onForegroundChanged, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
@@ -2437,6 +3138,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     ShowWindow(app.hwnd, SW_SHOWNOACTIVATE);
     app.lastTickTime = nowSeconds();
     tickAndRender(app);
+    publishStateSnapshot(app, nowSeconds(), true);
     app.nextFrameTime = nowSeconds() + FRAME_INTERVAL;
     SetTimer(app.hwnd, TIMER_RENDER, 16, nullptr);
 
@@ -2469,6 +3171,21 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
         housekeeping(app);
     }
 
+    // 先停会从别的线程 / 别的进程打进来的：音乐的探测和采集线程、中继窗口、开会轮询；再写「已退出」的状态文件
+    MusicWin::shared().stop();
+    RelayReceiver::shared().destroy();
+    MeetingMonitor::shared().onChange = nullptr;
+    app.focus->stopTicking();
+    // 踢文件移进回收站的后台线程还没做完：等它交回来（最多 1.5 秒），图标（GDI+ 位图）在下面跟着 FileKickCompanion 一起放掉
+    for (const double until = nowSeconds() + 1.5; app.fileKick->isBusy() && nowSeconds() < until;) {
+        MainThreadQueue::shared().drain();
+        Sleep(20);
+    }
+    // 上面 drain 可能刚处理完一条 ctl 命令（会写一次「在跑」）：「已退出」放在它后面
+    app.statePublisher.markStopped(currentAppearanceSnapshot());
+    app.roamShell.disconnectCompanions();
+    app.fileKick.reset();
+    app.focus.reset();
     // 串门的窗口、客人带来的图（GDI+ 位图）要在 GdiplusShutdown 之前放掉；网络在这里注销登记、关套接字
     VisitImageViewer::shared().close();
     app.notebookWindow.reset();
