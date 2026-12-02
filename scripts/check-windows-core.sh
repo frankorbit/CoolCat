@@ -50,3 +50,6 @@ bash "$ROOT/tests/windows-core/roam/run.sh"
 
 # 串门互动的纯逻辑：Swift 和 C++ 跑同一组调用，逐行比结果
 bash "$ROOT/tests/windows-core/visits/run.sh"
+
+# 音乐：频谱 / 鼓点 / 速度分析 Swift(vDSP) ↔ C++ 逐块对照，MusicMonitor 与分析器门面的逻辑测试
+bash "$ROOT/tests/windows-core/audio/run.sh"
