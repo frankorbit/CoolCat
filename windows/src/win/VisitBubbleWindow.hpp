@@ -148,6 +148,13 @@ public:
     /// 窗口句柄（调试、读屏用）
     HWND handle() const { return surface_->handle(); }
 
+    /// NSWindow.frame：最近一次摆放的位置和大小（Mac 坐标，像素）；还没摆过时是空的
+    Rect frame() const {
+        if (!lastOrigin_) return Rect{};
+        return Rect{lastOrigin_->x, lastOrigin_->y, std::ceil(currentSize_.width * scale_),
+                    std::ceil(currentSize_.height * scale_)};
+    }
+
 private:
     enum class Pending { none, reply, dismiss, image };
 

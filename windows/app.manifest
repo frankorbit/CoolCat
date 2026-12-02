@@ -2,6 +2,13 @@
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0" xmlns:asmv3="urn:schemas-microsoft-com:asm.v3">
   <assemblyIdentity version="1.0.0.0" processorArchitecture="*" name="CoolCat" type="win32"/>
   <description>CoolCat Desktop Keyboard Pet</description>
+  <!-- Common Controls 6：系统对话框、改名字的输入框、按钮用现在的样式（串门的输入框按钮是自绘的，不受影响） -->
+  <dependency>
+    <dependentAssembly>
+      <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0"
+                        processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>
+    </dependentAssembly>
+  </dependency>
   <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
     <application>
       <!-- Windows 10 / Windows 11（最低 10 1809：局域网发现、系统声音、播放器识别都要它） -->

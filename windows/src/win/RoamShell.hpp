@@ -2,8 +2,14 @@
 // 满屏漫游的 Windows 外壳：macOS 版 AppDelegate 里 updateRoaming / updateDesk / updateSnow / rescanRoamSurfaces 的移植。
 // 漫游逻辑（RoamDirector）、积雪（Snowpack）、掉下桌的小东西（TrinketPhysics）、侧身小猫的画法都在公共层；
 // 这里负责：每帧把屏幕、窗口顶、座位、按键空闲喂给漫游逻辑，处理它冒出来的事件，再把侧身小猫和积雪画到分层窗口上。
-// 串门（第三期）、举牌 / 番茄钟陪伴 / 踢文件（第四期）还没移植：对应的目标先一律为空，接口位置留好了。
+// 串门（第三期）照 macOS 的 updateRoaming 接上了：叫回来的规则、开会时不开门、陪客人玩（playdate / 玩伴）、
+// 去串门时走出屏幕边（visitExit）、叼着信出门、每帧推客人猫（stepVisitors）和回话气泡 / 小纸条（stepHomeReply）、
+// 客人猫踩雪、客人猫放在窗口顶上的小东西、自家猫打架的样子（hostFightLook）、出门时 20% 顺路串门（visitSomeone）。
+// 举牌 / 番茄钟陪伴 / 踢文件（第四期）还没移植：对应的目标先一律为空（sign / focus / kick），接口位置留好了。
+// 和 macOS 的差别：小猫只在座位那块屏幕上活动（跨屏踢文件是第四期），所以客人猫的世界（visitorHostWorld）就是这一帧的世界。
 // 坐标约定：macOS 那套（主屏左下角为原点、y 向上），单位是物理像素。
+// include 顺序：VisitCompanionWin.hpp 第一个（经 VisitNetwork.hpp 先 include <winsock2.h> 再 <windows.h>）。
+#include "VisitCompanionWin.hpp"
 #include <cmath>
 #include <optional>
 #include <unordered_map>
@@ -22,14 +28,27 @@ public:
     TrinketPhysics trinkets;
     Snowpack snowpack;
 
+    /// 客人猫落地扬雪、推下桌的小东西、走了以后忘掉它的脚印步态：交给这边的积雪和桌面物理（macOS 的 setupVisits 里那几行）
+    void connectVisits(VisitCompanion& visits) {
+        visits.onVisitorLanded = [this](Pt pos, std::optional<int> surfaceID) {
+            snowpack.puff(pos, surfaceID, false);
+        };
+        visits.onVisitorReleasedTrinket = [this](int kind, Pt at, float vx) {
+            const float spin = vx == 0 ? randomFloat(-2, 2) : vx / 14;
+            trinkets.release(TrinketFromRaw(kind).value_or(Trinket::pen), at, vx, spin);
+        };
+        visits.onVisitorGone = [this](const std::string& id) { snowpack.forgetWalker(id); };
+    }
+
     /// 每帧调一次
     /// - home: 桌面猫窗口（macOS 坐标）
     /// - pixelsPerPoint: 设置里的大小 × 屏幕缩放（画布一个点占多少像素）
     /// - petVisible: 小猫没被藏起来
-    void update(float dt, double now, CatPhysics& physics, const Rect& home, float pixelsPerPoint, bool petVisible) {
+    /// - visits: 串门（客人猫、回话气泡、叫回来……都在这里每帧推一下）
+    void update(float dt, double now, CatPhysics& physics, const Rect& home, float pixelsPerPoint, bool petVisible,
+                VisitCompanion& visits) {
         if (!petVisible) {
-            walker_.hide();
-            desk_.hide();
+            hideAll(&visits);
             return;
         }
         const CatSettings& settings = CatSettings::shared();
@@ -80,21 +99,97 @@ public:
         world.snowySurfaces = snowpack.snowySurfaces();
         world.knockAllowed = settings.knockThings;
 
-        for (const RoamEvent& event : roam.update(dt, world)) handle(event, physics);
+        // 在同事家串门时家里有事：开会、agent 等你、关了串门 —— 叫它回来（被拴着也挣断绳子回来）。
+        // 踢文件、番茄钟（第四期）接上以后也算在这里
+        if (visits.isOut() && (physics.isInMeeting() || physics.agentNeedsYou() || !settings.visits)) {
+            visits.recallUrgently();
+        }
+        // 门口有猫在敲门时开起会来了（可能在共享屏幕）：不开了，告诉对方在开会
+        if (physics.isInMeeting() && visits.knockRequest) {
+            visits.answerKnock(false, VisitBusyReason::meeting);
+        }
+        // 同事的猫来串门：自家猫放下手头的事去陪它玩一会儿，你在打字就玩够一会儿回座位，过一阵又惦记着去玩
+        const bool canPlay = settings.visits && !physics.isInMeeting() && !physics.agentNeedsYou() &&
+                             !visits.isOut() && !physics.feedAge;
+        // 专注模式：不自己跳下座位陪客人玩（点了「打一架」照样冲过去）
+        const bool playing = visits.updatePlaydate(now, canPlay, canPlay && !settings.focusMode, keyIdle < 2);
+        const std::optional<RoamPlaymate> playmate =
+            playing ? visits.playmateForHost(roam.isHome ? Pt{home.midX(), home.minY()} : roam.pos) : std::nullopt;
+        // 串门、陪客人玩时什么时候回来由串门那边决定（上面已经按开会、agent 等你叫回来了）
+        world.mustStayHome = visits.exitEdge() || playmate ? false : physics.prefersStayingHome();
+        world.visitExit = visits.exitEdge();
+        world.playmate = playmate;
 
-        updateDesk(dt, screen, physics, k);
-        // 在座位上 / 去同事家了：这边不画
-        if (roam.isHome || roam.isAwayVisiting()) {
+        // 自家猫正在和客人猫打架：漫游停下，原地打完
+        const std::optional<VisitorLook> hostFight = visits.hostFightLook(now);
+        if (!hostFight) {
+            for (const RoamEvent& event : roam.update(dt, world)) {
+                handle(event, physics);
+                switch (event.kind) {
+                    case RoamEvent::Kind::leftSeat: {
+                        // 自己出门溜达（不是串门、陪客人叫出去的）：偶尔顺路去同事家串个门
+                        const bool plainWander = !visits.exitEdge() && !playmate;
+                        if (settings.visits && !settings.focusMode && plainWander && randomDouble(0, 1) < 0.2) {
+                            visits.visitSomeone();
+                        }
+                        break;
+                    }
+                    case RoamEvent::Kind::wentVisiting: visits.catWentAway(); break;
+                    default: break;
+                }
+            }
+        }
+
+        // 来串门的客人猫：和自家猫踩同一套地面、窗口顶；进门先跑去自家猫旁边打招呼
+        const bool catHere = !roam.isHome;
+        // 自家猫正陪客人玩：客人们也把它当玩伴（跑多快看这一帧挪了多少）
+        const float catSpeed = dt > 0 ? (roam.pos.x - lastRoamPos_.x) / dt : 0;
+        lastRoamPos_ = roam.pos;
+        VisitHostCat homeCat;
+        if (playing && catHere && !roam.isAwayVisiting()) {
+            RoamPlaymate mate;
+            mate.pos = roam.pos;
+            mate.surfaceID = roam.pose() == RoamPose::air ? std::nullopt : roam.surfaceID;
+            mate.speed = catSpeed;
+            mate.homeAfter = false;
+            mate.hunting = roam.isHunting();
+            homeCat.playmate = mate;
+        }
+        if (catHere && roam.surfaceID) homeCat.cat = VisitHostCatPosition{roam.pos, *roam.surfaceID};
+        homeCat.keyIdle = keyIdle;
+        VisitCoopContext coop;
+        coop.santaHat = physics.activeHoliday().christmas;
+        const bool enjoying = physics.isEnjoyingMusic() && !physics.isAudioQuiet && !physics.isInMeeting();
+        coop.musicBeat = enjoying && settings.musicDance ? std::optional<float>(static_cast<float>(physics.beatPhase))
+                                                         : std::nullopt;
+        coop.musicNotes = enjoying;
+        coop.headphones = physics.wearsMusicHeadphones() && !physics.isInMeeting();
+        coop.petEnabled = settings.petInteraction;
+        coop.surfaces = world.windowTops;
+        coop.floor = world.floor;
+        coop.screenBounds = visible;
+        visits.stepVisitors(dt, world, homeCat, static_cast<float>(physics.time), coop,
+                            [&physics](const CatProfile& profile, const std::optional<std::string>& note) {
+                                physics.showVisitNotice(note ? "💌 「" + profile.displayName() + "」来带话啦"
+                                                             : "👋 「" + profile.displayName() + "」来串门啦");
+                            });
+
+        updateDesk(dt, screen, physics, k, visits);
+        // 在座位上 / 去同事家了：这边不画；扭打时整只裹进烟尘里
+        if (roam.isHome || roam.isAwayVisiting() || (hostFight && hostFight->hidden)) {
             walker_.hide();
+            visits.stepHomeReply(dt, roam, walkerFrame_, visible, home, visible, k, true);
             return;
         }
-        drawWalker(physics, screen, k);
+        drawWalker(physics, screen, k, visits, hostFight);
+        visits.stepHomeReply(dt, roam, walkerFrame_, visible, home, visible, k, true);
     }
 
-    /// 小猫藏起来了：侧身小猫和桌面上的东西都收起来
-    void hideAll() {
+    /// 小猫藏起来了：侧身小猫和桌面上的东西都收起来（回话气泡收掉、小纸条先藏着，再出来时接着贴）
+    void hideAll(VisitCompanion* visits = nullptr) {
         walker_.hide();
         desk_.hide();
+        if (visits) visits->stepHomeReply(0, roam, std::nullopt, Rect{}, Rect{}, Rect{}, 1, false);
     }
 
     /// 设置里的预览、调试：马上出门溜达
@@ -117,7 +212,7 @@ private:
                 trinkets.release(TrinketFromRaw(event.trinketKind).value_or(Trinket::pen), event.at, event.vx, spin);
                 break;
             }
-            // 串门、踢文件：第三、四期
+            // 串门（wentVisiting、leftSeat 顺路串门）在 update 里接着处理；踢文件：第四期
             default: break;
         }
     }
@@ -161,8 +256,8 @@ private:
 
     // MARK: 桌面上的东西：积雪、小东西
 
-    void updateDesk(float dt, const RoamScreen& screen, CatPhysics& physics, float k) {
-        updateSnow(dt, screen, physics, k);
+    void updateDesk(float dt, const RoamScreen& screen, CatPhysics& physics, float k, VisitCompanion& visits) {
+        updateSnow(dt, screen, physics, k, visits);
         const Rect& visible = screen.visibleFrame;
         RoamSurface floor;
         floor.id = 0;
@@ -187,6 +282,10 @@ private:
         // 放在窗口顶上、正准备拨下去的那个
         if (const auto placed = roam.placedTrinket()) {
             if (const auto kind = TrinketFromRaw(placed->kind)) sprites.push_back({*kind, placed->at, 0, 1});
+        }
+        // 客人猫放在窗口顶上的（客人猫和自家猫在同一块屏幕上）
+        for (const RoamDirector::PlacedTrinket& placed : visits.placedTrinkets()) {
+            if (const auto kind = TrinketFromRaw(placed.kind)) sprites.push_back({*kind, placed.at, 0, 1});
         }
         if (!snowpack.hasVisibleSnow() && sprites.empty()) {
             desk_.hide();
@@ -253,7 +352,7 @@ private:
     }
 
     /// 窗口顶积雪：下雪的季节（或节日预览）里慢慢积；小猫走过踩脚印、跑起来踢雪、抖爪子甩身子
-    void updateSnow(float dt, const RoamScreen& screen, CatPhysics& physics, float k) {
+    void updateSnow(float dt, const RoamScreen& screen, CatPhysics& physics, float k, VisitCompanion& visits) {
         const bool snowing = physics.activeHoliday().snow;
         if (!snowing && snowpack.isEmpty()) return;
         // 真下雪的季节积得慢；预览时几秒就积起来；关掉节日装扮时很快化掉
@@ -263,6 +362,8 @@ private:
         const float melt = decor ? (realSeason ? Snowpack::meltTime : Snowpack::previewMeltTime) : 3;
         snowpack.update(dt, snowing, grow, melt, surfaces_, scan_.frames, screen.visibleFrame.minY());
         const float walkerK = k * CatRenderer::walkerArtScale;
+        // 客人猫也踩雪留脚印、爪子沾雪、抖落雪块
+        visits.trackSnow(snowpack, walkerK);
         if (roam.isHome) return;
         const RoamPose pose = roam.pose();
         Snowpack::Walker walker;
@@ -288,7 +389,8 @@ private:
 
     // MARK: 侧身小猫
 
-    void drawWalker(CatPhysics& physics, const RoamScreen& screen, float k) {
+    void drawWalker(CatPhysics& physics, const RoamScreen& screen, float k, const VisitCompanion& visits,
+                    const std::optional<VisitorLook>& hostFight) {
         CatRenderer::WalkerPose pose;
         pose.pose = roam.pose();
         pose.phase = static_cast<float>(std::fmod(roam.gaitPhase, 2 * kPi * 512));
@@ -306,8 +408,12 @@ private:
         pose.shake = roam.shakeProgress();
         pose.pawSnow = snowpack.pawSnow;
         pose.tap = roam.tapProgress();
-        // 叼着推下桌的小东西
-        if (const auto carried = roam.carriedTrinket()) pose.trinket = TrinketFromRaw(*carried);
+        // 叼着推下桌的小东西；去带话或带着回话进屏幕时叼着信封
+        if (const auto carried = roam.carriedTrinket()) {
+            pose.trinket = TrinketFromRaw(*carried);
+        } else if ((visits.isCarryingLetter() && roam.visiting) || visits.isCarryingHomeReply()) {
+            pose.trinket = Trinket::letter;
+        }
         pose.runBlend = roam.runBlend;
         pose.moveBlend = roam.moveBlend;
         pose.crouchProgress = roam.crouchProgress();
@@ -318,6 +424,10 @@ private:
             pose.kickTime = kick->t;
             pose.kickAngle = kick->angle;
         }
+        // 打架打输了还没好的伤；打着架时照打架的样子画（对峙炸毛、结果冒星星或掉眼泪）
+        pose.injuries = MyInjuries::shared().state.current(coolcat::now());
+        if (hostFight) CatRenderer::apply(pose, *hostFight);
+        const std::vector<VisitorEffect> effects = hostFight ? hostFight->effects : std::vector<VisitorEffect>{};
 
         // 摆窗口：画布上的 anchor 落在屏幕上的 feet（平时是脚底；爬窗框时是贴着窗框的那一点）
         const float unit = k * CatRenderer::walkerArtScale;
@@ -327,6 +437,7 @@ private:
         const Rect frame{std::round(roam.pos.x - anchor.x * unit),
                          std::round(roam.pos.y - (CatRenderer::walkerCanvas.height - anchor.y) * unit),
                          std::round(size.width), std::round(size.height)};
+        walkerFrame_ = frame;
         // 屏幕边换算到画布坐标：走出屏幕、偷看时屏幕外的部分不画；跨屏大跳的半空中不裁
         std::optional<RoamDirector::ClipEdge> clip;
         const bool leapingAcross = pose.pose == RoamPose::air && !screen.frame.contains(roam.pos);
@@ -352,7 +463,10 @@ private:
                     case RoamEdge::bottom: ctx.clipTo({0, 0, w, std::max(0.0f, clip->at)}); break;
                 }
             }
+            // 打架的特效：炸毛画在猫后面，金星、眼泪、小星星画在猫前面
+            if (!effects.empty()) VisitorEffectArt::drawEffects(ctx, pose, effects, false);
             CatRenderer::drawWalker(ctx, pose);
+            if (!effects.empty()) VisitorEffectArt::drawEffects(ctx, pose, effects, true);
             ctx.restoreGState();
         });
     }
@@ -386,6 +500,10 @@ private:
     double lastSurfaceScan_ = 0;
     double roamClockStart_ = 0;
     bool snowShakeSpawned_ = false;
+    /// 侧身小猫窗口这一帧摆在哪（回话气泡、小纸条跟着它）；藏起来时还是上一帧的
+    std::optional<Rect> walkerFrame_;
+    /// 上一帧自家猫在哪：算它跑多快（客人猫把它当玩伴时追不追）
+    Pt lastRoamPos_;
     LayeredWindow walker_;
     LayeredWindow desk_;
 };

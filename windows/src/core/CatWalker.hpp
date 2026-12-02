@@ -1443,7 +1443,7 @@ inline void CatRenderer::drawPeek(Canvas& ctx, RoamEdge edge, float reveal, cons
     }
 
     Pt head;
-    float tilt;
+    float tilt = 0;  // 下面的 switch 覆盖了所有姿势；给个初值免得编译器误报未初始化
     Pt look;
     struct PeekPaw {
         Pt c;

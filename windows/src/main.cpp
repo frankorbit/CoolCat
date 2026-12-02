@@ -11,6 +11,9 @@
 #ifndef _UNICODE
 #define _UNICODE
 #endif
+// 串门的网络（win/VisitNetwork.hpp）要 Winsock 2：<winsock2.h> 必须在 <windows.h> 之前
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
 #include <shellapi.h>
 #include <winhttp.h>
@@ -22,11 +25,16 @@
 #include <cmath>
 #include <cwchar>
 #include <algorithm>
+#include <functional>
+#include <memory>
 // 猫本身（物理、渲染、设置、品种）都在公共层 core/，由 macOS 版的 Swift 逐文件翻译过来；这里只管 Windows 外壳
 #include "core/Core.hpp"
 #include "win/GdiplusCanvas.hpp"
 #include "win/RegistryDefaults.hpp"
+// 串门：VisitCompanion（经 RoamShell.hpp 进来）、写带话 / 回话的输入框、小本本
 #include "win/RoamShell.hpp"
+#include "win/VisitComposeDialog.hpp"
+#include "win/NotebookWindow.hpp"
 #include "win/ShellSettings.hpp"
 #include "win/WinInputEngine.hpp"
 
@@ -52,6 +60,16 @@ inline double nowSeconds() { return mediaTime(); }
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "winhttp.lib")
 #pragma comment(lib, "wtsapi32.lib")
+#pragma comment(lib, "dwmapi.lib")
+#pragma comment(lib, "ws2_32.lib")
+#pragma comment(lib, "dnsapi.lib")
+#pragma comment(lib, "iphlpapi.lib")
+#pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "windowscodecs.lib")
+#pragma comment(lib, "shlwapi.lib")
+#pragma comment(lib, "comdlg32.lib")
+#pragma comment(lib, "imm32.lib")
+#pragma comment(lib, "uuid.lib")
 
 namespace {
 
@@ -124,7 +142,10 @@ enum MenuCmd : UINT {
     /// 品种：CMD_PET_BASE + 在 PetLibrary::all() 里的下标
     CMD_PET_BASE = 2000,
     /// 装扮：CMD_ACCESSORY_BASE + 在 CatAccessoryAllCases() 里的下标
-    CMD_ACCESSORY_BASE = 2300
+    CMD_ACCESSORY_BASE = 2300,
+    /// 「🏠 串门」子菜单：VisitMenuBuilder 从这里往上分命令号（每项一个闭包）
+    CMD_VISIT_BASE = 3000,
+    CMD_VISIT_END = 3900
 };
 
 struct AppState {
@@ -140,6 +161,26 @@ struct AppState {
     std::unique_ptr<CatPhysics> physics = std::make_unique<CatPhysics>();
     /// 满屏漫游：侧身小猫、窗口顶积雪、掉下桌的小东西（和 macOS 版 AppDelegate 的漫游部分一样）
     RoamShell roamShell;
+    /// 串门（macOS 的 AppDelegate.visits）：wWinMain 里 OleInitialize 之后建、GdiplusShutdown 之前放掉
+    /// （客人带来的图是 GDI+ 位图，气泡、客人猫都是分层窗口）
+    std::unique_ptr<VisitCompanion> visits;
+    /// 写带话 / 给客人回话的输入框、小猫的小本本（用到时才建）
+    std::unique_ptr<VisitComposeController> visitCompose;
+    std::unique_ptr<NotebookWindow> notebookWindow;
+    /// VisitCompanion 的超时检查每 0.5 秒一次（Swift 里是它自己的 Timer）
+    double nextVisitTick = 0.0;
+    bool inVisitHeartbeat = false;
+    /// 调试参数（--visit-demo 这些）排着的事：到点在 visitsHeartbeat 里做；run 返回 false 且 every > 0 就过一会儿再试
+    struct VisitDebugTask {
+        double at = 0;
+        double every = 0;
+        std::function<bool()> run;
+    };
+    std::vector<VisitDebugTask> visitDebugTasks;
+    /// `--log-notices`：串门的气泡同时打到调试输出（OutputDebugString），联调时对着看
+    bool logVisitNotices = false;
+    /// 托盘提示上次写的是什么（拴着时显示倒计时）
+    std::wstring trayTip;
 
     bool isVisible = true;
     bool isDragging = false;
@@ -217,6 +258,7 @@ struct AppState {
 AppState* g_app = nullptr;
 
 HICON createCatTrayIcon();
+void refreshTrayTip(AppState& app);
 
 // MARK: - Windows Auto-Start (HKCU\Software\Microsoft\Windows\CurrentVersion\Run)
 
@@ -737,6 +779,8 @@ void registerTrayIcon(AppState& app) {
     app.nid.hIcon = app.trayIcon;
     wcscpy_s(app.nid.szTip, L"CoolCat \u9ED1\u732B\u952E\u76D8\u684C\u5BA0 (\u53F3\u952E/\u5DE6\u952E\u6253\u5F00\u83DC\u5355)");
     Shell_NotifyIconW(NIM_ADD, &app.nid);
+    // 托盘图标重建了（资源管理器重启）：提示回到默认，下一秒 refreshTrayTip 再按需改
+    app.trayTip.clear();
 }
 
 HICON createCatTrayIcon() {
@@ -853,6 +897,7 @@ void housekeeping(AppState& app) {
     if (now < app.nextHousekeepingTime) return;
     app.nextHousekeepingTime = now + 1.0;
     if (!app.hwnd) return;
+    refreshTrayTip(app);
 
     // Rendering stalled for >2s while visible (e.g. the layered window lost its surface): self-heal.
     if (app.isVisible && app.lastRenderTime > 0.0 && now - app.lastRenderTime > 2.0) {
@@ -904,8 +949,574 @@ void setClickThrough(HWND hwnd, bool transparent) {
     }
 }
 
+// MARK: - 串门（macOS 版 AppDelegate 的串门部分：setupVisits、菜单「🏠 串门」、带话 / 回话、小本本）
+//
+// 没有设置窗口（第六期）之前，macOS 设置里「串门」那一节的选项（开关、门、名字、常用带话、收到带话的默认样式、
+// 自己串门时随机带一句、客人预览）都放在托盘菜单「🏠 串门」里。
+
+std::vector<std::wstring> commandLineArgs() {
+    std::vector<std::wstring> out;
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (!argv) return out;
+    for (int i = 0; i < argc; ++i) out.emplace_back(argv[i]);
+    LocalFree(argv);
+    return out;
+}
+
+std::string wideToUtf8(const std::wstring& w) {
+    if (w.empty()) return {};
+    const int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+    if (n <= 0) return {};
+    std::string out(static_cast<size_t>(n), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), &out[0], n, nullptr, nullptr);
+    return out;
+}
+
+void logVisitLine(const AppState& app, const char* tag, const std::string& text) {
+    if (!app.logVisitNotices) return;
+    OutputDebugStringW((utf8ToWide(std::string("[") + tag + "] " + text) + L"\n").c_str());
+}
+
+// MARK: 一行字的输入框（改名字、加常用带话）
+
+/// 内存里拼的对话框模板：一行说明 + 单行输入框 + 好 / 取消。DialogBoxIndirectParam 自带 Tab / 回车 / Esc
+struct TextPromptState {
+    std::wstring title;
+    std::wstring prompt;
+    std::wstring text;
+    int maxChars = 40;
+    bool accepted = false;
+};
+
+INT_PTR CALLBACK textPromptProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
+    constexpr int kPromptID = 100;
+    constexpr int kEditID = 101;
+    switch (msg) {
+        case WM_INITDIALOG: {
+            SetWindowLongPtrW(dlg, DWLP_USER, lp);
+            const auto* state = reinterpret_cast<const TextPromptState*>(lp);
+            SetWindowTextW(dlg, state->title.c_str());
+            SetDlgItemTextW(dlg, kPromptID, state->prompt.c_str());
+            SetDlgItemTextW(dlg, kEditID, state->text.c_str());
+            SetDlgItemTextW(dlg, IDOK, L"好");
+            SetDlgItemTextW(dlg, IDCANCEL, L"取消");
+            SendDlgItemMessageW(dlg, kEditID, EM_LIMITTEXT, static_cast<WPARAM>(state->maxChars), 0);
+            SendDlgItemMessageW(dlg, kEditID, EM_SETSEL, 0, -1);
+            SetForegroundWindow(dlg);
+            SetFocus(GetDlgItem(dlg, kEditID));
+            return FALSE;  // 焦点自己设好了
+        }
+        case WM_COMMAND:
+            if (LOWORD(wp) == IDOK || LOWORD(wp) == IDCANCEL) {
+                auto* state = reinterpret_cast<TextPromptState*>(GetWindowLongPtrW(dlg, DWLP_USER));
+                if (LOWORD(wp) == IDOK && state) {
+                    const int length = GetWindowTextLengthW(GetDlgItem(dlg, kEditID));
+                    std::wstring text(static_cast<size_t>(length) + 1, L'\0');
+                    GetDlgItemTextW(dlg, kEditID, &text[0], length + 1);
+                    text.resize(static_cast<size_t>(length));
+                    state->text = text;
+                    state->accepted = true;
+                }
+                EndDialog(dlg, LOWORD(wp));
+                return TRUE;
+            }
+            break;
+        default:
+            break;
+    }
+    return FALSE;
+}
+
+/// 弹一个模态的一行输入框；点「好」返回输入的字（UTF-8），取消返回空
+std::optional<std::string> promptForText(HWND owner, const std::string& title, const std::string& prompt,
+                                         const std::string& initial, int maxChars) {
+    std::vector<WORD> buffer;
+    auto addDword = [&](DWORD value) {
+        buffer.push_back(LOWORD(value));
+        buffer.push_back(HIWORD(value));
+    };
+    auto addString = [&](const wchar_t* text) {
+        while (*text) buffer.push_back(static_cast<WORD>(*text++));
+        buffer.push_back(0);
+    };
+    // DLGTEMPLATE（对话框单位）
+    addDword(DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU);
+    addDword(WS_EX_TOPMOST);
+    buffer.push_back(4);  // 控件数
+    buffer.push_back(0);
+    buffer.push_back(0);
+    buffer.push_back(230);
+    buffer.push_back(74);
+    buffer.push_back(0);  // 没有菜单
+    buffer.push_back(0);  // 默认窗口类
+    addString(L"CoolCat");
+    buffer.push_back(9);
+    addString(L"Microsoft YaHei UI");
+    auto addItem = [&](DWORD style, short x, short y, short cx, short cy, WORD id, WORD atom) {
+        if (buffer.size() % 2) buffer.push_back(0);  // DLGITEMTEMPLATE 按 DWORD 对齐
+        addDword(style | WS_CHILD | WS_VISIBLE);
+        addDword(0);
+        buffer.push_back(static_cast<WORD>(x));
+        buffer.push_back(static_cast<WORD>(y));
+        buffer.push_back(static_cast<WORD>(cx));
+        buffer.push_back(static_cast<WORD>(cy));
+        buffer.push_back(id);
+        buffer.push_back(0xFFFF);
+        buffer.push_back(atom);
+        buffer.push_back(0);  // 标题（WM_INITDIALOG 里设）
+        buffer.push_back(0);  // 没有创建数据
+    };
+    addItem(SS_LEFT, 8, 8, 214, 18, 100, 0x0082);
+    addItem(ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP, 8, 30, 214, 14, 101, 0x0081);
+    addItem(BS_DEFPUSHBUTTON | WS_TABSTOP, 116, 52, 50, 14, IDOK, 0x0080);
+    addItem(BS_PUSHBUTTON | WS_TABSTOP, 172, 52, 50, 14, IDCANCEL, 0x0080);
+    TextPromptState state;
+    state.title = utf8ToWide(title);
+    state.prompt = utf8ToWide(prompt);
+    state.text = utf8ToWide(initial);
+    state.maxChars = maxChars;
+    if (owner) SetForegroundWindow(owner);
+    DialogBoxIndirectParamW(GetModuleHandleW(nullptr), reinterpret_cast<LPCDLGTEMPLATEW>(buffer.data()), owner,
+                            textPromptProc, reinterpret_cast<LPARAM>(&state));
+    if (!state.accepted) return std::nullopt;
+    return wideToUtf8(state.text);
+}
+
+// MARK: 设置
+
+/// 串门开关、门的模式、名字变了：开 / 关局域网发现，重新登记 TXT 记录
+void applyVisitSettings(AppState& app) {
+    if (!app.visits) return;
+    const CatSettings& settings = CatSettings::shared();
+    app.visits->setEnabled(settings.visits, CatProfileMine().displayName(), settings.visitDoorMode);
+}
+
+/// 换门的模式（菜单里）：马上生效，冒个气泡
+void setVisitDoor(AppState& app, VisitDoorMode door) {
+    if (door == CatSettings::shared().visitDoorMode) return;
+    CatSettings::shared().setVisitDoorMode(door);
+    applyVisitSettings(app);
+    // 被拴着叫不回来：说清楚它松了绳才回家
+    const bool leashed = staysHome(door) && app.visits->leashedLeft().has_value();
+    app.physics->showNotice(leashed ? "🙈 不合群模式：小猫被拴着呢，松了绳就回家，之后不再出门" : notice(door));
+}
+
+/// 专注模式开关：打开时在外面串门的叫回来（被拴着就等松了绳），冒个气泡
+void setFocusMode(AppState& app, bool on) {
+    if (on == CatSettings::shared().focusMode) return;
+    CatSettings::shared().setFocusMode(on);
+    std::string text;
+    if (!on) {
+        text = "🎯 专注模式关了";
+    } else if (app.visits->recall()) {
+        text = "🎯 专注模式：小猫守在键盘前陪你";
+    } else {
+        text = "🎯 专注模式：小猫被拴着呢，松了绳就回来守着键盘";
+    }
+    app.physics->showNotice(text);
+}
+
+/// 改名字（macOS 在「设置 → 外观」里）：同事那边看到的就是它
+void renameCat(AppState& app) {
+    const CatSettings& settings = CatSettings::shared();
+    const std::optional<std::string> name =
+        promptForText(app.menuOwnerHwnd, "给小猫取个名字",
+                      "顶在头上的名字（最多 " + std::to_string(CatProfile::maxNameLength) +
+                          " 个字，空着就用品种名「" + CatProfileMine().breed + "」）",
+                      settings.catName, CatProfile::maxNameLength * 2);
+    if (!name) return;
+    CatSettings::shared().setCatName(CatProfile::cleanName(*name));
+    applyVisitSettings(app);
+}
+
+/// 加一句常用带话（macOS 设置里的「常用带话」）
+void addVisitNote(AppState& app) {
+    const std::optional<std::string> draft =
+        promptForText(app.menuOwnerHwnd, "添加常用带话", "手动串门或回话时可一键选用或随机抽一句（最多 " +
+                                                         std::to_string(VisitLetter::maxLength) + " 个字）",
+                      "", VisitLetter::maxLength * 2);
+    if (!draft) return;
+    const std::optional<std::string> cleaned = VisitLetter::cleanNonEmpty(*draft);
+    if (!cleaned) return;
+    std::vector<std::string> notes = CatSettings::shared().visitNotes;
+    if (std::find(notes.begin(), notes.end(), *cleaned) != notes.end()) return;
+    notes.push_back(*cleaned);
+    CatSettings::shared().setVisitNotes(notes);
+}
+
+void removeVisitNote(const std::string& phrase) {
+    std::vector<std::string> notes = CatSettings::shared().visitNotes;
+    notes.erase(std::remove(notes.begin(), notes.end(), phrase), notes.end());
+    CatSettings::shared().setVisitNotes(notes);
+}
+
+// MARK: 带话、回话、小本本
+
+VisitComposeController& visitCompose(AppState& app) {
+    if (!app.visitCompose) app.visitCompose = std::make_unique<VisitComposeController>();
+    return *app.visitCompose;
+}
+
+/// 写带话：一句话（最多 40 个字），可选信封气泡 / 全屏大信纸 / 加急连弹三种样式；对方够新还能附一张图
+void presentVisitCompose(AppState& app, const VisitCompanion::Peer& peer) {
+    visitCompose(app).present(
+        VisitComposeMode::note(peer.id, peer.name, VisitNoteStyle::envelope, peer.acceptsLetterImages()),
+        [&app, peer](const std::string& text, VisitNoteStyle style, const std::optional<CanvasImage>& image) {
+            if (!app.visits->visit(peer, text, style, image)) {
+                app.physics->showNotice(staysHome(CatSettings::shared().visitDoorMode) ? "🙈 不合群中，小猫不出门"
+                                                                                      : "🏠 小猫正在外面串门，回来再去吧");
+            }
+        });
+}
+
+void presentVisitReply(AppState& app, const VisitCompanion::ActiveVisitorInfo& info) {
+    const std::string visitorID = info.id;
+    const std::string name = info.name;
+    visitCompose(app).present(
+        VisitComposeMode::reply(info.id, info.name, info.note),
+        [&app, visitorID, name](const std::string& text, VisitNoteStyle, const std::optional<CanvasImage>&) {
+            if (!app.visits->reply(visitorID, text)) app.physics->showNotice("「" + name + "」已经先回家啦");
+        },
+        [&app, visitorID] {
+            if (app.visits && app.visits->replyingToVisitorID == visitorID) app.visits->replyingToVisitorID.reset();
+        });
+    app.visits->replyingToVisitorID = info.id;
+}
+
+/// 「📒 小猫的小本本…」：记仇记恩、身上的伤、来过的客人、打架战绩、串门日记
+void openNotebook(AppState& app) {
+    if (!app.notebookWindow) app.notebookWindow = std::make_unique<NotebookWindow>();
+    app.notebookWindow->pageProvider = [&app] {
+        return app.visits->notebookPage(CatProfileMine().displayName(), coolcat::now());
+    };
+    app.notebookWindow->present();
+}
+
+// MARK: 每帧 / 每 0.5 秒
+
+/// 主循环每一圈调（菜单、对话框的模态循环里经 WM_TIMER 也调）：收网络消息、每 0.5 秒查一次超时、跑调试参数排着的事。
+/// 小猫藏起来时照样调（Swift 的 VisitCompanion 自己有个 0.5 秒的 Timer，藏起来时超时照样算）
+void visitsHeartbeat(AppState& app) {
+    if (!app.visits || app.inVisitHeartbeat) return;
+    app.inVisitHeartbeat = true;
+    app.visits->network.pump();
+    const double now = nowSeconds();
+    if (now >= app.nextVisitTick) {
+        app.nextVisitTick = now + 0.5;
+        app.visits->tick(now);
+    }
+    if (!app.visitDebugTasks.empty()) {
+        std::vector<AppState::VisitDebugTask> due;
+        std::vector<AppState::VisitDebugTask> later;
+        for (auto& task : app.visitDebugTasks) (now >= task.at ? due : later).push_back(std::move(task));
+        app.visitDebugTasks = std::move(later);
+        for (auto& task : due) {
+            if (!task.run() && task.every > 0) {
+                task.at = now + task.every;
+                app.visitDebugTasks.push_back(std::move(task));
+            }
+        }
+    }
+    app.inVisitHeartbeat = false;
+}
+
+/// 托盘提示：自家猫在同事家被拴着时显示还要拴多久（macOS 是菜单栏图标旁边的 🪢 倒计时），每秒刷一次
+void refreshTrayTip(AppState& app) {
+    if (!app.visits || !app.nid.hWnd) return;
+    std::wstring tip = L"CoolCat 黑猫键盘桌宠 (右键/左键打开菜单)";
+    if (const std::optional<double> left = app.visits->leashedLeft()) {
+        tip = L"CoolCat 🪢 " + utf8ToWide(VisitorLeash::countdown(*left)) + L"（小猫在同事家被拴着）";
+    }
+    if (tip == app.trayTip) return;
+    app.trayTip = tip;
+    NOTIFYICONDATAW data = app.nid;
+    data.uFlags = NIF_TIP;
+    wcsncpy_s(data.szTip, tip.c_str(), _TRUNCATE);
+    Shell_NotifyIconW(NIM_MODIFY, &data);
+}
+
+void scheduleVisitDebug(AppState& app, double delay, std::function<bool()> run, double every = 0) {
+    AppState::VisitDebugTask task;
+    task.at = nowSeconds() + delay;
+    task.every = every;
+    task.run = std::move(run);
+    app.visitDebugTasks.push_back(std::move(task));
+}
+
+/// 串门的调试参数（和 macOS 一样）：演示客人、送信、逗猫、打架、指定去谁家
+void setupVisitDebugFlags(AppState& app) {
+    const std::vector<std::wstring> args = commandLineArgs();
+    auto has = [&](const wchar_t* flag) { return std::find(args.begin(), args.end(), flag) != args.end(); };
+    auto after = [&](const wchar_t* flag) -> std::optional<std::wstring> {
+        auto it = std::find(args.begin(), args.end(), flag);
+        if (it == args.end() || std::next(it) == args.end()) return std::nullopt;
+        return *std::next(it);
+    };
+    VisitCompanion* visits = app.visits.get();
+    // `--visit-demo`：启动 2 秒后假装来了一只同事的猫（不走网络）
+    if (has(L"--visit-demo")) scheduleVisitDebug(app, 2, [visits] { visits->demoVisitor(); return true; });
+    // `--prank-demo feed,bully,leash,hit`：没有客人就来一只演示客人猫，每隔 6 秒对第一只客人猫做一件事
+    if (const auto list = after(L"--prank-demo")) {
+        scheduleVisitDebug(app, 4, [visits] {
+            if (!visits->hasVisitors()) visits->demoVisitor();
+            return true;
+        });
+        std::vector<VisitEvent> actions;
+        std::string raw = wideToUtf8(*list) + ",";
+        for (size_t start = 0, comma; (comma = raw.find(',', start)) != std::string::npos; start = comma + 1) {
+            if (auto event = VisitEventFromRaw(raw.substr(start, comma - start))) actions.push_back(*event);
+        }
+        for (size_t step = 0; step < actions.size(); ++step) {
+            const VisitEvent action = actions[step];
+            scheduleVisitDebug(app, 8 + static_cast<double>(step) * 6, [visits, action] {
+                visits->demoAction(action);
+                return true;
+            });
+        }
+    }
+    // `--fight-demo [win|lose]`：来一只演示客人猫，4 秒后自家猫冲过去打一架（可以定好谁赢）
+    if (has(L"--fight-demo")) {
+        const std::optional<std::wstring> next = after(L"--fight-demo");
+        visits->forcedFightOutcome = next && *next == L"win"    ? std::optional<bool>(true)
+                                     : next && *next == L"lose" ? std::optional<bool>(false)
+                                                                : std::nullopt;
+        scheduleVisitDebug(app, 2, [visits] { visits->demoVisitor(); return true; });
+        scheduleVisitDebug(app, 6, [visits] { visits->demoFight(); return true; });
+    }
+    // `--injured`：自家猫带一身伤（看伤和一瘸一拐）
+    if (has(L"--injured")) {
+        MyInjuries::shared().state.add(
+            {FightInjury::headBandage, FightInjury::blackEye, FightInjury::limp, FightInjury::bodyWound}, coolcat::now());
+    }
+    // `--open-notebook`：启动 2 秒后摊开小猫的小本本
+    if (has(L"--open-notebook")) scheduleVisitDebug(app, 2, [&app] { openNotebook(app); return true; });
+    // `--letter-demo` / `--fullscreen-note-demo` / `--urgent-demo`：演示三种带话（不走网络）
+    if (has(L"--letter-demo")) scheduleVisitDebug(app, 2, [visits] { visits->demoLetter(); return true; });
+    if (has(L"--fullscreen-note-demo")) {
+        scheduleVisitDebug(app, 2, [visits] { visits->demoNote(VisitNoteStyle::fullScreen); return true; });
+    }
+    if (has(L"--urgent-demo")) scheduleVisitDebug(app, 2, [visits] { visits->demoNote(VisitNoteStyle::urgent); return true; });
+    // `--send-letter <内容>`：一找到收得了带话的同事就带话去串门
+    if (const auto text = after(L"--send-letter")) {
+        const std::string letter = wideToUtf8(*text);
+        scheduleVisitDebug(app, 1, [visits, letter] {
+            for (const auto& peer : visits->peers()) {
+                if (!peer.acceptsLetters()) continue;
+                visits->visit(peer, letter);
+                return true;
+            }
+            return false;
+        }, 1);
+    }
+    // `--visit-peer [名字]`：一找到同事就去串门（后面跟着名字就只去那一家）
+    if (has(L"--visit-peer")) {
+        const std::optional<std::wstring> next = after(L"--visit-peer");
+        const std::optional<std::string> only =
+            next && next->rfind(L"--", 0) != 0 ? std::optional<std::string>(wideToUtf8(*next)) : std::nullopt;
+        scheduleVisitDebug(app, 1, [visits, only] {
+            for (const auto& peer : visits->peers()) {
+                if (only && peer.name != *only) continue;
+                visits->visit(peer);
+                return true;
+            }
+            return false;
+        }, 1);
+    }
+}
+
+/// 接好串门的回调（macOS 的 setupVisits）：气泡走桌面猫的提示、回话弹输入框、开会 / 藏起来时不接待客人
+void setupVisits(AppState& app) {
+    VisitCompanion& visits = *app.visits;
+    app.logVisitNotices = commandLineHasFlag(L"--log-notices");
+    visitMenuOwner() = app.menuOwnerHwnd;
+    visits.onNotice = [&app](const std::string& text) {
+        logVisitLine(app, "notice", text);
+        app.physics->showVisitNotice(text);
+    };
+    visits.onTripNote = [&app](const std::string& text) {
+        logVisitLine(app, "trip-note", text);
+        app.physics->clearVisitNotice();
+    };
+    visits.onRequestReply = [&app](const VisitCompanion::ActiveVisitorInfo& info) { presentVisitReply(app, info); };
+    // 开会时（可能在共享屏幕）、小猫藏起来时不接待客人（开会的检测在第四期接上，接上前 isInMeeting 一直是 false）
+    visits.busyReason = [&app]() -> std::optional<VisitBusyReason> {
+        // 小猫藏起来了：每帧的循环停了，客人猫画不出来
+        if (!app.isVisible) return VisitBusyReason::hidden;
+        return app.physics->isInMeeting() ? std::optional<VisitBusyReason>(VisitBusyReason::meeting) : std::nullopt;
+    };
+    app.roamShell.connectVisits(visits);
+    applyVisitSettings(app);
+    setupVisitDebugFlags(app);
+}
+
+// MARK: 菜单「🏠 串门」
+
+std::string clockText(Date date) {
+    const LocalTime t = localTime(date);
+    char text[16];
+    std::snprintf(text, sizeof(text), "%02d:%02d", t.hour, t.minute);
+    return text;
+}
+
+/// 菜单「🏠 串门」：开门 / 关门 / 不合群、去哪位同事家、给同事带话、叫小猫回来、逗在场的客人猫、小本本、最近带话、
+/// 名字（macOS 的 visitMenuItem），外加 macOS 设置里串门那一节的选项（还没有设置窗口）
+void appendVisitMenu(AppState& app, HMENU menu, VisitMenuBuilder& builder) {
+    VisitCompanion& visits = *app.visits;
+    const CatSettings& settings = CatSettings::shared();
+    HMENU sub = builder.submenu(menu, "🏠 串门");
+    if (!settings.visits) {
+        builder.add(sub, "打开串门（和局域网里同事的猫互相串门）", true, [&app] {
+            CatSettings::shared().setVisits(true);
+            applyVisitSettings(app);
+        });
+    } else {
+        for (const VisitDoorMode door : VisitDoorModeAllCases()) {
+            builder.add(sub, menuTitle(door), true, [&app, door] { setVisitDoor(app, door); },
+                        settings.visitDoorMode == door);
+        }
+        builder.separator(sub);
+        if (const std::optional<double> left = visits.leashedLeft()) {
+            builder.add(sub, "🪢 小猫在同事家被拴住了，还有 " + VisitorLeash::countdown(*left), false);
+        } else if (const auto knock = visits.knocking()) {
+            // 还在门口敲门：猫没进对方家，说清楚在等开门，可以不等了
+            const std::string what = knock->hasLetter ? "叼着带话在" : "在";
+            const std::string wait = knock->answering ? "，等主人开门…" : "…";
+            builder.add(sub, "🔔 " + what + "「" + knock->hostName + "」家门口敲门" + wait, false);
+            builder.add(sub, "不等了，叫小猫回来", true, [&app] { app.visits->recall(true); });
+        } else if (visits.isOut()) {
+            builder.add(sub, "叫小猫回来", true, [&app] { app.visits->recall(true); });
+        } else if (staysHome(settings.visitDoorMode)) {
+            builder.add(sub, "🙈 不合群中，小猫哪儿也不去", false);
+        } else if (visits.peers().empty()) {
+            // macOS 在设置里显示局域网出了什么问题；Windows 还没有设置窗口，写在这儿
+            if (const std::optional<std::string>& problem = visits.network.problem()) {
+                builder.add(sub, "⚠️ 局域网：" + *problem, false);
+            } else {
+                builder.add(sub, "局域网里还没找到同事的猫", false);
+            }
+        } else {
+            for (const VisitCompanion::Peer& peer : visits.peers()) {
+                if (!peer.canVisit()) {
+                    builder.add(sub, std::string(icon(peer.door)) + " 「" + peer.name + "」" + peerStatus(peer.door),
+                                false);
+                    continue;
+                }
+                // 记仇 😾 / 吃过鱼 🐟×n：小猫自己挑去谁家时会照这个
+                const std::string go = peer.canKnock() ? "🚪 去「" + peer.name + "」家敲门" : "去「" + peer.name + "」家串门";
+                const VisitCompanion::Peer target = peer;
+                builder.add(sub, go + visits.memory.badge(peer.id, coolcat::now()), true,
+                            [&app, target] { app.visits->visit(target); });
+                if (peer.acceptsLetters()) {
+                    builder.add(sub, "　💌 给「" + peer.name + "」带话…", true,
+                                [&app, target] { presentVisitCompose(app, target); });
+                } else {
+                    builder.add(sub, "　💌 「" + peer.name + "」的版本太旧，收不了带话", false);
+                }
+            }
+        }
+    }
+    const std::vector<VisitCompanion::ActiveVisitorInfo> guests = visits.activeVisitors();
+    if (!guests.empty()) {
+        builder.separator(sub);
+        // 在场的每只客人猫一个子菜单：揍、揪、喂、拴、带回话，和点它弹出来的一样
+        for (const VisitCompanion::ActiveVisitorInfo& guest : guests) {
+            HMENU guestMenu = builder.submenu(sub, "🐱 逗逗「" + guest.name + "」");
+            if (const auto items = visits.actionMenu(guest.id)) builder.append(guestMenu, *items);
+        }
+    }
+    // 「📒 小猫的小本本…」（串门开着才有）
+    if (settings.visits) {
+        builder.separator(sub);
+        builder.add(sub, "📒 小猫的小本本…", true, [&app] { openNotebook(app); });
+    }
+    const std::vector<VisitMailbox::Letter>& letters = visits.mailbox.letters();
+    if (!letters.empty()) {
+        builder.separator(sub);
+        builder.add(sub, "💌 最近带话", false);
+        for (const VisitMailbox::Letter& letter : letters) {
+            const std::string title = "　" + clockText(letter.date) + "「" + letter.from + "」：" + letter.text;
+            // 附了图的那条能点：放大看、另存（点了才解码）
+            if (letter.imageData) {
+                const std::vector<uint8_t> data = *letter.imageData;
+                const std::string from = letter.from;
+                builder.add(sub, title + "　🖼 看图", true, [data, from] {
+                    if (const std::optional<CanvasImage> image = VisitLetterImage::image(data)) {
+                        VisitImageViewer::shared().show(*image, data, from);
+                    }
+                });
+            } else {
+                builder.add(sub, title, false);
+            }
+        }
+    }
+    builder.separator(sub);
+    // macOS：「我的猫叫「X」（在设置 → 外观里改名字）」；Windows 还没有设置窗口，点这一行改
+    builder.add(sub, "我的猫叫「" + CatProfileMine().displayName() + "」（点这里改名字…）", true,
+                [&app] { renameCat(app); });
+
+    // macOS 设置 →「串门」那一节
+    HMENU options = builder.submenu(sub, "⚙️ 串门设置");
+    builder.add(options, "和同事的猫互相串门", true, [&app] {
+        CatSettings::shared().setVisits(!CatSettings::shared().visits);
+        applyVisitSettings(app);
+    }, settings.visits);
+    builder.separator(options);
+    builder.add(options, "收到带话的默认样式（对方没指定、或老版本同事）", false);
+    for (const VisitNoteStyle style : VisitNoteStyleAllCases()) {
+        builder.add(options, std::string("　") + title(style), true,
+                    [style] { CatSettings::shared().setVisitNoteDefaultStyle(style); },
+                    settings.visitNoteDefaultStyle == style);
+    }
+    builder.separator(options);
+    builder.add(options, "小猫自己串门时随机带一句常用带话", true, [] {
+        CatSettings::shared().setAutoVisitRandomNote(!CatSettings::shared().autoVisitRandomNote);
+    }, settings.autoVisitRandomNote);
+    HMENU notes = builder.submenu(options, "常用带话");
+    for (const std::string& phrase : settings.visitNotes) {
+        builder.add(notes, "✕ 删掉「" + phrase + "」", true, [phrase] { removeVisitNote(phrase); });
+    }
+    if (!settings.visitNotes.empty()) builder.separator(notes);
+    builder.add(notes, "添加一句常用带话…", true, [&app] { addVisitNote(app); });
+    HMENU preview = builder.submenu(options, "客人预览（假装「阿橘」带话来串门，不走网络）");
+    builder.add(preview, "💌 信封", true, [&app] { app.visits->demoNote(VisitNoteStyle::envelope); });
+    builder.add(preview, "📜 全屏", true, [&app] { app.visits->demoNote(VisitNoteStyle::fullScreen); });
+    builder.add(preview, "🚨 加急", true, [&app] { app.visits->demoNote(VisitNoteStyle::urgent); });
+}
+
+/// 喂小鱼干：在场的客人猫也各喂一条（macOS 的 feedCat）
+void feedCat(AppState& app) {
+    CatPhysics& physics = *app.physics;
+    const bool hadFull = physics.feedLog.isFull();
+    const bool wasBusy = physics.feedAge.has_value() || physics.feedRefuseAge.has_value();
+    physics.feed();
+    const std::vector<std::string> fedGuests = app.visits->feedVisitors();
+    if (fedGuests.empty()) return;
+    const std::string guestLabel =
+        fedGuests.size() == 1 ? "「" + fedGuests[0] + "」" : std::to_string(fedGuests.size()) + " 只客人猫";
+    if (wasBusy) {
+        physics.showNotice("🐟 给" + guestLabel + "也喂了一条小鱼干！");
+    } else if (hadFull) {
+        physics.showNotice("🐟 我吃不下啦，这条分给" + guestLabel + "吃！");
+    } else {
+        physics.showNotice("🐟 小鱼干来啦，和" + guestLabel + "一起吃！");
+    }
+}
+
+/// 藏起来 / 显示小猫（macOS 的 toggleVisibility）：藏起来后每帧的循环停了，串门的猫叫回来，客人送走
+void setPetVisible(AppState& app, bool visible) {
+    app.isVisible = visible;
+    ShowWindow(app.hwnd, visible ? SW_SHOWNOACTIVATE : SW_HIDE);
+    if (!visible) {
+        app.roamShell.hideAll(app.visits.get());
+        app.visits->sendEveryoneHome();
+    }
+}
+
 void showContextMenu(AppState& app, POINT screenPt) {
     HMENU menu = CreatePopupMenu();
+    // 「🏠 串门」里的每一项都是闭包：按命令号找回来
+    VisitMenuBuilder visitMenu(CMD_VISIT_BASE);
 
     // Status & live stats header
     std::wstring statusStr = app.input->isRawInputRegistered
@@ -926,10 +1537,12 @@ void showContextMenu(AppState& app, POINT screenPt) {
     // 和 macOS 菜单一样的几项：喂小鱼干、专注模式、亲密度
     {
         const FeedLog& fed = app.physics->feedLog;
-        const std::wstring feedTitle = L"🐟 喂小鱼干（今天 " + std::to_wstring(fed.count) + L"/" +
-                                       std::to_wstring(FeedLog::dailyLimit) + L"）";
+        const std::wstring feedCount = std::to_wstring(fed.count) + L"/" + std::to_wstring(FeedLog::dailyLimit) + L"）";
+        const std::wstring feedTitle = !app.visits->activeVisitors().empty() ? L"🐟 喂小鱼干（双猫同吃 · 今天 " + feedCount
+                                                                              : L"🐟 喂小鱼干（今天 " + feedCount;
         AppendMenuW(menu, MF_STRING, CMD_FEED, feedTitle.c_str());
         AppendMenuW(menu, MF_STRING | (CatSettings::shared().focusMode ? MF_CHECKED : 0), CMD_FOCUS_MODE, L"🎯 专注模式");
+        appendVisitMenu(app, menu, visitMenu);
         const BondLog bond = app.physics->bondForDisplay();
         const BondLevel level = bond.level();
         std::wstring bondText = L"💞 Lv" + std::to_wstring(level.level) + L" " + utf8ToWide(level.title);
@@ -1068,6 +1681,11 @@ void showContextMenu(AppState& app, POINT screenPt) {
     PostMessageW(menuOwner, WM_NULL, 0, 0);
     DestroyMenu(menu);
 
+    // 串门：菜单已经关了，闭包里弹输入框、改设置都行
+    if (cmd >= CMD_VISIT_BASE && cmd < CMD_VISIT_END) {
+        visitMenu.dispatch(cmd);
+        return;
+    }
     // 品种猫 / 装扮：按下标找（菜单是现建的，下标和建菜单时一致）
     if (cmd >= CMD_PET_BASE && cmd < CMD_ACCESSORY_BASE) {
         const std::vector<PetSpec> pets = PetLibrary::shared().all();
@@ -1078,7 +1696,7 @@ void showContextMenu(AppState& app, POINT screenPt) {
         }
         return;
     }
-    if (cmd >= CMD_ACCESSORY_BASE) {
+    if (cmd >= CMD_ACCESSORY_BASE && cmd < CMD_VISIT_BASE) {
         const std::vector<CatAccessory>& all = CatAccessoryAllCases();
         const size_t index = cmd - CMD_ACCESSORY_BASE;
         if (index < all.size()) CatSettings::shared().setAccessory(all[index]);
@@ -1087,8 +1705,7 @@ void showContextMenu(AppState& app, POINT screenPt) {
 
     switch (cmd) {
         case CMD_TOGGLE_VISIBLE:
-            app.isVisible = !app.isVisible;
-            ShowWindow(app.hwnd, app.isVisible ? SW_SHOWNOACTIVATE : SW_HIDE);
+            setPetVisible(app, !app.isVisible);
             break;
         case CMD_TOGGLE_CLICKTHROUGH:
             app.settings.fullClickThrough = !app.settings.fullClickThrough;
@@ -1119,11 +1736,10 @@ void showContextMenu(AppState& app, POINT screenPt) {
             app.settings.saveToRegistry();
             break;
         case CMD_FEED:
-            app.physics->feed();
+            feedCat(app);
             break;
         case CMD_FOCUS_MODE:
-            CatSettings::shared().setFocusMode(!CatSettings::shared().focusMode);
-            app.physics->showNotice(CatSettings::shared().focusMode ? "🎯 专注模式：小猫守在键盘前陪你" : "🎯 专注模式关了");
+            setFocusMode(app, !CatSettings::shared().focusMode);
             break;
         case CMD_HOLIDAY_DECOR: CatSettings::shared().setHolidayDecor(!CatSettings::shared().holidayDecor); break;
         case CMD_LIFE_NIGHT: CatSettings::shared().setLifeNight(!CatSettings::shared().lifeNight); break;
@@ -1266,7 +1882,7 @@ bool physicsLooksSane(const CatPhysics& p) {
 
 void tickAndRender(AppState& app) {
     if (!app.isVisible || !app.hwnd) {
-        app.roamShell.hideAll();
+        app.roamShell.hideAll(app.visits.get());
         return;
     }
 
@@ -1301,7 +1917,7 @@ void tickAndRender(AppState& app) {
         lifeTick(app);
     }
     app.physics->step(dt, toMacScreen(wr));
-    app.roamShell.update(dt, now, *app.physics, toMacScreen(wr), pixelsPerPoint(app), app.isVisible);
+    app.roamShell.update(dt, now, *app.physics, toMacScreen(wr), pixelsPerPoint(app), app.isVisible, *app.visits);
     if (!physicsLooksSane(*app.physics)) {
         // A single non-finite value would otherwise make every later frame draw nothing (the cat
         // "vanishes" until restart). Rebuild the pose but keep the session statistics.
@@ -1378,6 +1994,8 @@ void tickAndRender(AppState& app) {
 /// Renders at most once per FRAME_INTERVAL; called from both the main loop and WM_TIMER (the latter
 /// keeps the cat alive while a menu / message box runs its own modal loop).
 void renderIfDue(AppState& app) {
+    // 串门的网络消息、超时：每一圈都收（菜单、对话框开着时经 WM_TIMER 走到这里）
+    visitsHeartbeat(app);
     double now = nowSeconds();
     if (now < app.nextFrameTime) return;
     app.nextFrameTime = (now - app.nextFrameTime < FRAME_INTERVAL) ? app.nextFrameTime + FRAME_INTERVAL
@@ -1724,6 +2342,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     Gdiplus::GdiplusStartupInput gdipInput;
     ULONG_PTR gdipToken = 0;
     Gdiplus::GdiplusStartup(&gdipToken, &gdipInput, nullptr);
+    // 串门的图片（WIC）、文件对话框、拖放要 COM（STA）：建任何窗口之前
+    const HRESULT oleResult = OleInitialize(nullptr);
 
     // Refresh auto-start exe path if user enabled auto-start and moved CoolCat.exe
     if (isAutoStartEnabled()) {
@@ -1789,6 +2409,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     if (!app.hwnd) {
         if (app.menuOwnerHwnd) DestroyWindow(app.menuOwnerHwnd);
         Gdiplus::GdiplusShutdown(gdipToken);
+        if (SUCCEEDED(oleResult)) OleUninitialize();
         if (hMutex) CloseHandle(hMutex);
         return 1;
     }
@@ -1799,6 +2420,10 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
 
     // Win+L / fast-user-switch notifications (see recoverAfterSystemEvent)
     app.sessionNotifyRegistered = WTSRegisterSessionNotification(app.hwnd, NOTIFY_FOR_THIS_SESSION) != FALSE;
+
+    // 串门：登记自己、找同事（第一次监听时 Windows 防火墙可能弹窗，见 win/VisitNetwork.hpp）
+    app.visits = std::make_unique<VisitCompanion>();
+    setupVisits(app);
     // Foreground changes (games launching) -> re-assert topmost
     app.foregroundHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr,
                                          onForegroundChanged, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
@@ -1844,8 +2469,14 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
         housekeeping(app);
     }
 
+    // 串门的窗口、客人带来的图（GDI+ 位图）要在 GdiplusShutdown 之前放掉；网络在这里注销登记、关套接字
+    VisitImageViewer::shared().close();
+    app.notebookWindow.reset();
+    app.visitCompose.reset();
+    app.visits.reset();
     g_app = nullptr;
     Gdiplus::GdiplusShutdown(gdipToken);
+    if (SUCCEEDED(oleResult)) OleUninitialize();
     if (hMutex) CloseHandle(hMutex);
     return exitCode;
 }

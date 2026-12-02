@@ -17,4 +17,5 @@ else()
     target_compile_options(CoolCat PRIVATE -O2 -municode)
 endif()
 
-target_link_libraries(CoolCat PRIVATE user32 gdi32 gdiplus shell32 advapi32 winhttp wtsapi32 dwmapi)
+target_link_libraries(CoolCat PRIVATE user32 gdi32 gdiplus shell32 advapi32 winhttp wtsapi32 dwmapi
+    ws2_32 dnsapi iphlpapi ole32 windowscodecs shlwapi comdlg32 imm32 uuid)

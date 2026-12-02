@@ -9,7 +9,7 @@ if %ERRORLEVEL%==0 (
     cl /nologo /std:c++17 /O2 /MT /EHsc /utf-8 /DUNICODE /D_UNICODE /D_WIN32_WINNT=0x0A00 /DWINVER=0x0A00 ^
        /W3 src\main.cpp /Fe:CoolCat.exe ^
        /link /SUBSYSTEM:WINDOWS,10.0 /MANIFEST:EMBED /MANIFESTINPUT:app.manifest ^
-       user32.lib gdi32.lib gdiplus.lib shell32.lib advapi32.lib winhttp.lib wtsapi32.lib dwmapi.lib
+       user32.lib gdi32.lib gdiplus.lib shell32.lib advapi32.lib winhttp.lib wtsapi32.lib dwmapi.lib ws2_32.lib dnsapi.lib iphlpapi.lib ole32.lib windowscodecs.lib shlwapi.lib comdlg32.lib imm32.lib uuid.lib
     if %ERRORLEVEL% neq 0 exit /b %ERRORLEVEL%
     del /q main.obj 2>nul
     echo ==> Built successfully with MSVC: %~dp0CoolCat.exe
@@ -20,7 +20,7 @@ where g++ >nul 2>nul
 if %ERRORLEVEL%==0 (
     g++ -std=c++17 -O2 -mwindows -municode -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00 -static ^
         src\main.cpp -o CoolCat.exe ^
-        -luser32 -lgdi32 -lgdiplus -lshell32 -ladvapi32 -lwinhttp -lwtsapi32 -ldwmapi
+        -luser32 -lgdi32 -lgdiplus -lshell32 -ladvapi32 -lwinhttp -lwtsapi32 -ldwmapi -lws2_32 -ldnsapi -liphlpapi -lole32 -lwindowscodecs -lshlwapi -lcomdlg32 -limm32 -luuid
     if %ERRORLEVEL% neq 0 exit /b %ERRORLEVEL%
     echo ==> Built successfully with MinGW: %~dp0CoolCat.exe
     exit /b 0

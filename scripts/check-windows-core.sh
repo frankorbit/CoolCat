@@ -58,3 +58,6 @@ bash "$ROOT/tests/windows-core/audio/run.sh"
 # 陪你干活（Claude / Codex hook、状态文件与 ctl 命令行、番茄钟、开会、踢文件）的纯逻辑：Swift 和 C++ 跑同一组调用，
 # 逐行比结果；hook 配置文件、状态 JSON、ctl 的输出逐字节比（tests/windows-core/agents）
 bash "$ROOT/tests/windows-core/agents/run.sh"
+
+# 串门状态机：Swift 的 VisitCompanion 和 C++ 移植跑同一套剧本（假网络、假时钟），逐行比
+bash "$ROOT/tests/windows-core/visit-companion/run.sh"
