@@ -43,6 +43,19 @@ tests/windows-core/
 - **绘图**：`CGContext` → `Canvas&`（`core/Canvas.hpp`，方法名和参数顺序都和 Swift 一样：`ctx.addQuadCurve(to: p, control: c)` → `ctx.addQuadCurve(p, c)`）；`CGMutablePath` → `Path`（`path.addCurve(to:control1:control2:)`、`addArc(tangent1End:…)` 等同名；`CGPath(ellipseIn:)` → `Path::ellipseIn`，`CGPath(roundedRect:…)` → `Path::roundedRectIn`）；`CGGradient` → `std::vector<GradientStop>`；`NSAttributedString(...).draw(at:)` → `ctx.drawText(text, Font{size, weight}, color, topLeft)`，`size()` → `ctx.measureText`。`NSFont.Weight`：regular 0、medium 0.23、semibold 0.3、bold 0.4、heavy 0.56。
 - **调用 macOS 专有 API 的地方**（AppKit 窗口、IOKit、CoreAudio……）不进公共层：在公共层里定义一个接口，Windows 实现放 `windows/src/win/`。
 
+## 进度
+
+全部六期都已移植完、在 Mac 上通过对比测试、CI 上 MSVC 能编过；还没在真 Windows 上实测（见文末「实测清单」）。
+
+| 期 | 内容 | 状态 |
+|---|---|---|
+| 1 | 桌面猫：物理、渲染、14 只猫、装扮、亲密度、生活陪伴、节日 | ✅ 30 个场景逐像素对上 |
+| 2 | 满屏漫游、窗口顶、积雪、推东西 | ✅ 36 个侧身场景逐像素、8 万步行为对上 |
+| 3 | Mac ↔ Windows 串门（协议、网络、带话、附图、捉弄、打架、小本本） | ✅ JSON 逐字节、状态机 741 行对上 |
+| 4 | Claude Code / Codex / Antigravity、番茄钟、开会、踢文件、ctl 命令行 | ✅ 506 行逻辑、168 个 JSON、40 条命令对上 |
+| 5 | 听歌：SMTC、WASAPI 频谱、鼓点跟踪 | ✅ 9 组信号逐块对上 |
+| 6 | 设置窗口、菜单对齐 macOS | ✅ 编译通过，待实测 |
+
 ## 分期
 
 每期结束的标准：CI 的 Windows 构建通过；能在 Mac 上验证的部分（像素对比、协议、纯逻辑）有测试；Yi 在 Windows 上实测过。
@@ -94,3 +107,13 @@ tests/windows-core/
 | Finder 选中的文件 | Shell `IShellWindows` + `IFolderView2` |
 | 菜单栏图标 | 托盘图标 |
 | SwiftUI 设置窗口 | Win32 对话框 |
+
+## 实测清单（要在 Windows 上做的）
+
+1. 桌面猫：打字、鼠标、摸头、喂鱼、换猫换装扮、150% / 200% 缩放的屏幕上大小对不对、拖到另一块屏幕。
+2. 满屏漫游：跳上窗口顶、爬窗框、追鼠标、推东西下桌、12 月的积雪，多屏。
+3. 串门：和一台 Mac 互相看到（防火墙选专用网络）、两个方向串门、关门敲门、带话三种样式 + 附图、回话、拴绳、打架、小本本。可以先用 `tests/windows-visit-net/` 的命令行工具单独验网络。
+4. 编程助手：在设置里连接 Claude Code，确认状态气泡、等你批准时举牌、回车 / 1 / 2 / Esc 算回应。
+5. 番茄钟、开会（Teams / Zoom / 腾讯会议开麦）时安静、踢资源管理器里选中的文件和「发送到」、Esc 撤回。
+6. 听歌：网易云 / QQ 音乐 / Spotify 的歌名气泡、频谱、跟着鼓点跳。
+7. 设置窗口：键盘操作、缩放、导入自定义猫。

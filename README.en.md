@@ -294,6 +294,24 @@ Debug flags: `--visit-demo` fakes a colleague's cat visiting (no network), `--le
 
 For beat diagnostics, launch with `open -a CoolCat --args --beat-log <file>` to log lock stats, tempo candidates and track titles every 5 seconds.
 
+### Windows
+
+Windows 10 1809 or later (64-bit). Same features as on macOS: the desk cat, 14 cats plus custom ones, roaming, visits between Mac and Windows colleagues (notes, pictures, pranks, fights, the notebook), Claude Code / Codex signs, the pomodoro, quiet during meetings, kicking the files selected in Explorer, and dancing to the beat with headphones on. The cat's physics, artwork and visit protocol are translated file by file from the Swift sources into C++ (`windows/src/core`) and checked against the Swift version pixel by pixel and line by line on a Mac (`scripts/check-windows-core.sh`); Windows-only code lives in `windows/src/win`. See [docs/windows-port-plan.md](docs/windows-port-plan.md) for the plan and the API mapping.
+
+```bat
+:: from an "x64 Native Tools Command Prompt for VS"
+windows\build.bat
+```
+
+To cross-compile on a Mac: `brew install mingw-w64`, then `scripts/build-windows-mingw.sh`. Every CI run also uploads a `CoolCat-Windows-x64` artifact.
+
+Differences from macOS:
+
+- No Input Monitoring permission is needed (Raw Input). Games running as administrator hide their keys from normal apps; use "以管理员身份重新启动" in the menu.
+- Audio is captured from the whole output mix (Windows can't capture a single app) and only analysed while a music app is playing.
+- On the first visit Windows Firewall asks whether CoolCat may use the network; allow private networks.
+- Explorer has no Services menu: turn on the Send To shortcut in Settings, then right-click a file → Send to → CoolCat 小猫踢飞.
+
 ## 🔒 Privacy
 
 - Keyboard and mouse events only drive animations and counters; nothing you type is recorded or uploaded.

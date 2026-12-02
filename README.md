@@ -310,6 +310,24 @@ COOLCAT_NOTARY_PROFILE=<notarytool 钥匙串配置名，可省略> \
 scripts/package-macos.sh
 ```
 
+### Windows 版
+
+Windows 10 1809 及以上（64 位）。功能和 macOS 版一样：桌面猫、14 只猫和自定义猫、满屏漫游、和 Mac / Windows 同事互相串门（带话、附图、捉弄、打架、小本本）、Claude Code / Codex 举牌、番茄钟、开会安静、踢飞资源管理器里选中的文件、戴耳机跟着鼓点跳。猫的物理、画法、串门协议都由 macOS 版的 Swift 逐文件翻成 C++（`windows/src/core`），在 Mac 上和 Swift 版逐像素、逐行对比测试（`scripts/check-windows-core.sh`）；Windows 专用的部分在 `windows/src/win`。移植计划和对照表见 [docs/windows-port-plan.md](docs/windows-port-plan.md)。
+
+```bat
+:: 在「x64 Native Tools Command Prompt for VS」里
+windows\build.bat
+```
+
+在 Mac 上交叉编译（检查能不能编过、拿去 Windows 上试）：`brew install mingw-w64` 后运行 `scripts/build-windows-mingw.sh`。CI 每次构建都会产出 `CoolCat-Windows-x64` 产物。
+
+和 macOS 版不一样的地方：
+
+- 不需要「输入监控」授权（用 Raw Input）。管理员权限的游戏会挡住普通程序的键盘，右键菜单里可以「以管理员身份重新启动」。
+- 抓的是整个系统输出的声音（Windows 不能只抓某个程序），只在音乐 App 出声时才分析。
+- 第一次串门时 Windows 防火墙会问要不要允许 CoolCat 访问网络，选「专用网络」。
+- 资源管理器没有「服务」菜单：在设置里打开「发送到」快捷方式，右键文件 → 发送到 → CoolCat 小猫踢飞。
+
 ## 🔒 隐私
 
 - 键盘鼠标事件只驱动动画和统计次数，不记录、不上传任何输入内容。
