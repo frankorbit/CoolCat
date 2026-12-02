@@ -285,9 +285,10 @@ inline void runVisitScenes(const std::string& scenariosPath, const std::string& 
                 ++failures;
             }
         }
-        // 视图大小两边要一样（气泡按内容排出来的大小）
-        const bool sameSize = std::fabs(expected.width * 2 - static_cast<float>(pw)) < 1.01f &&
-                              std::fabs(expected.height * 2 - static_cast<float>(ph)) < 1.01f;
+        // 视图大小两边要一样（气泡按内容排出来的大小）。允许 2 像素（1 个点）以内：不同 macOS 版本上 AppKit 和
+        // CoreText 量同一段字差零点几个点，气泡宽度就会差一点，排版本身没错（CI 的 macOS 和开发机就不一样）
+        const bool sameSize = std::fabs(expected.width * 2 - static_cast<float>(pw)) <= 2.01f &&
+                              std::fabs(expected.height * 2 - static_cast<float>(ph)) <= 2.01f;
         int maxDiff = 0;
         const int bad = diffCells(mine, swift, 24, &maxDiff, pw / kScale, ph / kScale);
         int allowed = pw * ph / 2000;  // 0.05%

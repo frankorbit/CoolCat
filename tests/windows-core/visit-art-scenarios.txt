@@ -9,7 +9,8 @@
 # 小本本：golden 里手写体换成了系统字体（和 C++ 一样），C++ 这边字的度量按 AppKit 取整、折行的行高装上 TextKit 的规则，
 # 排版位置两边一致。sample 那本 allow：日记、状态里的 emoji（👊🪢🐟🏆🩹）和中文，CoreText 一行行画和 NSAttributedString
 # 画的栅格化差一点点（实测约 1400 个像素，全在字上）。empty 那本字少，不用放宽
-notebook-empty kind=notebook page=empty
+# 空白页大半是手写字：不同 macOS 版本的字形栅格化不一样（开发机 170 px、CI 744 px），按有字的场景放宽
+notebook-empty kind=notebook page=empty allow=1500
 notebook-sample kind=notebook page=sample allow=2000
 notebook-sample-hover kind=notebook page=sample hover=1 allow=2000
 # 客人猫的互动特效（和 VisitorLookPreview 的格子一样）。带 allow 的格子有 💢 / ⭐️ emoji 字：字形一样，栅格化差一点点（实测 ≤ 350 像素）
