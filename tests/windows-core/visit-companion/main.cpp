@@ -62,6 +62,8 @@ public:
     std::function<void()> onClose;
     bool closed = false;
     bool pendingClose = false;
+    /// 假连接都算连上过（两边一样）
+    bool didConnect() const { return true; }
 
     void start() {}
     void send(const VisitMessage& message, bool thenClose = false) {

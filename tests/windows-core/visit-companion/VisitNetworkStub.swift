@@ -48,6 +48,8 @@ final class VisitLink {
     var onClose: (() -> Void)?
     private(set) var closed = false
     private(set) var pendingClose = false
+    /// 假连接都算连上过（两边一样）
+    let didConnect = true
 
     init(label: String) {
         self.label = label

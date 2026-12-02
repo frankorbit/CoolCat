@@ -19,8 +19,12 @@ void VisitCompanionT<P>::tick(double now) {
         switch (current.state) {
             case TripState::knocking:
                 if (waited > (current.answering ? answerTimeout : knockTimeout)) {
-                    tripEnded(current.answering ? coolcat::notice(VisitBusyReason::noAnswer, current.hostName)
-                                                : "「" + current.hostName + "」没开门，下次再去");
+                    if (!current.link->didConnect()) {
+                        tripEnded(unreachableNotice(current.hostName));
+                    } else {
+                        tripEnded(current.answering ? coolcat::notice(VisitBusyReason::noAnswer, current.hostName)
+                                                    : "「" + current.hostName + "」没开门，下次再去");
+                    }
                 }
                 break;
             case TripState::going:

@@ -498,7 +498,11 @@ public:
         next.noteStyle = sendStyle;
         setTrip(next);
         link->onMessage = [this](const VisitMessage& message) { handleAsGuest(message); };
-        link->onClose = [this] { tripEnded(std::nullopt); };
+        link->onClose = [this, weak = std::weak_ptr<Link>(link), host = peer.name] {
+            const LinkPtr current = weak.lock();
+            tripEnded(current && !current->didConnect() ? std::optional<std::string>(unreachableNotice(host))
+                                                        : std::nullopt);
+        };
         link->send(VisitMessage::knock(CatProfileMine(), VisitService::protocolVersion, text,
                                        sendStyle ? std::optional<std::string>(rawValue(*sendStyle)) : std::nullopt,
                                        text ? imageCode : std::nullopt));
@@ -1012,6 +1016,11 @@ private:
             default:
                 break;
         }
+    }
+
+    /// 去串门连不上对方的电脑（被拒、握手一直没回）：对方根本没收到敲门，别说成没开门
+    static std::string unreachableNotice(const std::string& host) {
+        return "🔌 连不上「" + host + "」的电脑，可能被对方防火墙挡住了，下次再去";
     }
 
     /// 对方开门了、自家猫出发时冒的气泡

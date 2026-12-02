@@ -142,6 +142,7 @@ struct NetEvent {
         linkIncoming,    // 有人连进来了（text = 对方地址）
         linkReceived,    // 收到字节（text）
         linkClosed,      // 断了（对方关了、出错了、cancelConnection）
+        linkConnected,   // 连出去的连上了（Swift 的 NWConnection .ready）
         linkSent,        // send(thenClose: true) 那条发完了
         listenerFailed,  // 监听坏了（status）
         browseResults,
@@ -639,6 +640,13 @@ private:
         /// connecting：这次尝试的截止时间；waiting：下次重试的时间
         double deadline = 0;
         std::deque<Outgoing> writes;
+        uint64_t id = 0;
+        /// 连出去的（去串门）：连上了要报 linkConnected，全连不上要放弃
+        bool outgoing = false;
+        /// 一轮地址全试过都没连上的次数
+        int failedRounds = 0;
+        /// 连不上了，等 start 过就报 linkClosed（Swift 的 .waiting → close()）
+        bool givenUp = false;
     };
 
     void post(std::function<void()> command) {
@@ -879,6 +887,8 @@ private:
 
     void beginConnect(uint64_t id, ConnectTarget target) {
         IoLink link;
+        link.id = id;
+        link.outgoing = true;
         link.host = std::move(target.host);
         link.port = target.port;
         for (const auto& text : target.addresses) {
@@ -915,10 +925,18 @@ private:
         link.phase = Phase::waiting;
         link.nextAddress = 0;
         link.deadline = clockNow() + retrySeconds;
+        // 去串门的：Swift 的 NWConnection 进了 waiting 就放弃，别让小猫在门口干等到超时。
+        // 有主机名的多给一轮（重新查过地址再试一遍），没有就这一轮
+        link.failedRounds += 1;
+        if (link.outgoing && link.failedRounds >= (link.host.empty() ? 1 : 2)) {
+            link.givenUp = true;
+            link.deadline = clockNow();
+        }
     }
 
     void connected(IoLink& link) {
         link.phase = Phase::open;
+        if (link.outgoing) postEvent(NetEvent::Type::linkConnected, link.id);
         BOOL noDelay = TRUE;
         setsockopt(link.socket, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&noDelay), sizeof(noDelay));
     }
@@ -930,8 +948,18 @@ private:
     }
 
     void serviceTimers(double now, double& nextDeadline) {
+        // 放弃了的：start 过才报（和 Swift 一样，stateUpdateHandler 是 start 里装的）；没 start 的下一轮再看
+        std::vector<uint64_t> abandoned;
+        for (const auto& entry : links_) {
+            if (entry.second.givenUp && entry.second.started) abandoned.push_back(entry.first);
+        }
+        for (const uint64_t id : abandoned) dropLink(id, true, false);
         for (auto& entry : links_) {
             IoLink& link = entry.second;
+            if (link.givenUp) {
+                nextDeadline = std::min(nextDeadline, now + 0.05);
+                continue;
+            }
             if (link.phase == Phase::connecting && now >= link.deadline) {
                 attemptFailed(link);
             } else if (link.phase == Phase::waiting && now >= link.deadline) {
@@ -1052,6 +1080,8 @@ public:
     std::function<void(const VisitMessage&)> onMessage;
     /// 断了（对方关了 App、网络断了、我们自己关的）：只回调一次
     std::function<void()> onClose;
+    /// 连上过：去串门时没连上就断了，说明对方的电脑连不进去（防火墙、网络挡住了）
+    bool didConnect() const { return didConnect_; }
 
     void start() {
         if (started_) return;
@@ -1115,6 +1145,7 @@ private:
     std::string buffer_;
     bool closed_ = false;
     bool started_ = false;
+    bool didConnect_ = false;
 };
 
 // MARK: - Visit Network
@@ -1449,6 +1480,9 @@ private:
             break;
         case Type::linkSent:
             if (auto link = linkFor(event.id)) link->close();
+            break;
+        case Type::linkConnected:
+            if (auto link = linkFor(event.id)) link->didConnect_ = true;
             break;
         case Type::listenerFailed:
             if (listening_) listenerFailed(describe(event.status));
