@@ -8,7 +8,18 @@
 
 # 🐱 CoolCat
 
-A little cat that lives in the corner of your Mac desktop. It types along with you, puts on headphones and dances to the beat of your music, keeps an eye on every Claude Code session, roams your whole screen, drops by your colleagues' cats — and every now and then pushes a small gift onto your desk.
+A little cat that lives in the corner of your desktop — **on macOS and Windows**. It types along with you, puts on headphones and dances to the beat of your music, keeps an eye on every Claude Code session, roams your whole screen, drops by your colleagues' cats (Mac and Windows cats visit each other) — and every now and then pushes a small gift onto your desk.
+
+## 📥 Download
+
+Grab the latest build from [Releases](https://github.com/frankorbit/CoolCat/releases/latest):
+
+| System | File | Install |
+|---|---|---|
+| macOS 11+ (Apple Silicon & Intel) | `CoolCat-x.y.z-macOS.zip` | Unzip, drag `CoolCat.app` into Applications and open it. Signed and notarized by Apple |
+| Windows 10 1809+ (64-bit) | `CoolCat-Windows-x64.exe` | No installer — just run it. The exe isn't code-signed, so if SmartScreen stops it choose *More info → Run anyway* |
+
+Both versions have the same features; the few differences are listed under [Windows](#windows).
 
 ## ✨ The fun parts
 
@@ -74,7 +85,7 @@ Start a pomodoro from the menu: the cat curls up atop your front window with a t
 
 ### 👟 Kick files away
 
-Right-click a file in Finder and pick “CoolCat 小猫踢飞（移到废纸篓）”: the file drops from its spot, the cat runs over and kicks it spinning off the screen; select several and it kicks them nearest first. It only goes to the Trash, so you can always put it back. [More →](#-kick-files-away)
+Right-click a file in Finder and pick “CoolCat 小猫踢飞（移到废纸篓）” (on Windows: right-click in Explorer → “CoolCat 小猫踢飞（移到回收站）”): the file drops from its spot, the cat runs over and kicks it spinning off the screen; select several and it kicks them nearest first. It only goes to the Trash / Recycle Bin, so you can always put it back. [More →](#-kick-files-away)
 
 <p align="center">
   <img src="assets/coolcat/kick.en.png" alt="Kick files away: right-click in Finder and the cat kicks the file off the screen" />
@@ -104,7 +115,7 @@ The classic black, Siamese, shorthair and orange-white, plus orange tabby, Drago
 
 - 🎧 **Dances to your music** — headphones on, an LED spectrum wall behind it, and moves that land on the beat you actually hear; head-bobs for strong beats, slow sways for calm songs. [How the beat sync works →](#-hitting-the-beat)
 - 🤖 **Claude Code / Codex integration** — one-click hooks; a bubble shows *project · action · elapsed* per session, a wave when one needs approval, confetti when it's done.
-- 🎙 **Meeting mode** — a headset when the mic is on, a “shh” when you type too loudly, a quick face wash before the camera turns on.
+- 🎙 **Meeting mode** — a headset when the mic is on, a “shh” when you type too loudly, a quick face wash before the camera turns on. macOS turns it on automatically from mic / camera use; on Windows you switch “🎧 会议模式” on and off from the menu.
 - 🌙 **Life companion** — nightcap late at night, morning coffee, sleepy on low battery, a water reminder after 50 minutes of work.
 - 🪶 **Cursor play** — move the cursor slowly and it locks on, wiggles and swats; three catches in a row earn a reward.
 - 🐟 **Fish treats** — held with both paws, nibbled, crumbs and a burp (6 a day); a guest cat gets one too.
@@ -229,6 +240,7 @@ Have the cat kick away files you don't want:
 - You asked for it, so it goes even during meetings or while dancing.
 - Up to 20 files at a time. Desktop files drop from their own spots; for files in a Finder window (whose on-screen positions Finder doesn't expose) the icons line up around where you right-clicked.
 - Don't see the item in the right-click menu yet? Relaunch Finder or log out and back in once.
+- **Windows** — right-click files in Explorer → “CoolCat 小猫踢飞（移到回收站）”. It's in the top-level menu on Windows 10 and under *Show more options* (or Shift+right-click) on Windows 11; you can turn it off in Settings → 通用 → Windows. The Send To shortcut and the menu item “👟 小猫踢飞选中的文件” work too. Files go to the Recycle Bin and can be restored.
 
 ## 🧩 Command line & custom cats
 
@@ -296,7 +308,7 @@ For beat diagnostics, launch with `open -a CoolCat --args --beat-log <file>` to 
 
 ### Windows
 
-Windows 10 1809 or later (64-bit). Same features as on macOS: the desk cat, 14 cats plus custom ones, roaming, visits between Mac and Windows colleagues (notes, pictures, pranks, fights, the notebook), Claude Code / Codex signs, the pomodoro, quiet during meetings, kicking the files selected in Explorer, and dancing to the beat with headphones on. The cat's physics, artwork and visit protocol are translated file by file from the Swift sources into C++ (`windows/src/core`) and checked against the Swift version pixel by pixel and line by line on a Mac (`scripts/check-windows-core.sh`); Windows-only code lives in `windows/src/win`. See [docs/windows-port-plan.md](docs/windows-port-plan.md) for the plan and the API mapping.
+Windows 10 1809 or later (64-bit) — download `CoolCat-Windows-x64.exe` from Releases and run it. Same features as on macOS: the desk cat, 14 cats plus custom ones, roaming, visits between Mac and Windows colleagues (notes, pictures, pranks, fights, the notebook), Claude Code / Codex signs, the pomodoro, meeting mode, kicking the files selected in Explorer, and dancing to the beat with headphones on. Menus live on the tray icon and the cat's right-click menu; the settings window has the same panes as on macOS. The cat's physics, artwork and visit protocol are translated file by file from the Swift sources into C++ (`windows/src/core`) and checked against the Swift version pixel by pixel and line by line on a Mac (`scripts/check-windows-core.sh`); Windows-only code lives in `windows/src/win`. See [docs/windows-port-plan.md](docs/windows-port-plan.md) for the plan and the API mapping.
 
 ```bat
 :: from an "x64 Native Tools Command Prompt for VS"
@@ -310,7 +322,9 @@ Differences from macOS:
 - No Input Monitoring permission is needed (Raw Input). Games running as administrator hide their keys from normal apps; use "以管理员身份重新启动" in the menu.
 - Audio is captured from the whole output mix (Windows can't capture a single app) and only analysed while a music app is playing.
 - On the first visit Windows Firewall asks whether CoolCat may use the network; allow private networks.
-- Explorer has no Services menu: turn on the Send To shortcut in Settings, then right-click a file → Send to → CoolCat 小猫踢飞.
+- Kicking files: right-click in Explorer → “CoolCat 小猫踢飞（移到回收站）” (under *Show more options* on Windows 11), or use Send To.
+- Meeting mode is a manual switch (menu or Settings → 会议模式); the mic and camera aren't watched. While it's on the cat wears a headset, shushes loud typing, and visiting colleagues' cats see you're in a meeting. It starts off after a restart.
+- Preferences live in the registry under `HKCU\Software\CoolCat`, the state file and custom cats in `%APPDATA%\CoolCat`, and the command line is `CoolCat.exe ctl …`.
 
 ## 🔒 Privacy
 
@@ -319,8 +333,9 @@ Differences from macOS:
 - Agent hooks send only event names, tool names and the project folder name to the local cat — never prompts or code.
 - Roaming reads window positions and sizes to find places to stand, never window contents, and needs no screen-recording permission.
 - Visiting is on by default (you can turn it off): it only uses Bonjour on the local network to find colleagues running CoolCat, exchanges just the cat's name and looks, notes and replies, what happened to a visiting cat and fight results, and involves no server.
-- The `CoolCat ctl` command line only reads and writes the state file and custom cat JSON under `~/Library/Application Support/CoolCat/`.
-- Kicking files only happens after you pick files and a menu item, and only moves those files to the Trash (they can be put back). The Finder automation permission is used for nothing else.
+- The `CoolCat ctl` command line only reads and writes the state file and custom cat JSON under `~/Library/Application Support/CoolCat/` (Windows: `%APPDATA%\CoolCat`).
+- Kicking files only happens after you pick files and a menu item, and only moves those files to the Trash / Recycle Bin (they can be put back). The Finder automation permission is used for nothing else.
+- The Windows version needs no permissions: it doesn't read mic or camera usage (meeting mode is manual), installs no drivers, and the right-click menu item is written only to the current user's registry.
 - No network access, no update checks.
 
 ## 📄 License

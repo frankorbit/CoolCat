@@ -8,7 +8,18 @@
 
 # 🐱 CoolCat
 
-一只住在你 Mac 桌面角落的小猫：你打字，它跟着按键；你听歌，它戴上耳机跟着鼓点跳舞；你用 Claude Code，它帮你盯着每一个会话；你闲下来，它会满屏溜达、跑去同事家串门，还会悄悄送你一份礼物。
+一只住在你桌面角落的小猫，**macOS 和 Windows 都能用**：你打字，它跟着按键；你听歌，它戴上耳机跟着鼓点跳舞；你用 Claude Code，它帮你盯着每一个会话；你闲下来，它会满屏溜达、跑去同事家串门，还会悄悄送你一份礼物。Mac 和 Windows 的同事之间也能互相串门。
+
+## 📥 下载
+
+到 [Releases](https://github.com/frankorbit/CoolCat/releases/latest) 下载最新版：
+
+| 系统 | 下载 | 怎么装 |
+|---|---|---|
+| macOS 11+（Apple Silicon & Intel） | `CoolCat-x.y.z-macOS.zip` | 解压后把 `CoolCat.app` 拖进「应用程序」，双击打开。已通过 Apple 签名和公证 |
+| Windows 10 1809+（64 位） | `CoolCat-Windows-x64.exe` | 不用安装，双击运行。exe 没有代码签名，SmartScreen 拦的话点「更多信息 → 仍要运行」 |
+
+两边功能一样，少数差别见 [Windows 版](#windows-版)。
 
 ## ✨ 最好玩的几件事
 
@@ -74,7 +85,7 @@ Claude Code / Codex 等你批准、你又在看别的窗口，小猫跑到你正
 
 ### 👟 踢飞文件
 
-Finder 里右键文件选「CoolCat 小猫踢飞（移到废纸篓）」：文件从原来的地方掉下来，小猫跑过去一脚踢飞，转着圈飞出屏幕；选好几个就从近到远一个个踢。只是移到废纸篓，随时能放回。[详细说明 →](#-踢飞文件)
+Finder 里右键文件选「CoolCat 小猫踢飞（移到废纸篓）」（Windows：资源管理器里右键「CoolCat 小猫踢飞（移到回收站）」）：文件从原来的地方掉下来，小猫跑过去一脚踢飞，转着圈飞出屏幕；选好几个就从近到远一个个踢。只是移到废纸篓 / 回收站，随时能放回。[详细说明 →](#-踢飞文件)
 
 <p align="center">
   <img src="assets/coolcat/kick.png" alt="踢飞文件：Finder 里右键，小猫跑过去一脚踢飞" />
@@ -104,7 +115,7 @@ Finder 里右键文件选「CoolCat 小猫踢飞（移到废纸篓）」：文�
 
 - 🎧 **跟着鼓点跳舞**：音乐一响就戴上耳机，身后立起 LED 频谱墙，舞步卡在你听到的拍子上；强节奏点头，慢歌轻摇。[卡点原理 →](#-卡点与节拍校准)
 - 🤖 **Claude Code / Codex 联动**：一键写入 hook，气泡逐会话显示「项目 · 动作 · 耗时」，等你批准时挥爪，完成撒彩带。
-- 🎙 **会议模式**：开麦戴耳麦，打字太猛「嘘」你，开摄像头前先洗把脸。
+- 🎙 **会议模式**：开麦戴耳麦，打字太猛「嘘」你，开摄像头前先洗把脸。macOS 看麦克风 / 摄像头自动进入；Windows 在右键菜单里手动开关「🎧 会议模式」。
 - 🌙 **生活陪伴**：深夜睡帽、早晨咖啡、低电量犯困、插电喝奶、久坐提醒喝水。
 - 🪶 **光标逗猫**：慢慢晃光标，它盯上、扭屁股、出爪拍，连抓三下有奖励。
 - 🐟 **喂小鱼干**：双爪捧着啃、掉渣、打嗝，每天最多 6 条；有客人猫在就分它一条。
@@ -229,6 +240,7 @@ Claude Code 或 Codex 停下来等你批准、等你回复，你却在别的窗�
 - 这是你叫它做的事，开会、跳舞时也会去。
 - 一次最多踢 20 个。桌面上的文件从各自的位置掉下来；Finder 窗口里的文件拿不到各自在屏幕上的位置，就以你右键的地方为中心横着排开掉下来。
 - 右键菜单里一时没看到这一项：重启一下 Finder，或注销再登录一次。
+- **Windows**：资源管理器里右键文件 →「CoolCat 小猫踢飞（移到回收站）」。Windows 10 直接在右键菜单里，Windows 11 在「显示更多选项」里（或者 Shift+右键）；不想要这一项可以在「设置 → 通用 → Windows」里关掉。也可以打开「发送到」快捷方式，或者点右键菜单里的「👟 小猫踢飞选中的文件」。移进回收站，能在回收站里「还原」。
 
 ## 🧩 命令行与自定义猫
 
@@ -312,7 +324,7 @@ scripts/package-macos.sh
 
 ### Windows 版
 
-Windows 10 1809 及以上（64 位）。功能和 macOS 版一样：桌面猫、14 只猫和自定义猫、满屏漫游、和 Mac / Windows 同事互相串门（带话、附图、捉弄、打架、小本本）、Claude Code / Codex 举牌、番茄钟、开会安静、踢飞资源管理器里选中的文件、戴耳机跟着鼓点跳。猫的物理、画法、串门协议都由 macOS 版的 Swift 逐文件翻成 C++（`windows/src/core`），在 Mac 上和 Swift 版逐像素、逐行对比测试（`scripts/check-windows-core.sh`）；Windows 专用的部分在 `windows/src/win`。移植计划和对照表见 [docs/windows-port-plan.md](docs/windows-port-plan.md)。
+Windows 10 1809 及以上（64 位），直接下载 Release 里的 `CoolCat-Windows-x64.exe` 双击运行即可。功能和 macOS 版一样：桌面猫、14 只猫和自定义猫、满屏漫游、和 Mac / Windows 同事互相串门（带话、附图、捉弄、打架、小本本）、Claude Code / Codex 举牌、番茄钟、会议模式、踢飞资源管理器里选中的文件、戴耳机跟着鼓点跳。菜单在托盘图标和右键小猫里，设置窗口和 macOS 版的分页一样。猫的物理、画法、串门协议都由 macOS 版的 Swift 逐文件翻成 C++（`windows/src/core`），在 Mac 上和 Swift 版逐像素、逐行对比测试（`scripts/check-windows-core.sh`）；Windows 专用的部分在 `windows/src/win`。移植计划和对照表见 [docs/windows-port-plan.md](docs/windows-port-plan.md)。
 
 ```bat
 :: 在「x64 Native Tools Command Prompt for VS」里
@@ -326,7 +338,9 @@ windows\build.bat
 - 不需要「输入监控」授权（用 Raw Input）。管理员权限的游戏会挡住普通程序的键盘，右键菜单里可以「以管理员身份重新启动」。
 - 抓的是整个系统输出的声音（Windows 不能只抓某个程序），只在音乐 App 出声时才分析。
 - 第一次串门时 Windows 防火墙会问要不要允许 CoolCat 访问网络，选「专用网络」。
-- 资源管理器没有「服务」菜单：在设置里打开「发送到」快捷方式，右键文件 → 发送到 → CoolCat 小猫踢飞。
+- 踢飞文件：资源管理器右键「CoolCat 小猫踢飞（移到回收站）」（Windows 11 在「显示更多选项」里），也可以用「发送到」。
+- 会议模式是手动开关（右键菜单 / 设置 → 会议模式），不检测麦克风和摄像头；开着时戴耳麦、打字太猛提醒「嘘」，同事的猫来串门会知道你在开会。重启后是关的。
+- 偏好存在注册表 `HKCU\Software\CoolCat`，状态文件和自定义猫在 `%APPDATA%\CoolCat`，命令行是 `CoolCat.exe ctl …`。
 
 ## 🔒 隐私
 
@@ -335,8 +349,9 @@ windows\build.bat
 - Claude Code hook 只把事件名、工具名、项目文件夹名发给本机的小猫，不读取提示词和代码；修改前会备份 `~/.claude/settings.json`。
 - 满屏漫游只读取窗口的位置和大小来找落脚点，不读窗口内容，也不需要屏幕录制权限。
 - 串门默认打开（可以在设置里关掉）：只在局域网里用 Bonjour 找装了 CoolCat 的同事，只交换小猫的名字和样子、带话和回话、对客人猫做了什么、打架的结果，不经过任何服务器。
-- 命令行 `CoolCat ctl` 只读写本机 `~/Library/Application Support/CoolCat/` 下的状态文件和自定义猫 JSON。
-- 踢飞文件只在你选中文件、点了菜单之后才动，只把这些文件移到废纸篓（能放回原处）；「控制 Finder」的授权只用来让 Finder 移这些文件，不做别的。
+- 命令行 `CoolCat ctl` 只读写本机 `~/Library/Application Support/CoolCat/`（Windows：`%APPDATA%\CoolCat`）下的状态文件和自定义猫 JSON。
+- 踢飞文件只在你选中文件、点了菜单之后才动，只把这些文件移到废纸篓 / 回收站（能放回原处）；「控制 Finder」的授权只用来让 Finder 移这些文件，不做别的。
+- Windows 版不需要任何授权：不读麦克风、摄像头的使用记录（会议模式是手动开关），不装驱动，右键菜单项只写在当前用户的注册表里。
 - 不联网，不检查更新。
 
 ## 🧪 开发
