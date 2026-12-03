@@ -42,12 +42,11 @@
 #include "win/NotebookWindow.hpp"
 #include "win/ShellSettings.hpp"
 #include "win/WinInputEngine.hpp"
-// 第四期：编程助手的 hook 中继和 `ctl` 命令行、番茄钟、开会、踢飞文件；第五期：音乐（SMTC + 系统声音频谱）
+// 第四期：编程助手的 hook 中继和 `ctl` 命令行、番茄钟、会议模式（手动开关）、踢飞文件；第五期：音乐（SMTC + 系统声音频谱）
 #include "win/ClaudeRelayWin.hpp"
 #include "win/AgentControlWin.hpp"
 #include "win/FileKickWin.hpp"
 #include "win/ForegroundApp.hpp"
-#include "win/MeetingProbeWin.hpp"
 #include "win/MusicWin.hpp"
 // 第六期：设置窗口（macOS 的 SettingsWindow.swift）
 #include "win/SettingsWindow.hpp"
@@ -116,6 +115,7 @@ enum MenuCmd : UINT {
     CMD_TOGGLE_VISIBLE = 1001,
     CMD_FEED,
     CMD_FOCUS_MODE,
+    CMD_MEETING_MODE,
     CMD_SETTINGS,
     CMD_RESET_POS,
     CMD_CHECK_UPDATE,
@@ -177,9 +177,10 @@ struct AppState {
     double lastStateCheck = 0.0;
     /// 气泡里的逐行明细每秒刷 4 次就够
     double lastClaudeLinesUpdate = 0.0;
-    /// 番茄钟每秒推进一次、开会每 1.5 秒查一次（Swift 里各自的 Timer）
+    /// 番茄钟每秒推进一次（Swift 里各自的 Timer）
     double nextFocusTick = 0.0;
-    double nextMeetingPoll = 0.0;
+    /// 会议模式（Windows 不自动检测麦克风了，你手动开关；不存盘，重启后是关的）
+    bool meetingOn = false;
     /// 最近一次在前台的别人的窗口（点托盘时前台会变成任务栏）：菜单里「踢选中的文件」要回到它那儿去拿选中项
     HWND lastUserForeground = nullptr;
 
@@ -1262,16 +1263,26 @@ bool commandModifierHeld() {
                        [&](PhysicalKey key) { return active.count(key) > 0; });
 }
 
-/// 开会的状态交给小猫（MeetingMonitor.onChange）
-void applyMeetingState(AppState& app, const MeetingState& state) {
-    app.physics->setMeeting(state.micActive, state.micApp, state.cameraActive);
+/// 会议模式交给小猫：当成「开着麦」（戴耳麦、打字太猛提醒嘘、同事来串门说你在开会）；不当成开摄像头（不洗脸）
+void applyMeetingState(AppState& app) {
+    app.physics->setMeeting(app.meetingOn, std::nullopt, false);
+}
+
+/// 菜单、设置里开关会议模式：冒个气泡说清楚
+void setMeetingOn(AppState& app, bool on) {
+    if (on == app.meetingOn) return;
+    app.meetingOn = on;
+    applyMeetingState(app);
+    // setMeeting 开麦时自己会冒「🎙 麦克风开着」：换成说清楚会议模式的那句
+    app.physics->showNotice(on ? "🎧 会议模式：小猫戴上耳麦安静陪你，同事的猫来了会知道你在开会"
+                               : "🎧 会议模式关了");
 }
 
 /// 出了 NaN 换了一个新的 CatPhysics：握着旧引用的门面重新接上，开会 / 听歌这些「状态」重新灌一次
 void rebindPhysics(AppState& app) {
     MusicWin::shared().bind(*app.physics);
     MusicWin::shared().audioSettingsChanged(false);
-    applyMeetingState(app, MeetingMonitor::shared().state());
+    applyMeetingState(app);
     // `--beat-log <文件>`：每 5 秒记一行锁拍统计
     const std::vector<std::wstring> args = commandLineArgs();
     auto it = std::find(args.begin(), args.end(), L"--beat-log");
@@ -1603,7 +1614,7 @@ void kickExplorerSelectionFromMenu(AppState& app) {
 // MARK: 每一圈
 
 /// 主循环每一圈调（菜单、对话框的模态循环里经 WM_TIMER 也调），小猫藏起来时照样调：
-/// 后台线程交回来的事、番茄钟每秒一次、开会每 1.5 秒一次（Swift 里它们各有各的 Timer，藏起来照样走）
+/// 后台线程交回来的事、番茄钟每秒一次（Swift 里它们各有各的 Timer，藏起来照样走）
 void workHeartbeat(AppState& app) {
     if (!app.focus || !app.fileKick) return;
     MainThreadQueue::shared().drain();
@@ -1617,10 +1628,6 @@ void workHeartbeat(AppState& app) {
     if (now >= app.nextFocusTick) {
         app.nextFocusTick = now + 1.0;
         app.focus->tickIfRunning();
-    }
-    if (now >= app.nextMeetingPoll) {
-        app.nextMeetingPoll = now + MeetingMonitor::pollInterval;
-        MeetingMonitor::shared().poll();
     }
     // 藏起来时每帧的循环停了：听歌检测照样往前走（显示时由 tickAndRender 的 MusicWin::frame(physics) 推）
     if (!app.isVisible) MusicWin::shared().frame();
@@ -1813,8 +1820,8 @@ void runMeetingDemo(AppState& app) {
         const PhysicalKey key = keys[i % 5];
         runAfter(app, 9 + i * 0.08, [&app, key] { app.physics->triggerKeyDown(key); });
     }
-    // 恢复时读最新状态：演示期间可能真的开了会
-    runAfter(app, 15, [&app] { applyMeetingState(app, MeetingMonitor::shared().state()); });
+    // 恢复成会议模式现在的开关：演示期间你可能手动开了
+    runAfter(app, 15, [&app] { applyMeetingState(app); });
 }
 
 /// 设置里的各个「演示 / 预览」按钮（macOS 的 runDemo）
@@ -1933,6 +1940,8 @@ public:
     void visitSettingsChanged() override { applyVisitSettings(app_); }
     void setVisitDoor(VisitDoorMode door) override { ::setVisitDoor(app_, door); }
     void setFocusMode(bool on) override { ::setFocusMode(app_, on); }
+    bool meetingOn() const override { return app_.meetingOn; }
+    void setMeetingOn(bool on) override { ::setMeetingOn(app_, on); }
     std::vector<VisitPeerSummary> visitPeers() const override {
         std::vector<VisitPeerSummary> out;
         if (!app_.visits) return out;
@@ -2012,6 +2021,7 @@ void showContextMenu(AppState& app, POINT screenPt) {
         AppendMenuW(menu, MF_STRING, CMD_FEED, feedTitle.c_str());
     }
     AppendMenuW(menu, MF_STRING | (CatSettings::shared().focusMode ? MF_CHECKED : 0), CMD_FOCUS_MODE, L"🎯 专注模式");
+    AppendMenuW(menu, MF_STRING | (app.meetingOn ? MF_CHECKED : 0), CMD_MEETING_MODE, L"🎧 会议模式");
     appendFocusMenu(app, menu, workMenu);
     // macOS 的「小猫踢飞文件（移到废纸篓）…」；「发送到」里的快捷方式在「设置 → 通用 → Windows」
     workMenu.add(menu, "👟 小猫踢飞选中的文件（移到回收站）", !app.fileKick->isBusy(),
@@ -2069,6 +2079,7 @@ void showContextMenu(AppState& app, POINT screenPt) {
         case CMD_TOGGLE_VISIBLE: setPetVisible(app, !app.isVisible); break;
         case CMD_FEED: feedCat(app); break;
         case CMD_FOCUS_MODE: setFocusMode(app, !CatSettings::shared().focusMode); break;
+        case CMD_MEETING_MODE: setMeetingOn(app, !app.meetingOn); break;
         case CMD_SETTINGS: openSettings(app); break;
         case CMD_RESET_POS:
             app.settings.loadFromRegistry();
@@ -2788,9 +2799,9 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     app.roamShell.connectCompanions(*app.focus, *app.fileKick);
     setupFocus(app);
     setupFileKick(app, relay.pendingKickFiles);
-    // 麦克风 / 摄像头占用 → 耳麦、嘘、洗脸（读隐私设置的记录，不碰设备）
-    MeetingProbeWin::install();
-    MeetingMonitor::shared().onChange = [&app](const MeetingState& state) { applyMeetingState(app, state); };
+    // 会议模式在 Windows 上是手动开关（菜单、设置里），不再看麦克风 / 摄像头有没有人在用。
+    // 「开会时戴耳麦」的总开关不再露出来：手动开了会议模式就是要这些反应，旧偏好关着的也打开
+    if (!CatSettings::shared().meetingMode) CatSettings::shared().setMeetingMode(true);
     // 第五期：听歌检测 → 戴耳机 / 歌名气泡 / 频谱 / 跟着鼓点跳（探测、采集都在后台线程，结果每帧在 UI 线程上取）
     MusicWin::shared().start();
     rebindPhysics(app);
@@ -2876,7 +2887,6 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     // 先停会从别的线程 / 别的进程打进来的：音乐的探测和采集线程、中继窗口、开会轮询；再写「已退出」的状态文件
     MusicWin::shared().stop();
     RelayReceiver::shared().destroy();
-    MeetingMonitor::shared().onChange = nullptr;
     app.focus->stopTicking();
     // 踢文件移进回收站的后台线程还没做完：等它交回来（最多 1.5 秒），图标（GDI+ 位图）在下面跟着 FileKickCompanion 一起放掉
     for (const double until = nowSeconds() + 1.5; app.fileKick->isBusy() && nowSeconds() < until;) {

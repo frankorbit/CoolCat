@@ -20,7 +20,6 @@
 #include "../core/AgentControl.hpp"
 #include "../core/BeatCalibration.hpp"
 #include "../core/ClaudeBridge.hpp"
-#include "../core/MeetingMonitor.hpp"
 #include "FileKickWin.hpp"
 #include "MusicWin.hpp"
 #include "SettingsCatArt.hpp"
@@ -97,6 +96,9 @@ public:
     virtual void visitSettingsChanged() = 0;
     virtual void setVisitDoor(VisitDoorMode door) = 0;
     virtual void setFocusMode(bool on) = 0;
+    /// 会议模式（Windows 手动开关，不自动检测麦克风）
+    virtual bool meetingOn() const = 0;
+    virtual void setMeetingOn(bool on) = 0;
     virtual std::vector<VisitPeerSummary> visitPeers() const = 0;
     /// 局域网出了什么问题；nullopt = 正常
     virtual std::optional<std::string> visitProblem() const = 0;
@@ -1218,24 +1220,17 @@ inline PageSpec lifePage(SettingsContext& ctx) {
     return page;
 }
 
-/// SettingsStatus.meeting
-inline std::string meetingStatus() {
-    const MeetingState& state = MeetingMonitor::shared().state();
-    std::string text;
-    if (state.micActive) text += "🎙 " + state.micApp.value_or("麦克风") + " 在用";
-    if (state.cameraActive) text += std::string(text.empty() ? "" : " · ") + "📷 摄像头开着";
-    return text.empty() ? "当前没有在开会" : text;
-}
-
+/// macOS 是看麦克风 / 摄像头有没有人在用自动进会议模式；Windows 改成你手动开关（菜单里也有「🎧 会议模式」）
 inline PageSpec meetingPage(SettingsContext& ctx) {
     const CatSettings& settings = CatSettings::shared();
+    SettingsHost& host = ctx.host;
     PageSpec page;
     page.title = paneTitle(SettingsPane::meeting);
     Section meeting = section("开会时");
-    meeting.rows.push_back(infoRow("now", "当前", meetingStatus()));
-    meeting.rows.push_back(toggleRow("meetingMode", "开麦戴耳麦、开摄像头先洗脸", "", settings.meetingMode,
-                                     [](bool on) { CatSettings::shared().setMeetingMode(on); }));
-    meeting.rows.push_back(toggleRow("shush", "开麦时打字太猛提醒「嘘」🤫", "", settings.keyboardNoiseReminder,
+    meeting.rows.push_back(toggleRow("meetingOn", "会议模式",
+                                     "开着时小猫戴上耳麦安静陪你，打字太猛提醒「嘘」，同事的猫来串门会知道你在开会；开完会记得关掉",
+                                     host.meetingOn(), [&host](bool on) { host.setMeetingOn(on); }));
+    meeting.rows.push_back(toggleRow("shush", "会议模式下打字太猛提醒「嘘」🤫", "", settings.keyboardNoiseReminder,
                                      [](bool on) { CatSettings::shared().setKeyboardNoiseReminder(on); }));
     page.sections.push_back(std::move(meeting));
     Section demo;

@@ -79,7 +79,7 @@ tests/windows-core/
 
 ### 第四期：陪你干活
 
-`ClaudeBridge` / `AgentControl`（Claude Code、Codex 的 hook 和状态气泡、举牌）、`FocusTimer` / `FocusCompanion`（番茄钟、专注模式）、`MeetingMonitor`（Teams / Zoom / 腾讯会议在开会时安静）、`FileKick`（资源管理器里选中的文件踢进回收站）。
+`ClaudeBridge` / `AgentControl`（Claude Code、Codex 的 hook 和状态气泡、举牌）、`FocusTimer` / `FocusCompanion`（番茄钟、专注模式）、会议模式（macOS 看麦克风 / 摄像头自动进；Windows 改成菜单和设置里手动开关，不检测麦克风）、`FileKick`（资源管理器里选中的文件踢进回收站）。
 
 ### 第五期：音乐
 
@@ -114,6 +114,6 @@ tests/windows-core/
 2. 满屏漫游：跳上窗口顶、爬窗框、追鼠标、推东西下桌、12 月的积雪，多屏。
 3. 串门：和一台 Mac 互相看到（防火墙选专用网络）、两个方向串门、关门敲门、带话三种样式 + 附图、回话、拴绳、打架、小本本。可以先用 `tests/windows-visit-net/` 的命令行工具单独验网络。
 4. 编程助手：在设置里连接 Claude Code，确认状态气泡、等你批准时举牌、回车 / 1 / 2 / Esc 算回应。
-5. 番茄钟、开会（Teams / Zoom / 腾讯会议开麦）时安静、踢资源管理器里选中的文件和「发送到」、Esc 撤回。
+5. 番茄钟、手动开关会议模式（戴耳麦、打字太猛提醒嘘、同事来串门说在开会）、踢资源管理器里选中的文件和「发送到」、Esc 撤回。
 6. 听歌：网易云 / QQ 音乐 / Spotify 的歌名气泡、频谱、跟着鼓点跳。
 7. 设置窗口：键盘操作、缩放、导入自定义猫。
