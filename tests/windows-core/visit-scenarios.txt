@@ -1,0 +1,35 @@
+# 串门带话三种窗口的像素对比场景：Swift 的真视图（VisitBubbleWindow 内容视图 / VisitNoteView / VisitUrgentView）
+# 离屏画一遍，C++ 的 VisitBubbleArt / VisitNoteArt / VisitUrgentArt 画一遍，逐像素比。
+# 一行一个：名字 + 若干 key=value。字里的 _ 当空格、| 当换行。
+# kind=bubble：header text reply（0/1）dismiss（0/1）replyTitle style（sealed）progress（拆信封进度 0…1）image（0/1）
+# kind=note：sender text reply（默认 1）image（0/1），按 1440×900 的屏幕
+# kind=urgent：sender text reply（默认 1）age（出现后几秒），按 1440×900 的屏幕
+# 都可以加 hover=x,y：在视图坐标（y 向下）这一点上发一次鼠标移动
+# allow=N：这个场景最多允许 N 个像素超出容差（有文字的场景用：两边画字的栅格化不同）
+bubble-closed kind=bubble header=「阿橘」带话 text=中午一起吃饭吗？ reply=1 dismiss=1 progress=0
+bubble-flap kind=bubble header=「阿橘」带话 text=中午一起吃饭吗？ reply=1 dismiss=1 progress=0.2
+bubble-half kind=bubble header=「阿橘」带话 text=中午一起吃饭吗？ reply=1 dismiss=1 progress=0.5
+bubble-open kind=bubble header=「阿橘」带话 text=中午一起吃饭吗？ reply=1 dismiss=1 progress=1
+bubble-plain kind=bubble text=喵～今天也要加油哦 progress=1
+bubble-reply-only kind=bubble text=Lunch_together_today? reply=1 progress=1
+bubble-long kind=bubble header=「阿橘」带话 text=中午一起吃饭吗？楼下新开了家面馆，听说牛肉面特别好吃，去晚了要排队！ reply=1 dismiss=1 progress=1
+bubble-trip kind=bubble header=😋_从「阿橘」家回来了 text=吃了两条小鱼干|和阿橘玩了捉迷藏|顺路踩了一脚雪 dismiss=1 progress=1
+bubble-knock kind=bubble header=💌_「阿橘」叼着信在敲门 text=给你带了一封带话（还附了一张图），开门就能看 reply=1 dismiss=1 replyTitle=开门看信 progress=1
+bubble-image kind=bubble header=「阿橘」带话 text=看我拍的晚霞 reply=1 dismiss=1 image=1 progress=1
+bubble-hover-reply kind=bubble header=「阿橘」带话 text=看我拍的晚霞 reply=1 dismiss=1 image=1 progress=1 hover=206,223
+bubble-hover-dismiss kind=bubble header=「阿橘」带话 text=看我拍的晚霞 reply=1 dismiss=1 image=1 progress=1 hover=224,36
+bubble-hover-image kind=bubble header=「阿橘」带话 text=看我拍的晚霞 reply=1 dismiss=1 image=1 progress=1 hover=126,139
+bubble-sealed kind=bubble style=sealed header=封好回信，正在送回去 text=好呀，十二点楼下见
+bubble-sealed-plain kind=bubble style=sealed text=好
+note-text kind=note sender=阿橘 text=中午一起吃饭吗？楼下新开了家面馆
+note-short kind=note sender=阿橘 text=在吗？ reply=0
+note-long kind=note sender=阿橘 text=下午三点的评审挪到四点半了，会议室也换成了三楼的大会议室，记得带上电脑
+note-image kind=note sender=阿橘 text=看我拍的晚霞 image=1
+urgent-early kind=urgent sender=阿橘 text=紧急！楼下咖啡店买一送一最后五分钟，速来！ age=0.5
+urgent-mid kind=urgent sender=阿橘 text=紧急！楼下咖啡店买一送一最后五分钟，速来！ age=1.05
+# 14 个气泡每个都有 emoji 徽章：AppKit 画 emoji 位图字形比 CoreText 直接画的大一点点（边上差一像素），全图约 3500 个像素超差
+urgent-full kind=urgent sender=阿橘 text=紧急！楼下咖啡店买一送一最后五分钟，速来！ age=3 allow=4500
+urgent-hover-ack kind=urgent sender=阿橘 text=紧急！楼下咖啡店买一送一最后五分钟，速来！ age=3 hover=782,787 allow=4500
+urgent-hover-reply kind=urgent sender=阿橘 text=紧急！楼下咖啡店买一送一最后五分钟，速来！ age=3 hover=631,787 allow=4500
+urgent-hover-dismiss kind=urgent sender=阿橘 text=紧急！楼下咖啡店买一送一最后五分钟，速来！ age=3 hover=407,158 allow=4500
+urgent-noreply kind=urgent sender=阿橘 text=服务器挂了 reply=0 age=4

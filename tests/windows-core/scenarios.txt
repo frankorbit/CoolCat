@@ -1,0 +1,40 @@
+# 桌面猫像素对比的场景：Swift 渲染器和 C++ 渲染器各画一遍，逐像素比。
+# 一行一个：名字 + 若干 key=value。没写的保持 CatPhysics() 刚建好时的样子。
+# 设置：coat eye keyboard accessory pet（内置品种 id）legends（键帽字 0/1）
+# 弹簧（写 .value）：headYaw headPitch headTilt bodyTilt bodySquash headOffsetY bodyShiftX earFold earTwitch
+#   hindFootActive headphonesOn huntIntensity pupilScale mouthOpen nightCap crownPop boomMic mousePressLeft
+#   mousePressRight spectrumVisibility
+# 二维弹簧：eyeGazeX eyeGazeY leftPawX leftPawY rightPawX rightPawY hindFootX hindFootY mouseOffsetX mouseOffsetY
+# 数值：time tailPhase petHeadIntensity petBodyIntensity sleepiness
+# 开关（0/1）：leftPawOnMouse leftPawTyping rightPawTyping
+# allow=N：只给 C++ 那边看，这个场景最多允许 N 个像素超出容差（有文字的场景用：两边画字的栅格化不同）
+black-idle coat=classicBlack eye=neonChartreuse
+black-turn-left coat=classicBlack eye=warmAmber headYaw=-1 headPitch=-0.65 headTilt=-0.13
+black-turn-right coat=classicBlack eye=iceCyan headYaw=1 headPitch=0.65 headTilt=0.13 earFold=0.6
+black-typing coat=classicBlack eye=neonChartreuse leftPawX=78 leftPawY=252 leftPawOnMouse=1 rightPawX=240 rightPawY=268 rightPawTyping=1 hindFootActive=1 hindFootX=164 hindFootY=270 bodyTilt=0.12 bodySquash=0.9 tailPhase=2
+black-hunt coat=classicBlack eye=neonChartreuse huntIntensity=1 pupilScale=1.12 eyeGazeX=0.7 eyeGazeY=-0.4
+black-petted coat=classicBlack eye=neonChartreuse petHeadIntensity=0.8 earFold=0.6
+black-sleepy coat=classicBlack eye=neonChartreuse sleepiness=1 earFold=0.25
+black-headphones coat=classicBlack eye=neonChartreuse headphonesOn=1 headTilt=0.1 mouthOpen=0.4
+black-nightcap coat=classicBlack eye=neonChartreuse nightCap=1 bodySquash=0.9 hindFootActive=1
+black-legends coat=classicBlack eye=neonChartreuse keyboard=classicMilk legends=1 allow=300
+siamese-idle coat=siamese eye=siameseBlue
+siamese-turn coat=siamese eye=siameseBlue headYaw=-0.8 headPitch=-0.3 headTilt=-0.08 petBodyIntensity=0.8
+shorthair-idle coat=shorthair eye=referenceHazel
+shorthair-turn coat=shorthair eye=softAmber headYaw=0.7 headPitch=0.5 earFold=0.6
+orange-idle coat=orangeWhite eye=warmAmber
+orange-typing coat=orangeWhite eye=warmAmber leftPawX=78 leftPawY=252 leftPawOnMouse=1 rightPawX=240 rightPawY=262 rightPawTyping=1 headYaw=-1 headPitch=1 headTilt=-0.18
+acc-bell coat=classicBlack eye=neonChartreuse accessory=bell headYaw=-0.8 headPitch=-0.3
+acc-scarf coat=shorthair eye=referenceHazel accessory=scarf headYaw=0.7 headPitch=0.5
+acc-bow coat=orangeWhite eye=warmAmber accessory=bow headphonesOn=1
+acc-shades coat=siamese eye=siameseBlue accessory=shades nightCap=1
+pet-orange-tabby pet=orange-tabby
+pet-dragon-li pet=dragon-li headYaw=0.5
+pet-tuxedo pet=tuxedo
+pet-calico pet=calico headYaw=-0.6 headTilt=-0.1
+pet-british-blue pet=british-blue
+pet-scottish-fold pet=scottish-fold headPitch=0.4
+pet-ragdoll pet=ragdoll
+pet-white pet=white
+pet-golden pet=golden huntIntensity=1
+pet-devon-rex pet=devon-rex headYaw=0.8 earFold=0.3

@@ -1,0 +1,50 @@
+# 满屏溜达的侧身小猫：Swift 的 CatRenderer.drawWalker 和 C++ 的 CatRenderer::drawWalker 各画一遍（190×190 点，2 倍像素），逐像素比。
+# 一行一个：名字 + 若干 key=value。没写的保持 WalkerPose 的默认值（站着、朝右、不眨眼）。
+# 设置：coat eye accessory pet（内置品种 id）
+# 姿势：pose（RoamPose 的 case 名）peekEdge（left/right/bottom）trinket（Trinket 的 case 名）
+#   injuries（FightInjury 原始值，逗号隔开）sign（牌子上的字：行用 | 隔开，_ 当空格）
+# 数值：phase facing air time peekReveal sink curl shake pawSnow tap kickTime kickAngle petting
+# 可选数值（不写 = nil）：runBlend moveBlend crouchProgress landProgress turnScale focusLeft feedAge musicBeat
+# 开关（0/1）：blink asleep hunting santaHat skidding musicNotes headphones
+# allow=N：只给 C++ 那边看，这个场景最多允许 N 个像素超出容差（有文字的场景用：两边画字的栅格化不同）
+stand-right pose=stand time=0.4
+stand-left-shorthair pose=stand facing=-1 time=1.1 coat=shorthair eye=referenceHazel accessory=bell
+walk-right pose=walk phase=0.8 time=0.5 moveBlend=1
+walk-left-orange pose=walk facing=-1 phase=2.4 time=0.2 coat=orangeWhite eye=warmAmber accessory=scarf
+walk-turning pose=walk phase=1.9 time=0.8 turnScale=-0.2 coat=shorthair eye=softAmber
+run-right pose=run phase=1.3 time=0.7 runBlend=1 moveBlend=1
+run-left-siamese pose=run facing=-1 phase=4.0 time=1.6 coat=siamese eye=siameseBlue runBlend=0.8 accessory=bell
+sit-right-bell pose=sit time=0.3 coat=shorthair eye=referenceHazel accessory=bell
+sit-turning-calico pose=sit turnScale=0.3 time=2.0 pet=calico
+sit-feed-music pose=sit time=0.6 feedAge=1.4 musicBeat=0.7 coat=orangeWhite eye=warmAmber
+curl-asleep-scarf pose=curl curl=1 asleep=1 time=0.9 coat=orangeWhite eye=warmAmber accessory=scarf
+# allow：远侧耳朵是「混过一次的色」再和黑混一次（HexColor.mix 叠两层）。Swift 的 HexColor.mix 先把颜色转到 deviceRGB
+# 再按 calibrated 用，每混一次都提亮一点；C++ 的 HexColor::mix 直接线性插值，叠两层后中间调差到 25~29/255
+curl-half-left-tomato pose=curl curl=0.4 facing=-1 focusLeft=0.6 time=0.5 pet=ragdoll
+air-siamese pose=air air=0.6 time=0.3 coat=siamese eye=siameseBlue
+crouch-british pose=crouch crouchProgress=0.7 time=0.4 pet=british-blue
+land-skid-golden pose=land landProgress=0.5 skidding=1 time=0.6 pet=golden
+climb-right pose=climb phase=1.0 facing=1 time=0.2
+climb-left-shorthair pose=climb phase=2.2 facing=-1 time=0.9 coat=shorthair eye=referenceHazel
+peek-bottom-tuxedo pose=peek peekEdge=bottom peekReveal=0.8 time=1.3 pet=tuxedo accessory=shades
+peek-right-santa pose=peek peekEdge=right peekReveal=1 time=0.7 coat=orangeWhite eye=warmAmber accessory=bow santaHat=1
+peek-left-blink pose=peek peekEdge=left peekReveal=0.6 time=2.1 blink=1 pet=white
+kick-windup pose=kick kickTime=0.6 kickAngle=0.7 time=0.3
+kick-strike-left pose=kick kickTime=0.79 kickAngle=0.9 facing=-1 time=0.5 coat=shorthair eye=referenceHazel
+carry-pen-walk pose=walk trinket=pen phase=1.5 time=0.6 moveBlend=1
+carry-letter-left pose=stand trinket=letter facing=-1 time=0.2 pet=dragon-li
+carry-cap-run pose=run trinket=bottleCap phase=3.1 runBlend=0.6 time=1.4 pet=orange-tabby
+injured-stand pose=stand injuries=bump,blackEye,limp,bodyWound time=0.5 coat=shorthair eye=referenceHazel
+injured-walk-left pose=walk injuries=swollenFace,tornEar,headBandage,limp phase=1.2 facing=-1 time=0.3 coat=orangeWhite eye=warmAmber
+# allow：同上，远侧耳朵的粉色内耳（HexColor.mix 叠两层）
+stalk-devon pose=stalk hunting=1 phase=0.5 time=0.4 pet=devon-rex
+wiggle-fold pose=wiggle time=0.33 pet=scottish-fold accessory=bow
+body-shake-bell pose=bodyShake shake=0.5 time=0.2 accessory=bell coat=shorthair eye=referenceHazel
+paw-shake-snow pose=pawShake shake=0.4 pawSnow=0.8 time=0.15 santaHat=1
+knock-tap-yarn pose=knockTap tap=0.45 time=0.3 trinket=hairTie coat=orangeWhite eye=warmAmber
+stand-pet-headphones pose=stand petting=0.8 headphones=1 time=0.4 coat=siamese eye=siameseBlue
+stand-sink pose=stand sink=0.4 time=0.6 trinket=paperBall
+# allow：牌子上的字（两边画字的栅格化不同）；牌子高度按字高算，NSAttributedString.size() 的高度是取整过的，
+# 测试画布的 measureText 没取整，牌子整体低 1 个点；外加阴影是模拟的
+sign-two-lines pose=sign sign=等你批准|Claude_Code_要跑命令 time=0.5 allow=1300
+sit-left-music pose=sit facing=-1 musicBeat=1.2 musicNotes=1 time=0.4 coat=shorthair eye=referenceHazel
