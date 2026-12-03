@@ -1,12 +1,10 @@
 name: Build CoolCat (macOS, Windows & Linux/UOS)
 
 on:
-  # 不再在推 v* tag 时自动发 release：CoolCat 的 release 在本地用 Developer ID 签名、公证后手动发
-  # （scripts/package-macos.sh → gh release create），版本号从 1.0.0 重新开始，不沿用上游项目的
-  push:
-    branches: [ main ]
-  pull_request:
-    branches: [ main ]
+  # 只在打包发版时手动跑（gh workflow run build.yml --ref main，或 Actions 页面点 Run workflow）：
+  # 推 main、开 PR 都不跑，省得每次提交都跑一遍、攒一堆失败记录和产物。
+  # release 在本地用 Developer ID 签名、公证后手动发（scripts/package-macos.sh → gh release create），
+  # Windows 的 CoolCat.exe 从这次运行的 CoolCat-Windows-x64 产物里取
   workflow_dispatch:
 
 permissions:
@@ -35,6 +33,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: CoolCat-Windows-x64
+          # 发完版就用不着了：7 天后自动删
+          retention-days: 7
           path: windows/CoolCat.exe
 
   build-macos:
@@ -89,6 +89,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: CoolCat-macOS-universal
+          # 发完版就用不着了：7 天后自动删
+          retention-days: 7
           path: CoolCat-macOS-universal.zip
 
   build-linux:
@@ -140,6 +142,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: CoolCat-Linux-${{ matrix.arch }}
+          # 发完版就用不着了：7 天后自动删
+          retention-days: 7
           path: |
             linux/CoolCat-Linux-${{ matrix.arch }}.deb
             linux/CoolCat-Linux-${{ matrix.tar_arch }}.tar.gz
