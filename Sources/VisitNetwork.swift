@@ -5,60 +5,152 @@ import Network
 
 /// 和一位同事之间的一条连接：一行一条 JSON 消息。回调都在主线程
 final class VisitLink {
-    let connection: NWConnection
+    private let connection: NWConnection?
     var onMessage: ((VisitMessage) -> Void)?
     /// 断了（对方关了 App、网络断了、我们自己关的）：只回调一次
     var onClose: (() -> Void)?
     /// 连上过：去串门时没连上就断了，说明对方的电脑连不进去（防火墙、网络挡住了）
     private(set) var didConnect = false
+    private var relay: ((Data?, Bool) -> Void)?
     private var buffer = Data()
     private var closed = false
+    private var started = false
+    private var onReady: (() -> Void)?
+    private var routedLink: VisitLink?
+    private var fallbackFactory: (() -> VisitLink?)?
+    private var fallbackTimer: DispatchWorkItem?
+    private var pendingMessages: [(VisitMessage, Bool)] = []
+
+    /// Only retry before TCP becomes ready; never replay a visit already delivered to a host.
+    init(primary: VisitLink, fallback: @escaping () -> VisitLink?) {
+        connection = nil
+        routedLink = primary
+        fallbackFactory = fallback
+    }
+
+    private func startRoute(_ link: VisitLink) {
+        routedLink = link
+        link.onReady = { [weak self, weak link] in
+            guard let self, let link, !self.closed, self.routedLink === link else { return }
+            self.markConnected()
+            self.fallbackFactory = nil
+            self.fallbackTimer?.cancel(); self.fallbackTimer = nil
+            let pending = self.pendingMessages
+            self.pendingMessages.removeAll()
+            for (message, closing) in pending where !self.closed { link.send(message, thenClose: closing) }
+        }
+        link.onMessage = { [weak self, weak link] message in
+            guard let self, let link, !self.closed, self.routedLink === link else { return }
+            self.onMessage?(message)
+        }
+        link.onClose = { [weak self, weak link] in
+            guard let self, let link, !self.closed, self.routedLink === link else { return }
+            self.fallbackTimer?.cancel(); self.fallbackTimer = nil
+            let fallback = self.fallbackFactory
+            self.fallbackFactory = nil
+            if !self.didConnect, let next = fallback?() {
+                link.onReady = nil; link.onMessage = nil; link.onClose = nil
+                self.startRoute(next)
+            } else { self.finish() }
+        }
+        if fallbackFactory != nil {
+            let timer = DispatchWorkItem { [weak self, weak link] in
+                guard let self, let link, !self.closed, !self.didConnect, self.routedLink === link else { return }
+                link.close()
+            }
+            fallbackTimer = timer
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: timer)
+        }
+        if link.didConnect { link.onReady?() } else { link.start() }
+    }
+
+    private func markConnected() {
+        guard !closed, !didConnect else { return }
+        didConnect = true
+        onReady?()
+    }
 
     init(connection: NWConnection) {
         self.connection = connection
     }
 
+    init(relay: @escaping (Data?, Bool) -> Void) {
+        connection = nil
+        self.relay = relay
+    }
+
+    func receiveRelay(_ data: Data, closing: Bool = false) {
+        guard !closed, data.count <= 512 * 1024 else { return }
+        if closing { relay = nil }
+        if let message = try? JSONDecoder().decode(VisitMessage.self, from: data) { onMessage?(message) }
+        if closing { finish() }
+    }
+
+    func endRelay() { finish() }
+
     func start() {
+        guard !started, !closed else { return }
+        started = true
+        if let routedLink { startRoute(routedLink); return }
+        guard let connection else { markConnected(); return }
         connection.stateUpdateHandler = { [weak self] state in
+            // NWConnection is started on .main: handle readiness before writing or retrying.
+            guard let self, !self.closed else { return }
             switch state {
-            case .ready:
-                DispatchQueue.main.async { self?.didConnect = true }
-            // 连不上（对方拒绝、没路可走）：Network 会停在 waiting 等网络变了再重试，串门不等
-            case .waiting:
-                DispatchQueue.main.async { self?.close() }
-            case .failed, .cancelled:
-                DispatchQueue.main.async { self?.finish() }
-            default:
-                break
+            case .ready: self.markConnected()
+            case .waiting: self.close()
+            case .failed, .cancelled: self.finish()
+            default: break
             }
         }
         connection.start(queue: .main)
         receive()
     }
 
-    func send(_ message: VisitMessage) {
-        guard !closed, let data = message.encodedLine() else { return }
-        connection.send(content: data, completion: .contentProcessed { _ in })
-    }
+    func send(_ message: VisitMessage) { send(message, thenClose: false) }
 
-    /// 发完最后一条再关（比如 bye、recall）
+    /// 最后一条消息与关闭标记一起转发，避免带话或告别丢失。
     func send(_ message: VisitMessage, thenClose: Bool) {
-        guard !closed, let data = message.encodedLine() else { return }
-        connection.send(content: data, completion: .contentProcessed { [weak self] _ in
-            guard thenClose else { return }
-            DispatchQueue.main.async { self?.close() }
-        })
+        guard !closed else { return }
+        if let routedLink {
+            if didConnect { routedLink.send(message, thenClose: thenClose) }
+            else if pendingMessages.count < 8 { pendingMessages.append((message, thenClose)) }
+            else { close() }
+            return
+        }
+        guard let data = message.encodedLine() else { return }
+        if let relay {
+            relay(data, thenClose)
+            if thenClose { finish() }
+        } else {
+            connection?.send(content: data, completion: .contentProcessed { [weak self] _ in
+                guard thenClose else { return }
+                DispatchQueue.main.async { self?.close() }
+            })
+        }
     }
 
     func close() {
         guard !closed else { return }
-        connection.cancel()
+        fallbackFactory = nil
+        fallbackTimer?.cancel(); fallbackTimer = nil
+        routedLink?.onClose = nil
+        routedLink?.close()
+        relay?(nil, true)
+        connection?.cancel()
         finish()
     }
 
     private func finish() {
         guard !closed else { return }
         closed = true
+        fallbackFactory = nil
+        fallbackTimer?.cancel(); fallbackTimer = nil
+        pendingMessages.removeAll()
+        routedLink?.onReady = nil; routedLink?.onMessage = nil; routedLink?.onClose = nil
+        routedLink = nil
+        onReady = nil
+        relay = nil
         onMessage = nil
         let handler = onClose
         onClose = nil
@@ -66,7 +158,7 @@ final class VisitLink {
     }
 
     private func receive() {
-        connection.receive(minimumIncompleteLength: 1,
+        connection?.receive(minimumIncompleteLength: 1,
                            maximumLength: 16 * 1024) { [weak self] data, _, isComplete, error in
             DispatchQueue.main.async {
                 guard let self, !self.closed else { return }
@@ -95,8 +187,9 @@ final class VisitNetwork {
         let id: String
         /// 对方小猫顶在头上的名字
         var name: String
-        let endpoint: NWEndpoint
+        let endpoint: NWEndpoint?
         /// 对方的串门协议版本（第 1 版的登记里没写，当 1）
+        var cloudUserID: Int? = nil
         var version: Int = 1
         /// 对方的门：开着直接去；关门要先敲门（对方够新才等得了敲门）；不合群不能去
         var door: VisitDoorMode = .open
@@ -123,6 +216,37 @@ final class VisitNetwork {
     }
     /// 这次启动的编号：认出自己，不去串自己的门
     let myID = String(UUID().uuidString.prefix(8))
+    private let cloud: CloudVisitClient
+    private var localPeers: [Peer] = []
+    private var enabled = false
+    init(cloud: CloudVisitClient = .shared) {
+        self.cloud = cloud
+        cloud.onPeersChanged = { [weak self] in self?.publishPeers() }
+        cloud.onIncoming = { [weak self] link in
+            guard let self, self.enabled, let handler = self.onIncoming else { link.close(); return }
+            handler(link)
+        }
+    }
+    private func publishPeers() {
+        var all = enabled ? localPeers : []
+        if enabled && cloud.connected {
+            for friend in cloud.friends where friend.online && friend.status == "accepted" {
+                if let index = all.firstIndex(where: { $0.id == friend.peer_id }) {
+                    // Preserve both routes for the same device; LAN remains first choice.
+                    all[index].cloudUserID = friend.id
+                    continue
+                }
+                let cleanName = CatProfile.cleanName(friend.name)
+                all.append(Peer(id: friend.peer_id, name: cleanName.isEmpty ? friend.nickname : cleanName,
+                                endpoint: nil, cloudUserID: friend.id, version: friend.version,
+                                door: VisitDoorMode(rawValue: friend.door) ?? .closed))
+            }
+        }
+        all.sort { $0.name == $1.name ? $0.id < $1.id : $0.name < $1.name }
+        guard all != peers else { return }
+        peers = all
+        onPeersChanged?(peers)
+    }
     private var listener: NWListener?
     private var browser: NWBrowser?
     private var advertisedName = ""
@@ -130,9 +254,11 @@ final class VisitNetwork {
     /// 门变了以后补登记的定时（再变一次就重排）
     private var reannounceWork: [DispatchWorkItem] = []
 
-    var isRunning: Bool { listener != nil }
+    var isRunning: Bool { enabled }
 
     func start(name: String, door: VisitDoorMode) {
+        enabled = true
+        cloud.configure(enabled: true, peerID: myID, name: name, door: door)
         guard listener == nil else {
             updateAdvertisement(name: name, door: door)
             return
@@ -176,6 +302,9 @@ final class VisitNetwork {
     }
 
     func stop() {
+        enabled = false
+        cloud.configure(enabled: false, peerID: myID, name: advertisedName, door: advertisedDoor)
+        localPeers = []
         cancelReannounce()
         listener?.cancel()
         listener = nil
@@ -223,6 +352,7 @@ final class VisitNetwork {
 
     /// 改了名字或门的模式：重新登记一下，同事那边的菜单里马上生效
     func updateAdvertisement(name: String, door: VisitDoorMode) {
+        cloud.configure(enabled: enabled, peerID: myID, name: name, door: door)
         guard let listener, name != advertisedName || door != advertisedDoor else { return }
         let doorChanged = door != advertisedDoor
         advertisedName = name
@@ -249,11 +379,32 @@ final class VisitNetwork {
         reannounceWork = []
     }
 
-    /// 连到一位同事（去串门）
+    /// LAN traffic must stay direct even when a system HTTP/SOCKS proxy is enabled.
+    static func localParameters() -> NWParameters {
+        let parameters = NWParameters.tcp
+        parameters.preferNoProxies = true
+        return parameters
+    }
+
+    /// Prefer the discovered LAN endpoint. Only an accepted, currently online friend can use the relay fallback.
     func connect(to peer: Peer) -> VisitLink {
-        let link = VisitLink(connection: NWConnection(to: peer.endpoint, using: .tcp))
-        link.start()
-        return link
+        if let endpoint = peer.endpoint {
+            let direct = VisitLink(connection: NWConnection(to: endpoint, using: Self.localParameters()))
+            let link: VisitLink
+            if peer.cloudUserID != nil {
+                link = VisitLink(primary: direct, fallback: { [weak self] in
+                    guard let self, self.enabled, self.cloud.connected,
+                          let friend = self.cloud.friends.first(where: {
+                              $0.id == peer.cloudUserID && $0.peer_id == peer.id && $0.status == "accepted" && $0.online
+                          }) else { return nil }
+                    return self.cloud.connect(to: friend.id)
+                })
+            } else { link = direct }
+            link.start()
+            return link
+        }
+        if let user = peer.cloudUserID { return cloud.connect(to: user) }
+        preconditionFailure("Missing visit endpoint")
     }
 
     private func makeService(name: String, door: VisitDoorMode) -> NWListener.Service {
@@ -291,8 +442,7 @@ final class VisitNetwork {
                               version: version, door: door))
         }
         found.sort { $0.name < $1.name }
-        guard found != peers else { return }
-        peers = found
-        onPeersChanged?(peers)
+        localPeers = found
+        publishPeers()
     }
 }

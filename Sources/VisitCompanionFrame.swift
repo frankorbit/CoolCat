@@ -52,6 +52,7 @@ extension VisitCompanion {
                       coop: VisitCoopContext = VisitCoopContext(),
                       onGreet: (CatProfile, String?) -> Void) {
         // 打架：凑近了掷一掷打不打、点了「打一架」就开打；打着的推下一幕
+        updateRoyalPresence(now: CACurrentMediaTime())
         updateFight(host: host, home: home, now: CACurrentMediaTime())
         var left: [Visitor] = []
         for index in visitors.indices {
@@ -74,6 +75,7 @@ extension VisitCompanion {
             if events.contains(.arrivedHome) { left.append(visitors[index]) }
         }
         for gone in left {
+            royalPresence.forgetVisitor(gone.id)
             // 跳出屏幕了：告诉对方，它那边的猫可以回家了（有回话一并带回去）
             coop.fileKick?.releaseClaim(for: gone.id.uuidString)
             onVisitorGone?(gone.id.uuidString)
@@ -179,12 +181,14 @@ extension VisitCompanion {
         let now = CACurrentMediaTime()
         // 拴着的、或者主人正在给它写回话时不催着离开
         if now - current.arrived > Self.maxStay, current.leash == nil, replyingToVisitorID != current.id,
-           fight?.visitorID != current.id {
+           fight?.visitorID != current.id,
+           royalPresence.active(at: now)?.actor != .visitor(current.id) {
             current.leaving = true
         }
         // 被揍、吃鱼、拴着：漫游先停，画面由互动接管
         // 打着架：姿势由打架接管（漫游、揍 / 喂这些都先停）
-        let fightLook = fightLook(for: current, now: now)
+        let fightLook = royalLook(for: .visitor(current.id), facing: current.roam.facing, now: now)
+            ?? fightLook(for: current, now: now)
         let look = fightLook ?? stepActions(&current, host: host, now: now, time: time)
         let finishingKick = current.roam.pose == .kick
         if current.leaving && !finishingKick {
@@ -298,6 +302,7 @@ extension VisitCompanion {
         )
         current.window.show(current.roam, as: current.profile, petScale: CatSettings.shared.scale, time: time,
                             decor: decor)
+        if now < current.frightenedUntil { current.window.walkerView.effects.append(.tear) }
         updateVisitorBubble(&current, dt: dt, host: host, look: look, edgeAlpha: edgeAlpha, screenBounds: coop.screenBounds)
         updateVisitorOverlay(&current, dt: dt)
         visitors[index] = current

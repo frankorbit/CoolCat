@@ -388,6 +388,8 @@ struct Toast {
 // MARK: - Cat Physics & Procedural Animation State
 
 final class CatPhysics {
+    /// 仅由本地串门技能状态驱动；nil 表示未施放。
+    var royalRoarProgress: CGFloat?
     // Logical canvas dimensions
     static let canvasSize = CGSize(width: 360, height: 320)
 
@@ -552,7 +554,15 @@ final class CatPhysics {
 
     // 满屏漫游
     /// 小猫出门溜达了（座位空着，侧身小猫在漫游窗口里）
-    var catAway = false
+    var catAway = false {
+        didSet { if catAway != oldValue { formChangeTime = time } }
+    }
+    private var formChangeTime: CGFloat?
+    var formChangeProgress: CGFloat? {
+        guard let start = formChangeTime else { return nil }
+        let progress = (time - start) / 0.42
+        return progress >= 0 && progress < 1 ? progress : nil
+    }
 
     /// 这会儿该待在座位上：开会、Claude 在忙或等你、在跳舞、在睡觉、手里有东西、在吃鱼、在被摸……
     /// 正在做只能坐在座位上做的事（开会、听歌、吃东西、送礼物、被摸……）：手动「出发」也不出门，在外面也立刻回来。

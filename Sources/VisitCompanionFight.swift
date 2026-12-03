@@ -8,6 +8,7 @@ import QuartzCore
 extension VisitCompanion {
     /// 每帧：没在打就看看打不打得起来，在打就推下一幕
     func updateFight(host: RoamWorld, home: VisitHostCat, now: CFTimeInterval) {
+        guard royalPresence.active(at: now) == nil, !hostIsFrightened(at: now) else { return }
         if fight != nil {
             advanceFight(host: host, now: now)
             return
@@ -48,6 +49,8 @@ extension VisitCompanion {
 
     private func startFight(with index: Int, hostFeet: CGPoint, now: CFTimeInterval) {
         let visitor = visitors[index]
+        if activateRoyalPresence(.host, now: now)
+            || activateRoyalPresence(.visitor(visitor.id), now: now) { return }
         fightRequest = nil
         fightRolled.insert(visitor.id)
         let hostWins = forcedFightOutcome ?? Bool.random()
@@ -117,7 +120,8 @@ extension VisitCompanion {
     }
 
     /// 自家猫打架这一下画成什么样（nil = 没在打）：AppDelegate 照这个画，打着的时候漫游停下
-    func hostFightLook(now: CFTimeInterval) -> VisitorLook? {
+    func hostFightLook(now: CFTimeInterval, facing: CGFloat = 1) -> VisitorLook? {
+        if let look = royalLook(for: .host, facing: facing, now: now) { return look }
         guard let fight else { return nil }
         return Self.look(in: fight, now: now, isHost: true)
     }
@@ -186,13 +190,17 @@ extension VisitCompanion {
             onNotice?("🥊 你家猫出门串门去了，没法打")
             return
         }
-        fightRequest = (visitorID, CACurrentMediaTime())
+        let now = CACurrentMediaTime()
+        guard royalPresence.active(at: now) == nil, !hostIsFrightened(at: now) else { return }
+        fightRequest = (visitorID, now)
         onNotice?("🥊 你家猫冲「\(visitor.profile.displayName)」去了！")
     }
 
     /// 能不能点「打一架」：没在打、这只能打
     func fightAvailable(for visitor: Visitor) -> Bool {
         fight == nil && fightRequest == nil && canFight(visitor)
+            && royalPresence.active(at: CACurrentMediaTime()) == nil
+            && !hostIsFrightened(at: CACurrentMediaTime())
     }
 
     /// 演示（`--fight-demo [win|lose]`）：有客人就冲第一只去
@@ -217,6 +225,11 @@ extension VisitCompanion {
     ///   - autoPlay: 可以自己跳下座位去陪客人玩（专注模式时不去；点了「打一架」只看 canPlay）
     ///   - userBusy: 你正在打字：玩够最少的时间就回座位
     func updatePlaydate(now: CFTimeInterval, canPlay: Bool, autoPlay: Bool, userBusy: Bool) -> Bool {
+        if hostIsFrightened(at: now) {
+            _ = playdate.update(now: now, hasGuest: false, canPlay: false, userBusy: false)
+            playdatePartnerID = nil
+            return false
+        }
         // 菜单里点了「打一架」、或者正在打：自家猫一定出来（冲过去 / 留在原地打完）
         if canPlay && (fightRequest != nil || fight != nil) { return true }
         let hasGuest = visitors.contains(where: isPlayableVisitor)
@@ -375,5 +388,113 @@ private final class FightOverlayView: NSView {
             lastBrawlTime = .greatestFiniteMagnitude
             FightArt.drawSettling(progress: progress, stage: stage, in: ctx)
         }
+    }
+}
+
+// MARK: - 大老虎专属技能
+
+extension VisitCompanion {
+    func hostIsFrightened(at now: CFTimeInterval) -> Bool {
+        now < royalPresence.hostFrightenedUntil
+    }
+
+    func royalLook(for actor: RoyalPresence.Actor, facing: CGFloat, now: CFTimeInterval) -> VisitorLook? {
+        guard let cast = royalPresence.active(at: now), cast.actor == actor else { return nil }
+        let progress = cast.progress(at: now)
+        return VisitorLook(pose: .stalk, facing: facing, crouch: 0.35,
+                           effects: [.hackles, .anger(progress), .royalAura(progress)])
+    }
+
+    /// 排队互动落地后、普通打架判定之前处理怒气；不在 inout Visitor 更新中修改 visitors 数组。
+    func updateRoyalPresence(now: CFTimeInterval) {
+        if let cast = royalPresence.cast, case .visitor(let id) = cast.actor,
+           !visitors.contains(where: { $0.id == id && !$0.leaving }) {
+            royalPresence.forgetVisitor(id)
+        }
+        for visitor in visitors where !visitor.leaving && visitor.profile.petSpec?.hasRoyalPresence == true {
+            guard let action = visitor.queued, [.hit, .bully, .leash].contains(action) else { continue }
+            let grounded = !visitor.roam.isHome && visitor.roam.surfaceID != nil && visitor.roam.clipEdge == nil
+                && ![RoamPose.air, .climb, .peek].contains(visitor.roam.pose)
+            if grounded || visitor.leash != nil {
+                if activateRoyalPresence(.visitor(visitor.id), now: now) { return }
+            }
+        }
+    }
+
+    func canUseRoyalPresence(_ actor: RoyalPresence.Actor, now: CFTimeInterval) -> Bool {
+        guard busyReason?() == nil, royalPresence.ready(actor, at: now) else { return false }
+        switch actor {
+        case .host:
+            return !isOut && CatProfile.mine.petSpec?.hasRoyalPresence == true
+                && visitors.contains { !$0.leaving }
+        case .visitor(let id):
+            guard let tiger = visitors.first(where: { $0.id == id && !$0.leaving }),
+                  tiger.profile.petSpec?.hasRoyalPresence == true else { return false }
+            return !isOut || visitors.contains { $0.id != id && !$0.leaving }
+        }
+    }
+
+    @discardableResult
+    func activateRoyalPresence(_ actor: RoyalPresence.Actor, now: CFTimeInterval = CACurrentMediaTime()) -> Bool {
+        guard canUseRoyalPresence(actor, now: now) else { return false }
+        let frightenHost = actor != .host && !isOut
+        guard royalPresence.start(actor, at: now, frightenHost: frightenHost) else { return false }
+        endFight()
+        playdatePartnerID = nil
+        var tigerName = CatProfile.mine.displayName
+        for index in visitors.indices {
+            if actor == .visitor(visitors[index].id) {
+                tigerName = visitors[index].profile.displayName
+                visitors[index].queued = nil
+                visitors[index].reaction = nil
+                if visitors[index].leash != nil {
+                    visitors[index].leash = nil
+                    royalTell(visitors[index], event: VisitEvent.unleash.rawValue)
+                }
+                royalTell(visitors[index], event: RoyalPresence.roarEvent)
+                continue
+            }
+            guard !visitors[index].leaving else { continue }
+            visitors[index].queued = nil
+            visitors[index].reaction = nil
+            if visitors[index].leash != nil {
+                visitors[index].leash = nil
+                royalTell(visitors[index], event: VisitEvent.unleash.rawValue)
+            }
+            visitors[index].frightenedUntil = now + RoyalPresence.frightDuration
+            visitors[index].leaving = true
+            royalTell(visitors[index], event: RoyalPresence.frightEvent)
+        }
+        onNotice?("🐯 「\(tigerName)」生气了！王之霸气！" + (frightenHost ? "你家宠物吓得躲回座位了" : "来访宠物吓得跑回家了"))
+        return true
+    }
+
+    private func royalTell(_ visitor: Visitor, event: String) {
+        // happened 的未知 event 在旧版会被忽略；退场仍走兼容的 bye，不伪造打架或伤势。
+        guard visitor.version >= VisitService.eventsSince else { return }
+        visitor.link?.send(.happened(event: event))
+    }
+
+    /// 结果通知只来自当前串门连接，未知事件与现有互动共用兼容通道。
+    func guestRoyalEvent(_ event: String, now: CFTimeInterval) -> Bool {
+        guard event == RoyalPresence.roarEvent || event == RoyalPresence.frightEvent else { return false }
+        guard var current = trip, current.state == .away,
+              current.eventCount < Self.maxEventsPerTrip else { return true }
+        if event == RoyalPresence.frightEvent {
+            guard !current.frightenedByRoyalPresence else { return true }
+            current.frightenedByRoyalPresence = true
+            current.leashedUntil = now
+            current.unleashed = true
+        } else {
+            guard now - current.lastRoyalRoarAt >= RoyalPresence.cooldown else { return true }
+            current.lastRoyalRoarAt = now
+        }
+        current.eventCount += 1
+        current.lastEventAt = now
+        trip = current
+        onNotice?(event == RoyalPresence.roarEvent
+            ? "🐯 你家大老虎在「\(current.hostName)」家使出王之霸气！"
+            : "💨 你家宠物被王之霸气吓到了，正在从「\(current.hostName)」家跑回来")
+        return true
     }
 }

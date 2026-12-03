@@ -19,6 +19,11 @@ if [ -d "$ROOT/Resources/pets" ]; then
     cp "$ROOT/Resources/pets/"*.json "$RES_DIR/pets/"
 fi
 
+if [ -d "$ROOT/Resources/characters" ]; then
+    mkdir -p "$RES_DIR/characters"
+    cp "$ROOT/Resources/characters/"*.png "$RES_DIR/characters/"
+fi
+
 if [ -f "$ROOT/Resources/AppIcon.icns" ]; then
     cp "$ROOT/Resources/AppIcon.icns" "$RES_DIR/AppIcon.icns"
 else
@@ -109,6 +114,8 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/FinderBridge.swift"
     "$ROOT/Sources/VisitProtocol.swift"
     "$ROOT/Sources/VisitNetwork.swift"
+    "$ROOT/Sources/CloudVisitClient.swift"
+    "$ROOT/Sources/CloudVisitSection.swift"
     "$ROOT/Sources/VisitCompanion.swift"
     "$ROOT/Sources/VisitCompanionFrame.swift"
     "$ROOT/Sources/VisitCompanionActions.swift"
@@ -170,6 +177,7 @@ SWIFT_SOURCES=(
 COMMON_FLAGS=(
     -swift-version 5
     -O
+    -framework Security
     -framework AppKit
     -framework CoreGraphics
     -framework QuartzCore

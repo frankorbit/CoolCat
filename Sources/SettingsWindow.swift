@@ -152,7 +152,7 @@ final class CatPreviewModel: ObservableObject {
 // MARK: - Panes
 
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general, appearance, interaction, bond, music, life, meeting, claude, codex, agy
+    case general, appearance, interaction, social, bond, music, life, meeting, claude, codex, agy
 
     var id: String { rawValue }
 
@@ -161,6 +161,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .general: return "通用"
         case .appearance: return "外观"
         case .interaction: return "互动"
+        case .social: return "公网社交"
         case .bond: return "亲密度"
         case .music: return "音乐"
         case .life: return "生活陪伴"
@@ -176,6 +177,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .general: return "gearshape.fill"
         case .appearance: return "paintpalette.fill"
         case .interaction: return "hand.point.up.left.fill"
+        case .social: return "person.2.fill"
         case .bond: return "heart.fill"
         case .music: return "music.note"
         case .life: return "moon.stars.fill"
@@ -191,6 +193,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .general: return Color(red: 0.55, green: 0.56, blue: 0.60)
         case .appearance: return Color(red: 0.98, green: 0.58, blue: 0.20)
         case .interaction: return Color(red: 0.26, green: 0.62, blue: 0.98)
+        case .social: return Color(red: 0.16, green: 0.66, blue: 0.61)
         case .bond: return Color(red: 0.96, green: 0.38, blue: 0.55)
         case .music: return Color(red: 0.98, green: 0.30, blue: 0.35)
         case .life: return Color(red: 0.42, green: 0.40, blue: 0.90)
@@ -268,6 +271,7 @@ struct SettingsRootView: View {
         case .general: GeneralPane(store: store)
         case .appearance: AppearancePane(store: store, preview: preview)
         case .interaction: InteractionPane(store: store)
+        case .social: CloudVisitSection()
         case .bond: BondPane(store: store, preview: preview)
         case .music: MusicPane(store: store)
         case .life: LifePane(store: store)
@@ -888,10 +892,9 @@ private struct InteractionPane: View {
                 }
             }
             SettingsCard(title: "串门 🏠",
-                         footer: "默认打开。只在局域网里互相发现，不经过任何服务器；同事看到的是你的猫的名字和样子，"
-                            + "不会看到你的电脑名、屏幕内容或任何别的东西。第一次会弹「本地网络」授权") {
-                ToggleRow(title: "和同事的猫互相串门",
-                          subtitle: "同一个局域网里装了 CoolCat 的同事：小猫闲着时自己决定去谁家，走出屏幕边去他那儿溜达一圈；"
+                         footer: "同一局域网直接连接；登录小聚后，也能与双方同意的公网好友串门。只共享猫咪资料、互动和主动发送的带话或附图，不共享屏幕。首次局域网连接会请求「本地网络」权限") {
+                ToggleRow(title: "和朋友的猫互相串门",
+                          subtitle: "局域网里的同事或已连接的公网好友：小猫闲着时自己决定去谁家，走出屏幕边去他那儿溜达一圈；"
                               + "他的猫也会从你屏幕边跳进来，头上顶着名字，先跑来跟你的猫打招呼。你开会时不接待客人",
                           isOn: store.binding(\.visits) { _ in store.host.visitSettingsChanged() })
                 if CatSettings.shared.visits {
@@ -912,7 +915,7 @@ private struct InteractionPane: View {
                     if let problem = store.host.visitProblem {
                         InfoRow(title: "局域网", value: problem, valueColor: .orange)
                     } else if peers.isEmpty {
-                        InfoRow(title: "局域网里的同事", value: "还没找到装了 CoolCat 的同事")
+                        InfoRow(title: "可串门的朋友", value: "暂无在线朋友；公网好友需要双方登录并开启串门")
                     }
                     ForEach(peers) { peer in
                         if peer.door.isShut && !peer.canKnock {

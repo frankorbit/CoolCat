@@ -1,0 +1,334 @@
+import Foundation
+import Combine
+import Security
+
+/// 小聚账号与好友串门。所有状态和 VisitLink 回调均在主线程。
+final class CloudVisitClient: ObservableObject {
+    static let shared = CloudVisitClient()
+    static let website = URL(string: "https://mingbai.ggff.net")!
+    struct User: Decodable { let id: Int; let username: String; let nickname: String }
+    struct Friend: Decodable, Identifiable, Equatable {
+        let id: Int
+        let username, nickname, status: String
+        let incoming, online: Bool
+        let peer_id, name, door: String
+        let version: Int
+    }
+    enum Visibility: String, Decodable, CaseIterable {
+        case `private`, `public`
+        var title: String { self == .private ? "私密 · 仅好友" : "公开 · 用户广场" }
+    }
+    struct DirectoryUser: Decodable, Identifiable, Equatable {
+        let id: Int
+        let username, nickname: String
+        let online: Bool
+    }
+    private struct Login: Decodable { let token: String; let user: User }
+    private struct Event: Decodable {
+        let id, sender: Int
+        let peer_id, name, channel: String
+        let message: String?
+        let closing: Bool
+    }
+    private struct Poll: Decodable {
+        let user: User
+        let friends: [Friend]
+        let events: [Event]
+        let active_channels: [String]
+        let visibility: Visibility?
+        let directory: [DirectoryUser]?
+    }
+    private struct Channel {
+        let peer: Int
+        let link: VisitLink
+        let created = Date()
+    }
+    private struct Outgoing {
+        let channel: String
+        let body: [String: Any]
+    }
+    @Published private(set) var user: User?
+    @Published private(set) var friends: [Friend] = []
+    @Published private(set) var visibility = Visibility.private
+    @Published private(set) var directory: [DirectoryUser] = []
+    @Published private(set) var supportsVisibility = false
+    @Published private(set) var status = "登录后可以添加异地好友"
+    @Published private(set) var busy = false
+    @Published private(set) var loggedIn = false
+    @Published private(set) var connected = false
+    var onPeersChanged: (() -> Void)?
+    var onIncoming: ((VisitLink) -> Void)?
+    private var token: String?
+    private var generation = 0
+    private var socialRevision = 0
+    private var cursor = 0
+    private var timer: Timer?
+    private var polling = false
+    private var sending = false
+    private var queue: [Outgoing] = []
+    private var channels: [String: Channel] = [:]
+    private var lastSuccess = Date.distantPast
+    private var enabled = false
+    private var peerID = UUID().uuidString
+    private var name = "小猫"
+    private var door = VisitDoorMode.closed
+    private let baseURL: URL
+    private let persists: Bool
+    private let session: URLSession
+
+    // 可注入仅用于本地协议测试；正式界面固定使用 HTTPS 小聚站点。
+    init(baseURL: URL = CloudVisitClient.website, persists: Bool = true) {
+        self.baseURL = baseURL
+        self.persists = persists
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 12
+        config.timeoutIntervalForResource = 15
+        config.httpCookieStorage = nil
+        session = URLSession(configuration: config)
+        if persists, let saved = Self.readToken() {
+            token = saved
+            loggedIn = true
+            status = "正在连接小聚…"
+        }
+        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.poll() }
+    }
+    deinit { timer?.invalidate(); session.invalidateAndCancel() }
+
+    func configure(enabled: Bool, peerID: String, name: String, door: VisitDoorMode) {
+        self.enabled = enabled; self.peerID = peerID; self.name = String(name.prefix(40)); self.door = door
+        if !enabled { closeAll() }
+        poll()
+    }
+
+    func login(username: String, password: String, completion: @escaping (Bool) -> Void) {
+        guard !busy else { return }
+        busy = true; status = "正在登录…"
+        let epoch = generation
+        request("login", body: ["username": username, "password": password], authenticated: false) { [weak self] result in
+            guard let self, self.generation == epoch else { return }
+            self.busy = false
+            switch result {
+            case .success(let data):
+                guard let login = try? JSONDecoder().decode(Login.self, from: data) else {
+                    self.status = "登录响应不正确，请稍后重试"; completion(false); return
+                }
+                self.reset()
+                self.token = login.token; self.user = login.user; self.loggedIn = true
+                self.status = "正在同步好友…"
+                if self.persists && !Self.saveToken(login.token) {
+                    self.status = "已登录，但钥匙串保存失败；退出应用后需重新登录"
+                }
+                completion(true)
+                self.poll()
+            case .failure(let error): self.status = error.localizedDescription; completion(false)
+            }
+        }
+    }
+
+    func logout() {
+        // 请求保留本次的 Authorization；立即清除本地状态，迟到响应不再影响新登录。
+        request("logout", body: [:]) { _ in }
+        reset()
+        status = "已退出小聚账号"
+    }
+    func setVisibility(_ visibility: Visibility) {
+        guard connected, supportsVisibility, self.visibility != visibility else { return }
+        action("visibility", body: ["visibility": visibility.rawValue], success: visibility == .private ? "已切换为私密，仅好友可见" : "已公开，可以在用户广场互相发现") { [weak self] ok in
+            guard let self, ok else { return }
+            self.visibility = visibility
+            if visibility == .private { self.directory = [] }
+        }
+    }
+    func requestFriend(_ username: String, completion: @escaping (Bool) -> Void) {
+        action("friends/request", body: ["username": username], success: "已发送好友申请", completion: completion)
+    }
+    func updateFriend(_ friend: Friend, action: String) {
+        self.action("friends/\(friend.id)", body: ["action": action], success: action == "accept" ? "已同意，可以互相串门了" : "已解除好友关系或取消申请") { [weak self] ok in
+            guard let self, ok, action == "remove" else { return }
+            self.closeChannels(except: Set(self.friends.filter { $0.id != friend.id && $0.online }.map(\.id)))
+            self.friends.removeAll { $0.id == friend.id }
+            self.onPeersChanged?()
+        }
+    }
+    private func action(_ path: String, body: [String: Any], success: String, completion: @escaping (Bool) -> Void) {
+        guard !busy, token != nil else { return }
+        busy = true
+        socialRevision += 1
+        let epoch = generation
+        request(path, body: body) { [weak self] result in
+            guard let self, self.generation == epoch else { return }
+            self.busy = false
+            self.socialRevision += 1
+            switch result {
+            case .success: self.status = success; completion(true); self.poll()
+            case .failure(let error): self.status = error.localizedDescription; completion(false)
+            }
+        }
+    }
+
+    func connect(to peer: Int) -> VisitLink {
+        let id = UUID().uuidString
+        let link = makeLink(id: id, peer: peer)
+        link.start()
+        return link
+    }
+    private func makeLink(id: String, peer: Int) -> VisitLink {
+        let link = VisitLink(relay: { [weak self] data, closing in
+            guard let self, self.token != nil else { return }
+            var body: [String: Any] = ["peer": peer, "channel": id, "closing": closing]
+            if let data, let message = String(data: data, encoding: .utf8) { body["message"] = message }
+            self.queue.append(Outgoing(channel: id, body: body))
+            if closing { self.channels[id] = nil }
+            self.flush()
+        })
+        channels[id] = Channel(peer: peer, link: link)
+        return link
+    }
+    private func flush() {
+        guard !sending, !queue.isEmpty, token != nil else { return }
+        sending = true
+        let job = queue.removeFirst(), epoch = generation
+        request("send", body: job.body) { [weak self] result in
+            guard let self, self.generation == epoch else { return }
+            self.sending = false
+            if case .failure(let error) = result {
+                self.status = error.localizedDescription
+                self.channels.removeValue(forKey: job.channel)?.link.endRelay()
+                self.queue.removeAll { $0.channel == job.channel }
+            }
+            self.flush()
+        }
+    }
+    private func poll() {
+        guard token != nil, !polling else { return }
+        polling = true
+        let revision = socialRevision
+        let epoch = generation
+        request("poll", body: ["peer_id": peerID, "name": name, "door": door.rawValue,
+                               "version": VisitService.protocolVersion, "enabled": enabled, "after": cursor]) { [weak self] result in
+            guard let self, self.generation == epoch else { return }
+            self.polling = false
+            // A pre-mutation snapshot must not restore removed friends or the old visibility.
+            guard self.socialRevision == revision else { self.poll(); return }
+            switch result {
+            case .success(let data):
+                guard let poll = try? JSONDecoder().decode(Poll.self, from: data) else {
+                    self.connectionFailed("同步响应不正确，请稍后重试"); return
+                }
+                self.lastSuccess = Date()
+                let wasConnected = self.connected
+                self.connected = true; self.user = poll.user; self.friends = poll.friends
+                self.supportsVisibility = poll.visibility != nil
+                self.visibility = poll.visibility ?? .private
+                self.directory = self.visibility == .public ? (poll.directory ?? []) : []
+                if !wasConnected { self.status = "已连接小聚" }
+                let allowed = Set(poll.friends.filter { $0.online && $0.status == "accepted" }.map(\.id))
+                self.closeChannels(except: allowed)
+                if self.enabled {
+                    for event in poll.events {
+                        guard event.id > self.cursor else { continue }
+                        self.cursor = event.id
+                        guard allowed.contains(event.sender) else { continue }
+                        var channel = self.channels[event.channel]
+                        if channel == nil, let text = event.message,
+                           let data = text.data(using: .utf8),
+                           let message = try? JSONDecoder().decode(VisitMessage.self, from: data),
+                           case .knock = message {
+                            let link = self.makeLink(id: event.channel, peer: event.sender)
+                            self.onIncoming?(link)
+                            channel = self.channels[event.channel]
+                        }
+                        guard let channel, channel.peer == event.sender else { continue }
+                        if let text = event.message, let data = text.data(using: .utf8) {
+                            channel.link.receiveRelay(data, closing: event.closing)
+                        }
+                        if event.closing {
+                            self.channels.removeValue(forKey: event.channel)?.link.endRelay()
+                        }
+                    }
+                }
+                let active = Set(poll.active_channels)
+                for (id, channel) in Array(self.channels) where !active.contains(id) && Date().timeIntervalSince(channel.created) > 5 {
+                    if !self.sending && !self.queue.contains(where: { $0.channel == id }) {
+                        self.channels.removeValue(forKey: id)?.link.endRelay()
+                    }
+                }
+                self.onPeersChanged?()
+            case .failure(let error): self.connectionFailed(error.localizedDescription)
+            }
+        }
+    }
+    private func connectionFailed(_ message: String) {
+        status = message
+        if Date().timeIntervalSince(lastSuccess) > 30 {
+            connected = false; closeAll(); friends = []; directory = []; onPeersChanged?()
+        }
+    }
+    private func closeChannels(except allowed: Set<Int>) {
+        for (id, channel) in Array(channels) where !allowed.contains(channel.peer) {
+            channels[id] = nil; channel.link.endRelay()
+            queue.removeAll { $0.channel == id }
+        }
+    }
+    private func closeAll() {
+        let old = Array(channels.values)
+        channels.removeAll(); queue.removeAll()
+        old.forEach { $0.link.endRelay() }
+    }
+    private func reset() {
+        generation += 1; token = nil; loggedIn = false; connected = false
+        polling = false; sending = false; busy = false; cursor = 0
+        user = nil; friends = []; directory = []; visibility = .private; supportsVisibility = false
+        socialRevision += 1
+        closeAll(); onPeersChanged?()
+        if persists { Self.deleteToken() }
+    }
+    private func request(_ path: String, body: [String: Any], authenticated: Bool = true,
+                         completion: @escaping (Result<Data, Error>) -> Void) {
+        var req = URLRequest(url: baseURL.appendingPathComponent("api/cat/" + path))
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("1", forHTTPHeaderField: "X-Chat-Request")
+        if authenticated, let token { req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        let epoch = generation
+        session.dataTask(with: req) { [weak self] data, response, error in
+            DispatchQueue.main.async {
+                if let error { completion(.failure(error)); return }
+                guard let response = response as? HTTPURLResponse, let data else {
+                    completion(.failure(Self.error("连接失败，请检查网络"))); return
+                }
+                if (200..<300).contains(response.statusCode) { completion(.success(data)); return }
+                let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+                let message = json?["error"] as? String ?? "服务暂时不可用（\(response.statusCode)）"
+                if response.statusCode == 401 && authenticated, let self, self.generation == epoch {
+                    self.reset(); self.status = message
+                }
+                completion(.failure(Self.error(message)))
+            }
+        }.resume()
+    }
+    private static func error(_ text: String) -> NSError {
+        NSError(domain: "CoolCat.Cloud", code: 1, userInfo: [NSLocalizedDescriptionKey: text])
+    }
+    private static var keyQuery: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "ai.today.coolcat.xiaoju",
+         kSecAttrAccount as String: "mingbai.ggff.net"]
+    }
+    private static func readToken() -> String? {
+        var query = keyQuery
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess, let data = item as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+    private static func saveToken(_ token: String) -> Bool {
+        deleteToken()
+        var query = keyQuery
+        query[kSecValueData as String] = Data(token.utf8)
+        query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        return SecItemAdd(query as CFDictionary, nil) == errSecSuccess
+    }
+    private static func deleteToken() { SecItemDelete(keyQuery as CFDictionary) }
+}

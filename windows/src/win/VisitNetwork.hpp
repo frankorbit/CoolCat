@@ -51,6 +51,7 @@
 #include <utility>
 #include <vector>
 #include "../core/VisitProtocol.hpp"
+#include "CloudVisitWin.hpp"
 
 #if defined(_MSC_VER)
 #pragma comment(lib, "ws2_32.lib")
@@ -1069,6 +1070,16 @@ public:
     VisitLink(Passkey, uint64_t id, std::weak_ptr<visitnet::VisitTransport> transport, std::string remote)
         : id_(id), transport_(std::move(transport)), remote_(std::move(remote)) {}
 
+    explicit VisitLink(std::function<void(const std::string&,bool)> relay)
+        : relay_(std::move(relay)),id_(0),remote_("小聚公网好友") {}
+    void receiveRelay(const std::string& bytes,bool closing) {
+        if(closed_)return;
+        if(closing)relay_=nullptr;
+        received(bytes);
+        if(closing)finish();
+    }
+    void endRelay(){relay_=nullptr;finish();}
+
     ~VisitLink() {
         // 调用方放掉了连接：套接字跟着关（重复关没关系），不回调
         if (auto transport = transport_.lock()) transport->closeLink(id_, false);
@@ -1086,6 +1097,7 @@ public:
     void start() {
         if (started_) return;
         started_ = true;
+        if(relay_){didConnect_=true;return;}
         if (auto transport = transport_.lock()) transport->startLink(id_);
     }
 
@@ -1094,17 +1106,23 @@ public:
         if (closed_) return;
         auto data = message.encodedLine();
         if (!data) return;
+        if(relay_) {
+            auto relay=relay_;relay(*data,thenClose);
+            if(thenClose)finish();return;
+        }
         if (auto transport = transport_.lock()) transport->send(id_, std::move(*data), thenClose);
     }
 
     void close() {
         if (closed_) return;
+        if(relay_){auto relay=relay_;relay("",true);}
         if (auto transport = transport_.lock()) transport->closeLink(id_, false);
         finish();
     }
 
     /// = Swift 的 connection.cancel()：关掉套接字；start 过的话稍后（下一次 pump）回调 onClose，没 start 过就悄悄关掉
     void cancelConnection() {
+        if(relay_){close();return;}
         if (auto transport = transport_.lock()) transport->closeLink(id_, true);
     }
 
@@ -1118,6 +1136,7 @@ private:
     void finish() {
         if (closed_) return;
         closed_ = true;
+        relay_=nullptr;
         onMessage = nullptr;
         auto handler = std::move(onClose);
         onClose = nullptr;
@@ -1139,6 +1158,7 @@ private:
         if (started_) finish();
     }
 
+    std::function<void(const std::string&,bool)> relay_;
     uint64_t id_;
     std::weak_ptr<visitnet::VisitTransport> transport_;
     std::string remote_;
@@ -1181,6 +1201,7 @@ public:
         /// 对方小猫顶在头上的名字
         std::string name;
         VisitEndpoint endpoint;
+        int64_t cloudUserID=0;
         /// 对方的串门协议版本（第 1 版的登记里没写，当 1）
         int version = 1;
         /// 对方的门：开着直接去；关门要先敲门（对方够新才等得了敲门）；不合群不能去
@@ -1196,7 +1217,7 @@ public:
 
         friend bool operator==(const Peer& a, const Peer& b) {
             return a.id == b.id && a.name == b.name && a.endpoint == b.endpoint && a.version == b.version &&
-                   a.door == b.door;
+                   a.door == b.door && a.cloudUserID == b.cloudUserID;
         }
         friend bool operator!=(const Peer& a, const Peer& b) { return !(a == b); }
     };
@@ -1217,10 +1238,30 @@ public:
     VisitNetwork()
         : mailbox_(std::make_shared<visitnet::Mailbox>()),
           transport_(std::make_shared<visitnet::VisitTransport>(mailbox_)),
-          myInstanceKey_(visitnet::dnsKey(instanceName().c_str())) {}
+          myInstanceKey_(visitnet::dnsKey(instanceName().c_str())) {
+        auto& cloud=cloudVisitClient();
+        cloud.onChanged=[this]{publishPeers();};
+        cloud.onIncoming=[this](const std::string& id,int64_t) {
+            auto link=cloudLink(id);
+            if(cloudEnabled_ && onIncoming)onIncoming(link);else link->close();
+        };
+        cloud.onMessage=[this](const std::string& id,const std::string& data,bool closing) {
+            auto it=cloudLinks_.find(id);if(it==cloudLinks_.end())return;
+            auto link=it->second;link->receiveRelay(data,closing);
+        };
+        cloud.onClosed=[this](const std::string& id) {
+            auto it=cloudLinks_.find(id);if(it==cloudLinks_.end())return;
+            auto link=it->second;cloudLinks_.erase(it);link->endRelay();
+        };
+    }
 
     /// 退出：注销登记（最多等一会儿让「再见」包发出去）、关套接字、停 I/O 线程。不回调
     ~VisitNetwork() {
+        auto& cloud=cloudVisitClient();
+        cloud.onChanged=nullptr;cloud.onIncoming=nullptr;cloud.onMessage=nullptr;cloud.onClosed=nullptr;
+        cloud.configure(false,myID,advertisedName_,rawValue(advertisedDoor_),VisitService::protocolVersion);
+        for(auto& item:cloudLinks_){item.second->onClose=nullptr;item.second->endRelay();}
+        cloudLinks_.clear();
         shutdownDiscovery(1.5);
         // 系统没回音的注销：它可能还拿着请求结构，宁可漏这一点内存也不释放
         for (auto& op : retiringRegs_) op.release();
@@ -1232,11 +1273,13 @@ public:
     VisitNetwork(const VisitNetwork&) = delete;
     VisitNetwork& operator=(const VisitNetwork&) = delete;
 
-    bool isRunning() const { return listening_; }
+    bool isRunning() const { return cloudEnabled_; }
     /// 监听的端口（诊断用；没在跑时是 0）
     uint16_t listeningPort() const { return listening_ ? port_ : 0; }
 
     void start(const std::string& name, VisitDoorMode door) {
+        cloudEnabled_=true;
+        cloudVisitClient().configure(true,myID,name,rawValue(door),VisitService::protocolVersion);
         if (listening_) {
             updateAdvertisement(name, door);
             return;
@@ -1265,6 +1308,8 @@ public:
     }
 
     void stop() {
+        cloudEnabled_=false;localPeers_.clear();
+        cloudVisitClient().configure(false,myID,advertisedName_,rawValue(advertisedDoor_),VisitService::protocolVersion);
         reannounceAt_.clear();
         shutdownDiscovery(1.0);
         discovered_.clear();
@@ -1276,6 +1321,7 @@ public:
     /// 改了名字或门的模式：重新登记一下，同事那边的菜单里马上生效。
     /// Windows 的 DNS-SD 没法原地改 TXT：先注销、等系统确认，再用新内容登记（同事那边会短暂看不到你一下）
     void updateAdvertisement(const std::string& name, VisitDoorMode door) {
+        cloudVisitClient().configure(cloudEnabled_,myID,name,rawValue(door),VisitService::protocolVersion);
         if (!listening_ || (name == advertisedName_ && door == advertisedDoor_)) return;
         const bool doorChanged = door != advertisedDoor_;
         advertisedName_ = name;
@@ -1291,6 +1337,9 @@ public:
 
     /// 连到一位同事（去串门）
     std::shared_ptr<VisitLink> connect(const Peer& peer) {
+        if(peer.cloudUserID) {
+            auto link=cloudLink(cloudVisitClient().connect(peer.cloudUserID));link->start();return link;
+        }
         const uint64_t id = transport_->newLinkId();
         auto link = std::make_shared<VisitLink>(VisitLink::Passkey{}, id, transport_,
                                                 peer.name + " @ " + peer.endpoint.description());
@@ -1317,6 +1366,7 @@ public:
     void pump() {
         if (pumping_) return;
         pumping_ = true;
+        cloudVisitClient().pump();
         for (auto& event : mailbox_->take()) handle(event);
         const double now = visitnet::clockNow();
         if (now >= nextMaintenance_) {
@@ -1884,9 +1934,8 @@ private:
             found.push_back(std::move(peer));
         }
         std::stable_sort(found.begin(), found.end(), [](const Peer& a, const Peer& b) { return a.name < b.name; });
-        if (found == peers_) return;
-        peers_ = std::move(found);
-        if (auto handler = onPeersChanged) handler(peers_);
+        localPeers_=std::move(found);
+        publishPeers();
     }
 
     // MARK: 定时维护
@@ -1991,6 +2040,27 @@ private:
     std::shared_ptr<visitnet::VisitTransport> transport_;
     std::wstring myInstanceKey_;
 
+    std::shared_ptr<VisitLink> cloudLink(const std::string& id) {
+        auto link=std::make_shared<VisitLink>([this,id](const std::string& data,bool closing){
+            cloudVisitClient().send(id,data,closing);
+            if(closing)cloudLinks_.erase(id);
+        });
+        cloudLinks_[id]=link;return link;
+    }
+    void publishPeers() {
+        auto all=cloudEnabled_?localPeers_:std::vector<Peer>{};
+        auto& cloud=cloudVisitClient();
+        if(cloudEnabled_ && cloud.connected)for(const auto& f:cloud.friends) {
+            if(!f.online || f.status!="accepted" || std::any_of(all.begin(),all.end(),[&](const Peer& p){return p.id==f.peerID;}))continue;
+            Peer p;p.id=f.peerID;p.name=CatProfile::cleanName(f.name);p.cloudUserID=f.id;p.version=f.version;
+            p.door=VisitDoorModeFromRaw(f.door).value_or(VisitDoorMode::closed);all.push_back(std::move(p));
+        }
+        std::sort(all.begin(),all.end(),[](const Peer& a,const Peer& b){return a.name==b.name?a.id<b.id:a.name<b.name;});
+        if(all==peers_)return;peers_=std::move(all);if(onPeersChanged)onPeersChanged(peers_);
+    }
+    bool cloudEnabled_=false;
+    std::map<std::string,std::shared_ptr<VisitLink>> cloudLinks_;
+    std::vector<Peer> localPeers_;
     std::vector<Peer> peers_;
     std::optional<std::string> problem_;
 

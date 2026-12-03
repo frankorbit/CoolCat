@@ -26,6 +26,14 @@ struct PetSpec: Codable, Equatable, Identifiable {
         }
     }
 
+    enum SeatedForm: String, Codable, CaseIterable { case xiaoheiHuman }
+
+    enum FaceStyle: String, Codable, CaseIterable { case minimal }
+
+    enum ForeheadMark: String, Codable, CaseIterable {
+        case wang
+    }
+
     enum HeadShape: String, Codable, CaseIterable {
         /// 圆脸（大多数猫）
         case round
@@ -90,6 +98,19 @@ struct PetSpec: Codable, Equatable, Identifiable {
     var whiteFace: Bool?
     /// 白腿：伸出去的前腿整条用副色（白），不画深色腿
     var whiteLegs: Bool?
+    /// 可选虎额纹；省略时保留原有猫咪花纹。
+    var foreheadMark: ForeheadMark? = nil
+    /// 简洁动画脸：小圆黑瞳，无腮红、胡须与眼部高光。
+    var faceStyle: FaceStyle? = nil
+    /// 在键盘前使用人形；漫游仍使用猫形。省略时完全保持原画法。
+    var seatedForm: SeatedForm? = nil
+    var innerEar: String? = nil
+    var nose: String? = nil
+    var innerEarColor: NSColor? { innerEar.map(HexColor.color) }
+    var noseColor: NSColor? { nose.map(HexColor.color) }
+
+    /// 这只大老虎的专属技能；普通虎斑、仅有王字的其他形象都不获得技能。
+    var hasRoyalPresence: Bool { id == "big-tiger" && foreheadMark == .wang }
 
     var mainColor: NSColor { HexColor.color(main) }
     var secondaryColor: NSColor { HexColor.color(secondary) }
@@ -125,6 +146,9 @@ struct PetSpec: Codable, Equatable, Identifiable {
                 errors.append("\(label) 必须是 6 位十六进制颜色（例如 \"#E9A15B\"）")
             }
         }
+        for (name, color) in [("innerEar", innerEar), ("nose", nose)] {
+            if let color, !HexColor.isValid(color) { errors.append("\(name) 必须是 6 位十六进制颜色") }
+        }
         if let eye2, !HexColor.isValid(eye2) {
             errors.append("eye2 必须是 6 位十六进制颜色（例如 \"#E8B64A\"）")
         }
@@ -155,6 +179,8 @@ struct PetSpec: Codable, Equatable, Identifiable {
         copy.accent = HexColor.normalized(accent)
         copy.eye = HexColor.normalized(eye)
         copy.eye2 = eye2.map(HexColor.normalized)
+        copy.innerEar = innerEar.map(HexColor.normalized)
+        copy.nose = nose.map(HexColor.normalized)
         return copy
     }
 }
@@ -193,6 +219,11 @@ extension PetSpec {
         tricolor = try c.decodeIfPresent(Bool.self, forKey: .tricolor)
         whiteFace = try c.decodeIfPresent(Bool.self, forKey: .whiteFace)
         whiteLegs = try c.decodeIfPresent(Bool.self, forKey: .whiteLegs)
+        foreheadMark = try c.decodeIfPresent(ForeheadMark.self, forKey: .foreheadMark)
+        seatedForm = try c.decodeIfPresent(SeatedForm.self, forKey: .seatedForm)
+        faceStyle = try c.decodeIfPresent(FaceStyle.self, forKey: .faceStyle)
+        innerEar = try c.decodeIfPresent(String.self, forKey: .innerEar)
+        nose = try c.decodeIfPresent(String.self, forKey: .nose)
     }
 }
 

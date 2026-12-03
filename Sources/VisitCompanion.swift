@@ -87,6 +87,8 @@ final class VisitCompanion {
         var lastEvent: VisitEvent?
         /// 在对方家打了一架：赢了没有（回家时的提示用；一趟只认一次）
         var fightResult: Bool?
+        var frightenedByRoyalPresence = false
+        var lastRoyalRoarAt: CFTimeInterval = -.infinity
         /// 吃鱼多待了多久（和主人家一样封顶，超时跟着往后挪）
         var extraStay: CFTimeInterval = 0
         /// 收到过几条 happened、上一条什么时候：防止被刷屏
@@ -207,6 +209,7 @@ final class VisitCompanion {
         var leash: VisitorLeash?
         /// 身上的伤：来的时候就带着的（名片上写着），加上在这儿打输了落下的
         var injuries: Set<FightInjury> = []
+        var frightenedUntil: CFTimeInterval = 0
     }
 
     struct HomeReply {
@@ -225,6 +228,7 @@ final class VisitCompanion {
     var memory = VisitMemory()
     /// 正在打的那一架（主人家这边：自家猫和一只客人猫）
     var fight: VisitFight?
+    var royalPresence = RoyalPresence()
     /// 菜单里点了「打一架」：自家猫冲哪只客人猫去、什么时候点的
     var fightRequest: (id: UUID, since: CFTimeInterval)?
     /// 这几只客人猫这次来已经掷过「打不打」了（每次来只掷一次）
@@ -407,7 +411,9 @@ extension VisitCompanion {
                 return
             }
             let notice: String
-            if let won = current.fightResult {
+            if current.frightenedByRoyalPresence {
+                notice = "💨 被王之霸气吓到，从「\(current.hostName)」家跑回来了"
+            } else if let won = current.fightResult {
                 notice = fightHomecoming(won: won, host: current.hostName)
             } else if let event = current.lastEvent {
                 notice = VisitEvent.homecoming(after: event, host: current.hostName)
@@ -449,7 +455,7 @@ extension VisitCompanion {
     /// 有同事连进来：存住这条连接，等它敲门（连进来的太多了就不接）
     private func accept(_ link: VisitLink) {
         guard incoming.count < Self.maxIncoming else {
-            link.connection.cancel()
+            link.close()
             return
         }
         let key = ObjectIdentifier(link)
@@ -750,6 +756,7 @@ extension VisitCompanion {
             onVisitorGone?(gone.id.uuidString)
         }
         visitors.removeAll()
+        royalPresence = RoyalPresence()
         endFight()
         replyingToVisitorID = nil
         playdatePartnerID = nil

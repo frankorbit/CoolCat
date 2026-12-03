@@ -14,7 +14,10 @@ if(MSVC)
     target_compile_options(CoolCat PRIVATE /O2 /utf-8 /EHsc /W3 /MT /bigobj)
     target_link_options(CoolCat PRIVATE /SUBSYSTEM:WINDOWS,10.0)
 else()
-    target_compile_options(CoolCat PRIVATE -O2 -municode)
+    enable_language(RC)
+    target_sources(CoolCat PRIVATE app.rc)
+    target_compile_options(CoolCat PRIVATE -O2)
+    target_link_options(CoolCat PRIVATE -municode -static)
 endif()
 
 target_link_libraries(CoolCat PRIVATE user32 gdi32 gdiplus shell32 advapi32 winhttp wtsapi32 dwmapi

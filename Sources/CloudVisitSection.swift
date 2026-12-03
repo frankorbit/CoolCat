@@ -1,0 +1,162 @@
+import SwiftUI
+import AppKit
+
+/// 独立的公网社交设置页；账号可见性与串门开关分别管理。
+struct CloudVisitSection: View {
+    @ObservedObject var cloud: CloudVisitClient = .shared
+    @State private var username = ""
+    @State private var password = ""
+    @State private var friendUsername = ""
+    @State private var search = ""
+    @State private var removing: CloudVisitClient.Friend?
+    @State private var confirmRemoval = false
+
+    private var accepted: [CloudVisitClient.Friend] { cloud.friends.filter { $0.status == "accepted" } }
+    private var pending: [CloudVisitClient.Friend] { cloud.friends.filter { $0.status == "pending" } }
+    private var directory: [CloudVisitClient.DirectoryUser] {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        return cloud.directory.filter { query.isEmpty || $0.username.localizedCaseInsensitiveContains(query) || $0.nickname.localizedCaseInsensitiveContains(query) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            accountCard
+            if cloud.loggedIn {
+                visibilityCard
+                friendsCard
+                if !pending.isEmpty { requestsCard }
+                directoryCard
+            }
+            Text("小聚 · mingbai.ggff.net\n同一账号同时支持一台 CoolCat。串门和带话在「互动」页操作，始终需要双方同意好友申请。连接使用 HTTPS，转发内容可由服务器访问，并非端到端加密。")
+                .font(.system(size: 11)).foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .alert(isPresented: $confirmRemoval) {
+            Alert(title: Text("解除好友关系？"),
+                  message: Text("将与「\(removing?.nickname ?? "这位好友")」解除好友关系，并立即结束双方的公网串门。重新成为好友需要再次申请并同意。"),
+                  primaryButton: .destructive(Text("解除关系")) {
+                    if let friend = removing { cloud.updateFriend(friend, action: "remove") }
+                    removing = nil
+                  }, secondaryButton: .cancel(Text("取消")))
+        }
+    }
+
+    private var accountCard: some View {
+        SettingsCard(title: "小聚账号") {
+            if cloud.loggedIn {
+                SettingsRow(title: cloud.user.map { "\($0.nickname) · @\($0.username)" } ?? "正在恢复登录…",
+                            subtitle: cloud.connected ? "已连接小聚" : "正在连接，暂时无法公网串门") {
+                    Button("退出登录") { cloud.logout(); password = ""; search = "" }
+                }
+            } else {
+                SettingsRow(title: "账号", subtitle: "使用你在小聚网页注册的账号") {
+                    TextField("小聚账号", text: $username).frame(width: 210)
+                }
+                RowDivider()
+                SettingsRow(title: "密码", subtitle: "密码不会保存；登录凭证存入系统钥匙串") {
+                    SecureField("密码", text: $password).frame(width: 210)
+                }
+                RowDivider()
+                SettingsRow(title: "登录小聚", subtitle: "没有账号？打开小聚，使用邀请码注册") {
+                    HStack(spacing: 6) {
+                        Button("打开小聚") { NSWorkspace.shared.open(CloudVisitClient.website) }
+                        Button(cloud.busy ? "登录中…" : "登录") {
+                            cloud.login(username: username, password: password) { if $0 { password = "" } }
+                        }.disabled(cloud.busy || username.isEmpty || password.isEmpty)
+                    }
+                }
+            }
+            RowDivider()
+            InfoRow(title: "状态", value: cloud.status, valueColor: cloud.connected ? .secondary : .orange)
+        }
+    }
+
+    private var visibilityCard: some View {
+        SettingsCard(title: "账号可见性", footer: "可见性随小聚账号保存，退出后保持。公开只用于发现；私密用户不会出现在非好友的用户广场。此设置只影响 CoolCat 公网社交，局域网串门与小聚网页聊天独立管理。") {
+            SettingsRow(title: "谁可以发现我", subtitle: cloud.visibility == .private ? "私密：仅好友可见，不加入用户广场" : "公开：与其他公开用户互相发现，离线时仍可被找到") {
+                Picker("账号可见性", selection: Binding(get: { cloud.visibility }, set: { cloud.setVisibility($0) })) {
+                    ForEach(CloudVisitClient.Visibility.allCases, id: \.self) { mode in
+                        Text(mode == .private ? "私密" : "公开").tag(mode)
+                    }
+                }.labelsHidden().pickerStyle(SegmentedPickerStyle()).frame(width: 156)
+                    .disabled(cloud.busy || !cloud.connected || !cloud.supportsVisibility)
+            }
+            if cloud.connected && !cloud.supportsVisibility {
+                RowDivider()
+                InfoRow(title: "服务版本", value: "服务端尚未支持可见性设置，请先更新服务端", valueColor: .orange)
+            }
+        }
+    }
+
+    private var friendsCard: some View {
+        SettingsCard(title: "好友 · \(accepted.count)", footer: "私密模式也可以通过准确账号发送好友申请。双方在线并开启串门后，可在「互动」页拜访或带话。") {
+            SettingsRow(title: "添加好友", subtitle: "输入对方的小聚账号，不是昵称") {
+                HStack(spacing: 6) {
+                    TextField("好友账号", text: $friendUsername).frame(width: 145)
+                    Button("申请") {
+                        cloud.requestFriend(friendUsername) { if $0 { friendUsername = "" } }
+                    }.disabled(cloud.busy || !cloud.connected || friendUsername.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+            if accepted.isEmpty {
+                RowDivider()
+                InfoRow(title: "还没有好友", value: "发送好友申请，或在公开模式下发现新朋友")
+            }
+            ForEach(accepted) { friend in
+                RowDivider()
+                SettingsRow(title: "\(friend.nickname) · @\(friend.username)", subtitle: friendDetail(friend)) {
+                    Button("解除好友关系…") { removing = friend; confirmRemoval = true }
+                        .disabled(cloud.busy || !cloud.connected)
+                }
+            }
+        }
+    }
+
+    private var requestsCard: some View {
+        SettingsCard(title: "好友申请 · \(pending.count)") {
+            ForEach(Array(pending.enumerated()), id: \.element.id) { index, friend in
+                if index > 0 { RowDivider() }
+                SettingsRow(title: "\(friend.nickname) · @\(friend.username)", subtitle: friend.incoming ? "希望与你成为好友" : "已发送申请，等待对方同意") {
+                    HStack(spacing: 6) {
+                        if friend.incoming { Button("同意") { cloud.updateFriend(friend, action: "accept") } }
+                        Button(friend.incoming ? "拒绝" : "取消申请") { cloud.updateFriend(friend, action: "remove") }
+                    }.disabled(cloud.busy || !cloud.connected)
+                }
+            }
+        }
+    }
+
+    private var directoryCard: some View {
+        SettingsCard(title: "用户广场", footer: cloud.visibility == .public ? "显示已选择公开的注册用户，包含离线用户。添加好友并获得对方同意后才能串门。" : nil) {
+            if cloud.visibility == .private {
+                InfoRow(title: "当前为私密模式", value: "切换为公开后，可以发现其他公开用户，也会被他们发现")
+            } else {
+                SettingsRow(title: "发现朋友", subtitle: "共 \(cloud.directory.count) 位公开用户") {
+                    TextField("搜索账号或昵称", text: $search).frame(width: 210)
+                }
+                if directory.isEmpty {
+                    RowDivider()
+                    InfoRow(title: search.isEmpty ? "广场暂时没人" : "没有匹配用户",
+                            value: search.isEmpty ? "其他用户选择公开后会出现在这里" : "试试其他账号或昵称")
+                }
+                ForEach(directory) { person in
+                    RowDivider()
+                    SettingsRow(title: "\(person.nickname) · @\(person.username)", subtitle: person.online ? "在线" : "离线") {
+                        if let relation = cloud.friends.first(where: { $0.id == person.id }) {
+                            Text(relation.status == "accepted" ? "已是好友" : relation.incoming ? "收到申请" : "已申请")
+                                .font(.system(size: 12)).foregroundColor(.secondary)
+                        } else {
+                            Button("添加好友") { cloud.requestFriend(person.username) { _ in } }
+                                .disabled(cloud.busy || !cloud.connected)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func friendDetail(_ friend: CloudVisitClient.Friend) -> String {
+        if !friend.online { return "离线或未开启串门" }
+        return "在线 · \((VisitDoorMode(rawValue: friend.door) ?? .closed).peerStatus)"
+    }
+}

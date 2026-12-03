@@ -161,6 +161,8 @@ enum VisitorEffect: Equatable {
     case stars(CGFloat)
     /// 气鼓鼓（头上一个怒气符号）
     case anger(CGFloat)
+    /// 王之霸气：向外扩散的金色威慑波。
+    case royalAura(CGFloat)
     /// 木桩在猫的哪边（画布单位，相对脚底）、绳子拽紧了没有
     case leash(stakeOffset: CGFloat, taut: Bool)
     /// 打架对峙：背毛竖起来

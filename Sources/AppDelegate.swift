@@ -784,7 +784,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let floor = RoamSurface(id: 0, minX: visible.minX, maxX: visible.maxX, y: visible.minY + 2)
         // 文件在另一块屏幕上、小猫正在这块屏幕上溜达：先叫它回座位，再从座位跳过去
         // 同事的猫来串门：自家猫放下手头的事去陪它玩一会儿，你在打字就玩够一会儿回座位，过一阵又惦记着去玩
-        let canPlay = settings.visits && !physics.isInMeeting && !physics.agentNeedsYou && !fileKick.isBusy
+        let frightened = visits.hostIsFrightened(at: now)
+        let canPlay = !frightened && settings.visits && !physics.isInMeeting && !physics.agentNeedsYou && !fileKick.isBusy
             && focus.timer.phase != .focusing && !visits.isOut && physics.feedAge == nil
         // 专注模式：不自己跳下座位陪客人玩（点了「打一架」照样冲过去）
         let playing = visits.updatePlaydate(now: now, canPlay: canPlay, autoPlay: canPlay && !settings.focusMode,
@@ -795,7 +796,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let catSpot = roam.isHome ? CGPoint(x: home.midX, y: home.minY) : roam.pos
         let kickTarget = holdKick ? nil : fileKick.kickTarget(for: "home", surfaces: roamSurfaces, floor: floor,
                                                               scale: k * CatRenderer.walkerArtScale, from: catSpot)
-        let world = RoamWorld(
+        var world = RoamWorld(
             floor: floor,
             windowTops: roamSurfaces,
             seat: CGPoint(x: home.minX + CatPhysics.seatAnchor.x * k, y: home.maxY - CatPhysics.seatAnchor.y * k),
@@ -827,6 +828,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             visitExit: visits.exitEdge,
             playmate: playmate
         )
+        if frightened {
+            world.mustStayHome = true
+            world.wanderAllowed = false
+            world.signTarget = nil; world.focusSpot = nil; world.kickTarget = nil
+            world.playmate = nil; world.visitExit = nil; world.cursor = nil
+            world.knockAllowed = false
+        }
+        physics.royalRoarProgress = visits.royalPresence.active(at: now).flatMap {
+            $0.actor == .host ? $0.progress(at: now) : nil
+        }
         if let path = roamLogPath, now - lastRoamLog > 0.5 {
             lastRoamLog = now
             let format = "%.1f home=%d pose=%@ pos=(%.0f,%.0f) surf=%@ seat=(%.0f,%.0f) homeFrame=%@ visible=%@ "
@@ -847,7 +858,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             appendRoamLog(line)
         }
         // 自家猫正在和客人猫打架：漫游停下，原地打完
-        let hostFight = visits.hostFightLook(now: now)
+        let hostFight = visits.hostFightLook(now: now, facing: roam.facing)
         for event in hostFight == nil ? roam.update(dt: dt, world: world) : [] {
             switch event {
             case .leftSeat:
@@ -954,7 +965,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // 打架打输了还没好的伤；打着架时照打架的样子画（对峙炸毛、结果冒星星或掉眼泪）
         window.walkerView.pose.injuries = MyInjuries.shared.state.current(at: Date())
         if let hostFight { window.walkerView.pose.apply(hostFight) }
-        window.walkerView.effects = hostFight?.effects ?? []
+        window.walkerView.effects = hostFight?.effects ?? (frightened ? [.tear] : [])
         // 屏幕边换算到画布坐标：走出屏幕、偷看时屏幕外的部分不画
         // 跨屏大跳的半空中（还在别的屏幕上）：不裁，整只猫飞过去
         let leapingAcross = roam.pose == .air && !screen.frame.contains(roam.pos)
@@ -1190,6 +1201,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 doorItem.state = CatSettings.shared.visitDoorMode == door ? .on : .off
             }
             submenu.addItem(.separator())
+            if !visits.isOut, CatProfile.mine.petSpec?.hasRoyalPresence == true {
+                let roar = add("🐯 王之霸气（生气）", #selector(royalRoarFromMenu))
+                roar.isEnabled = visits.canUseRoyalPresence(.host, now: CACurrentMediaTime())
+            }
             if let left = visits.leashedLeft {
                 _ = add("🪢 小猫在同事家被拴住了，还有 \(VisitorLeash.countdown(left))", nil)
             } else if let knock = visits.knocking {
@@ -1284,6 +1299,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let door = sender.representedObject as? VisitDoorMode else { return }
         setVisitDoor(door)
     }
+
+    @objc private func royalRoarFromMenu() { visits.activateRoyalPresence(.host) }
 
     @objc private func recallFromMenu() { visits.recall(byUser: true) }
 

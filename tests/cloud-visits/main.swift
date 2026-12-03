@@ -1,0 +1,98 @@
+import Foundation
+import CoreGraphics
+struct PetSpec: Codable, Equatable {}
+func check(_ condition: @autoclosure () -> Bool, _ message: String) {
+    if !condition() { fputs("FAIL: \(message)\n", stderr); exit(1) }
+}
+func wait(_ label: String, seconds: Double = 12, until condition: () -> Bool) {
+    let end = Date().addingTimeInterval(seconds)
+    while !condition() && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+    if !condition() { print("DEBUG:", a.status, b.status, "guestClosed", closed, "hostClosed", incomingClosed, "aFriends", a.friends.count, "bFriends", b.friends.count) }
+    check(condition(), label)
+}
+let base = URL(string: CommandLine.arguments[1])!
+let a = CloudVisitClient(baseURL: base, persists: false)
+let b = CloudVisitClient(baseURL: base, persists: false)
+for (client, name) in [(a, "alice"), (b, "bobby")] {
+    client.configure(enabled: true, peerID: "device-" + name, name: name, door: .open)
+    var done = false, ok = false
+    client.login(username: name, password: "local-test-password") { ok = $0; done = true }
+    wait("login \(name)") { done }
+    check(ok, client.status)
+}
+wait("connected") { a.connected && b.connected }
+if let friend = a.friends.first {
+    a.updateFriend(friend, action: "remove")
+    wait("reset fixtures") { a.friends.isEmpty && b.friends.isEmpty }
+}
+check(a.visibility == .private && a.directory.isEmpty, "private by default")
+a.setVisibility(.public); b.setVisibility(.public)
+wait("public discovery") { a.visibility == .public && b.visibility == .public && a.directory.count == 1 && b.directory.count == 1 && !a.busy && !b.busy }
+b.setVisibility(.private)
+wait("private user hidden") { a.directory.isEmpty && b.directory.isEmpty && b.visibility == .private && !b.busy }
+b.setVisibility(.public)
+wait("public restored") { a.directory.count == 1 && !b.busy }
+print("PASS: account visibility sync, public directory, immediate private exclusion")
+var requested = false
+a.requestFriend("bobby") { requested = $0 }
+wait("request") { requested && !b.friends.isEmpty }
+check(!a.friends.contains(where: { $0.online }), "pending friends hidden")
+b.updateFriend(b.friends[0], action: "accept")
+wait("accepted online") { a.friends.contains(where: { $0.online }) && b.friends.contains(where: { $0.online }) }
+var host: VisitLink?
+var guest: VisitLink?
+var received: [String] = []
+var closed = false
+b.onIncoming = { link in
+    host = link
+    link.onMessage = { message in
+        switch message {
+        case .knock(let profile, _, let letter, _, let image):
+            check(profile.name == "阿橘", "profile survives relay")
+            check(letter == "下午一起喝咖啡吗？", "Chinese letter survives relay")
+            check(image?.count == 400000, "large attachment survives relay")
+            received.append("knock")
+            link.send(.welcome)
+        case .enter:
+            received.append("enter")
+            link.send(.read)
+            link.send(.happened(event: "fed"))
+            link.send(.bye(reply: "好呀！"), thenClose: true)
+        default: break
+        }
+    }
+    link.start()
+}
+guest = a.connect(to: a.friends[0].id)
+guest!.onMessage = { message in
+    switch message {
+    case .welcome: received.append("welcome"); guest!.send(.enter)
+    case .read: received.append("read")
+    case .happened: received.append("happened")
+    case .bye(let reply): check(reply == "好呀！", "final payload before close"); received.append("bye"); guest!.close()
+    default: break
+    }
+}
+guest!.onClose = { closed = true }
+let profile = CatProfile(name: "阿橘", breed: "大橘", coat: "orange", eye: "amber", petID: nil, accessory: "none")
+guest!.send(.knock(profile: profile, version: VisitService.protocolVersion, letter: "下午一起喝咖啡吗？", image: String(repeating: "a", count: 400000)))
+wait("bidirectional visit", seconds: 20) { closed }
+check(received == ["knock", "welcome", "enter", "read", "happened", "bye"], "message ordering: \(received)")
+print("PASS: two Swift clients, friend approval, 400 KB attachment, bidirectional visit, final reply before close")
+// Revoke an active visit; both ends must close without delivering further messages.
+var incomingClosed = false
+b.onIncoming = { link in
+    host = link; link.onMessage = { _ in link.send(.welcome) }
+    link.onClose = { incomingClosed = true }; link.start()
+}
+closed = false; var welcomed = false
+guest = a.connect(to: a.friends[0].id)
+guest!.onClose = { closed = true }
+guest!.onMessage = { if case .welcome = $0 { welcomed = true } }
+guest!.send(.knock(profile: profile))
+wait("second visit") { welcomed }
+b.updateFriend(b.friends[0], action: "remove")
+wait("revocation closes both clients") { closed && incomingClosed && a.friends.isEmpty }
+print("PASS: removing friendship immediately terminates both transports")
+a.logout(); b.logout()
+RunLoop.main.run(until: Date().addingTimeInterval(0.3))

@@ -1,0 +1,209 @@
+// Exercises the same portable C++ client and protocol used by the Win32 application.
+// curl replaces only WinHTTP for macOS-hosted integration tests. No production credentials.
+#include "CloudVisitClient.hpp"
+#include "VisitProtocol.hpp"
+#include <curl/curl.h>
+#include <iostream>
+#include <cstdlib>
+using namespace coolcat;
+static void check(bool condition, const std::string& message) {
+    if (!condition) {
+        std::cerr << "FAIL: " << message << std::endl;
+        std::exit(1);
+    }
+}
+static size_t writeBody(char* p, size_t a, size_t b, void* out) {
+    static_cast<std::string*>(out)->append(p, a * b);
+    return a * b;
+}
+static CloudVisitClient::HTTP transport(const std::string& base) {
+    return [base](const std::string& path, const std::string& body, const std::string& token) {
+        CloudVisitClient::Response out;
+        auto c = curl_easy_init();
+        check(c, "curl init");
+        auto url = base + "/api/cat/" + path;
+        curl_slist* headers = nullptr;
+        headers = curl_slist_append(headers, "Content-Type: application/json");
+        headers = curl_slist_append(headers, "X-Chat-Request: 1");
+        if (!token.empty()) headers = curl_slist_append(headers, ("Authorization: Bearer " + token).c_str());
+        curl_easy_setopt(c, CURLOPT_URL, url.c_str());
+        curl_easy_setopt(c, CURLOPT_HTTPHEADER, headers);
+        curl_easy_setopt(c, CURLOPT_POSTFIELDS, body.data());
+        curl_easy_setopt(c, CURLOPT_POSTFIELDSIZE, long(body.size()));
+        curl_easy_setopt(c, CURLOPT_TIMEOUT, 8L);
+        curl_easy_setopt(c, CURLOPT_NOPROXY, "*");
+        curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, writeBody);
+        curl_easy_setopt(c, CURLOPT_WRITEDATA, &out.body);
+        auto rc = curl_easy_perform(c);
+        long code = 0;
+        curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &code);
+        out.code = int(code);
+        if (rc != CURLE_OK) out.error = curl_easy_strerror(rc);
+        curl_slist_free_all(headers);
+        curl_easy_cleanup(c);
+        return out;
+    };
+}
+static void waitFor(const std::string& label, std::initializer_list<CloudVisitClient*> clients,
+                    std::function<bool()> condition, double seconds = 15) {
+    const auto end = cloudjson::clock() + seconds;
+    while (!condition() && cloudjson::clock() < end) {
+        for (auto c : clients) c->pump();
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    if (!condition()) {
+        for (auto c : clients) std::cerr << c->status << " ";
+        std::cerr << std::endl;
+    }
+    check(condition(), label);
+}
+static void accountTests(const std::string& base) {
+    CloudVisitClient a(transport(base)), b(transport(base));
+    std::string saved;
+    int saves = 0;
+    a.saveToken = [&](const std::string& token) {
+        saved = token;
+        ++saves;
+        return true;
+    };
+    a.configure(true, "device-cpp-alice", "阿橘", "open", 7);
+    b.configure(true, "device-cpp-bobby", "小白", "open", 7);
+    a.login("alice", "wrong-password");
+    waitFor("bad login completes", {&a}, [&] { return !a.busy; });
+    check(!a.loggedIn && saved.empty(), "wrong password cannot authenticate");
+    a.login("alice", "local-test-password");
+    b.login("bobby", "local-test-password");
+    waitFor("C++ account login", {&a, &b}, [&] { return a.connected && b.connected; });
+    check(!saved.empty() && saves == 1, "only token passed to credential storage");
+    check(a.visibility == "private" && a.directory.empty(), "private by default");
+    a.setVisibility("public");
+    b.setVisibility("public");
+    waitFor("C++ public discovery", {&a, &b},
+            [&] { return a.directory.size() == 1 && b.directory.size() == 1 && !a.busy && !b.busy; });
+    b.setVisibility("private");
+    waitFor("C++ private hidden", {&a, &b},
+            [&] { return b.visibility == "private" && a.directory.empty() && b.directory.empty() && !b.busy; });
+    a.requestFriend("bobby");
+    waitFor("friend request", {&a, &b}, [&] { return !b.friends.empty() && !a.busy; });
+    check(b.friends[0].incoming && !b.friends[0].online, "pending is not an online peer");
+    b.updateFriend(b.friends[0].id, "remove");
+    waitFor("reject request", {&a, &b}, [&] { return a.friends.empty() && b.friends.empty() && !b.busy; });
+    a.requestFriend("bobby");
+    waitFor("request again", {&a, &b}, [&] { return !b.friends.empty() && !a.busy; });
+    b.updateFriend(b.friends[0].id, "accept");
+    waitFor("mutual friendship", {&a, &b}, [&] { return !a.friends.empty() && a.friends[0].online && !b.busy; });
+    // Same account is deliberately restored to a second client, then a fresh login revokes both old tokens.
+    CloudVisitClient restored(transport(base));
+    restored.restore(saved);
+    restored.configure(false, "restored-device", "阿橘", "closed", 7);
+    waitFor("saved token restored", {&restored, &b},
+            [&] { return restored.connected && restored.user.username == "alice"; });
+    check(restored.visibility == "public" && restored.friends[0].status == "accepted",
+          "account privacy/friends persisted across client restart");
+    CloudVisitClient replacement(transport(base));
+    replacement.configure(false, "replacement-device", "阿橘", "closed", 7);
+    replacement.login("alice", "local-test-password");
+    waitFor("replacement login invalidates saved token", {&a, &b, &restored, &replacement},
+            [&] { return replacement.connected && !a.loggedIn && !restored.loggedIn; });
+    check(saved.empty(), "401 deletes old credentials");
+    replacement.updateFriend(replacement.friends[0].id, "remove");
+    waitFor("remove friend", {&replacement, &b},
+            [&] { return replacement.friends.empty() && b.friends.empty() && !replacement.busy; });
+    replacement.setVisibility("private");
+    waitFor("restore default", {&replacement},
+            [&] { return replacement.visibility == "private" && !replacement.busy; });
+    replacement.logout();
+    b.logout();
+    check(!replacement.loggedIn && !b.loggedIn, "logout clears local state");
+    waitFor("flush logout", {&replacement, &b}, [] {
+        static auto start = cloudjson::clock();
+        return cloudjson::clock() - start > .3;
+    });
+    std::cout << "PASS: C++ login errors, saved-token restore, replacement login/401 cleanup, privacy persistence, "
+                 "discovery, request/reject/accept/remove, logout"
+              << std::endl;
+}
+static void interoperability(const std::string& base) {
+    CloudVisitClient c(transport(base));
+    c.configure(true, "device-cpp-bobby", "小白", "open", 7);
+    c.login("bobby", "local-test-password");
+    waitFor("C++ login", {&c}, [&] { return c.connected; });
+    c.setVisibility("public");
+    bool accepted = false, hostDone = false, guestDone = false, revoked = false, welcome = false;
+    int guestMessages = 0;
+    std::string guest, active;
+    auto send = [&](const std::string& id, const VisitMessage& message, bool closing = false) {
+        auto line = message.encodedLine();
+        check(bool(line), "C++ message encoding");
+        c.send(id, *line, closing);
+    };
+    c.onMessage = [&](const std::string& id, const std::string& line, bool closing) {
+        auto json = Json::parse(line);
+        auto decoded = json ? VisitMessage::decode(*json) : std::nullopt;
+        check(bool(decoded), "Swift message decodes in C++");
+        auto m = *decoded;
+        if (id == guest) {
+            ++guestMessages;
+            if (m.kind == VisitMessage::Kind::welcome) send(id, VisitMessage::enter());
+            if (m.kind == VisitMessage::Kind::fought)
+                check(m.won && m.injuries == std::optional<std::vector<std::string>>({"scratch"}),
+                      "fight payload Swift to C++");
+            if (m.kind == VisitMessage::Kind::bye) {
+                check(m.reply == "好呀！" && closing, "Swift final reply delivered before closure");
+                guestDone = true;
+            }
+        } else if (id == active) {
+            if (m.kind == VisitMessage::Kind::welcome) welcome = true;
+        } else if (m.kind == VisitMessage::Kind::knock) {
+            check(m.profile.name == "阿橘" && m.letter == "下午一起喝咖啡吗？" && m.image && m.image->size() == 400000,
+                  "Swift 400 KB attachment and Chinese profile");
+            send(id, VisitMessage::answering());
+            send(id, VisitMessage::welcome());
+        } else if (m.kind == VisitMessage::Kind::enter) {
+            send(id, VisitMessage::read());
+            send(id, VisitMessage::happened("fed"));
+            send(id, VisitMessage::fought(true, std::vector<std::string>{"scratch"}));
+            send(id, VisitMessage::bye("好呀！"), true);
+            hostDone = true;
+        }
+    };
+    c.onClosed = [&](const std::string& id) {
+        if (id == active) revoked = true;
+    };
+    waitFor(
+        "accept Swift friend", {&c},
+        [&] {
+            if (!accepted && !c.busy && !c.friends.empty() && c.friends[0].status == "pending" &&
+                c.friends[0].incoming) {
+                accepted = true;
+                c.updateFriend(c.friends[0].id, "accept");
+            }
+            return !c.friends.empty() && c.friends[0].online && !c.busy;
+        },
+        25);
+    waitFor("Swift visits C++", {&c}, [&] { return hostDone; }, 25);
+    CatProfile profile{"小白", "大橘", "orange", "amber", std::nullopt, "none"};
+    guest = c.connect(c.friends[0].id);
+    send(guest, VisitMessage::knock(profile, 7, "Windows 来串门", std::nullopt, std::string(400000, 'b')));
+    waitFor("C++ visits Swift", {&c}, [&] { return guestDone; }, 25);
+    check(guestMessages == 6, "Swift message ordering and delivery count");
+    active = c.connect(c.friends[0].id);
+    send(active, VisitMessage::knock(profile));
+    waitFor("friend removal closes C++ channel", {&c}, [&] { return welcome && revoked && c.friends.empty(); }, 25);
+    c.logout();
+    waitFor("flush logout", {&c}, [] {
+        static auto start = cloudjson::clock();
+        return cloudjson::clock() - start > .3;
+    });
+    std::cout << "PASS: real C++ ↔ Swift clients, mutual visits, 400 KB attachments each way, Chinese letters, "
+                 "answering/welcome/enter/read/actions/fights/final replies, active friendship revocation"
+              << std::endl;
+}
+int main(int argc, char** argv) {
+    check(argc == 3, "usage: check URL accounts|interop");
+    curl_global_init(CURL_GLOBAL_DEFAULT);
+    if (std::string(argv[2]) == "accounts")
+        accountTests(argv[1]);
+    else
+        interoperability(argv[1]);
+}

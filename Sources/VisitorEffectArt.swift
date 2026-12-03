@@ -56,6 +56,8 @@ extension RoamView {
                 }
             case .stars(let progress) where front:
                 drawStars(progress: progress)
+            case .royalAura(let progress) where front:
+                CatRenderer.drawRoyalAura(in: ctx, center: headPoint, radius: 42, progress: progress)
             case .anger(let progress) where front:
                 let bob = sin(progress * .pi * 6) * 1.5
                 drawEmoji("💢", size: 17, center: CGPoint(x: headPoint.x + pose.facing * 26, y: headPoint.y - 40 + bob))

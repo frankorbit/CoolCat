@@ -32,6 +32,9 @@ extension VisitCompanion {
             return [VisitActionItem(title: "🏠 正要回家了", enabled: false) {}]
         }
         // 打着架：揍、喂这些点了也只会排着队等打完，先都不让点
+        if royalPresence.active(at: CACurrentMediaTime()) != nil {
+            return [VisitActionItem(title: "🐯 正在释放王之霸气", enabled: false) {}]
+        }
         if fight?.visitorID == visitor.id {
             return [VisitActionItem(title: "🥊 正在打架，等打完", enabled: false) {}]
         }
@@ -51,6 +54,12 @@ extension VisitCompanion {
             VisitActionItem(title: action.menuTitle, enabled: free) { [weak self, weak window] in
                 if let window { self?.perform(action, onVisitorIn: window) }
             }
+        }
+        if visitor.profile.petSpec?.hasRoyalPresence == true {
+            items.append(VisitActionItem(title: "🐯 王之霸气（生气）",
+                enabled: canUseRoyalPresence(.visitor(visitorID), now: CACurrentMediaTime())) { [weak self] in
+                    self?.activateRoyalPresence(.visitor(visitorID))
+                })
         }
         let replyTitle = visitor.reply == nil
             ? (visitor.letter != nil ? "💬 给它回句话…" : "💬 让它带句话回去…")
@@ -200,6 +209,7 @@ extension VisitCompanion {
     /// 自家猫在同事家遇到了事：冒个气泡、记仇记恩；被拴住了这段时间叫不回来
     func guestHappened(_ raw: String, seconds: Double?) {
         let now = CACurrentMediaTime()
+        if guestRoyalEvent(raw, now: now) { return }
         guard var current = trip, current.state == .away, let event = VisitEvent(rawValue: raw),
               current.eventCount < Self.maxEventsPerTrip,
               event == .unleash || now - current.lastEventAt >= Self.minEventGap else { return }

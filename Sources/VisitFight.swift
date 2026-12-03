@@ -140,3 +140,43 @@ struct VisitFight {
         return picked
     }
 }
+
+// MARK: - 王之霸气
+
+/// 技能由宠物所在的主人家统一裁决，避免两端各算一次。
+struct RoyalPresence {
+    enum Actor: Hashable { case host, visitor(UUID) }
+    struct Cast {
+        let actor: Actor
+        let startedAt: TimeInterval
+        func progress(at now: TimeInterval) -> CGFloat {
+            CGFloat(min(1, max(0, (now - startedAt) / RoyalPresence.duration)))
+        }
+    }
+    static let duration: TimeInterval = 1.8
+    static let cooldown: TimeInterval = 12
+    static let frightDuration: TimeInterval = 8
+    static let roarEvent = "royalRoar"
+    static let frightEvent = "royalFright"
+    private(set) var cast: Cast?
+    private var lastCast: [Actor: TimeInterval] = [:]
+    private(set) var hostFrightenedUntil: TimeInterval = 0
+
+    func active(at now: TimeInterval) -> Cast? {
+        cast.flatMap { now >= $0.startedAt && now < $0.startedAt + Self.duration ? $0 : nil }
+    }
+    func ready(_ actor: Actor, at now: TimeInterval) -> Bool {
+        active(at: now) == nil && now - (lastCast[actor] ?? -.infinity) >= Self.cooldown
+    }
+    mutating func start(_ actor: Actor, at now: TimeInterval, frightenHost: Bool) -> Bool {
+        guard now.isFinite, ready(actor, at: now) else { return false }
+        cast = Cast(actor: actor, startedAt: now)
+        lastCast[actor] = now
+        if frightenHost { hostFrightenedUntil = now + Self.frightDuration }
+        return true
+    }
+    mutating func forgetVisitor(_ id: UUID) {
+        lastCast.removeValue(forKey: .visitor(id))
+        if cast?.actor == .visitor(id) { cast = nil }
+    }
+}
