@@ -164,8 +164,38 @@ if CommandLine.arguments.count > 1 {
     }
 }
 
+// 暗号：按住 ⌘⇧ 连按 5 下 O
+struct Press {
+    var key: PhysicalKey
+    var mods: Set<PhysicalKey>
+    var at: CFTimeInterval
+}
+func unlocks(_ presses: [Press]) -> [Bool] {
+    var gesture = ClawUnlockGesture()
+    return presses.map { gesture.keyDown($0.key, held: $0.mods.union([$0.key]), now: $0.at) }
+}
+let cmdShift: Set<PhysicalKey> = [.leftCommand, .leftShift]
+let fiveOs = (0..<5).map { Press(key: .o, mods: cmdShift, at: CFTimeInterval($0) * 0.3) }
+check(unlocks(fiveOs) == [false, false, false, false, true], "⌘⇧ + 5×O unlocks on the fifth press")
+check(unlocks(Array(fiveOs.prefix(4))).allSatisfy { !$0 }, "4×O is not enough")
+check(!unlocks(fiveOs.map { Press(key: $0.key, mods: [.leftShift], at: $0.at) }).contains(true), "O without ⌘ does not count")
+check(!unlocks(fiveOs.map { Press(key: $0.key, mods: [.leftCommand], at: $0.at) }).contains(true), "O without ⇧ does not count")
+check(!unlocks(fiveOs.map { Press(key: $0.key, mods: cmdShift.union([.leftOption]), at: $0.at) }).contains(true), "extra ⌥ does not count")
+var interrupted = fiveOs
+interrupted.insert(Press(key: .p, mods: cmdShift, at: 0.65), at: 3)
+check(!unlocks(interrupted).contains(true), "another key in between restarts the count")
+var slow = fiveOs
+slow[4].at = slow[3].at + 1.5
+check(!unlocks(slow).contains(true), "a pause longer than 1 s restarts the count")
+var withModifiers = fiveOs
+withModifiers.insert(Press(key: .rightShift, mods: cmdShift, at: 0.5), at: 2)
+check(unlocks(withModifiers).last == true, "pressing ⌘ / ⇧ again does not break the gesture")
+let tenOs = (0..<10).map { Press(key: .o, mods: cmdShift, at: CFTimeInterval($0) * 0.3) }
+check(unlocks(tenOs).enumerated().filter { $0.element }.map(\.offset) == [4, 9],
+      "the count restarts after each toggle (presses 5 and 10)")
+
 if failures > 0 {
     fputs("\(failures) claw check(s) failed\n", stderr)
     exit(1)
 }
-print("PASS: claw rig, carried roam, lookbook and grab protocol checks passed.")
+print("PASS: claw rig, carried roam, lookbook, grab protocol and unlock gesture checks passed.")

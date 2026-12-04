@@ -28,6 +28,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let focus = FocusCompanion()
     /// 踢飞文件：Finder 右键「CoolCat 小猫踢飞（移到废纸篓）」，小猫跑过去一脚把它踢出屏幕
     private let fileKick = FileKickCompanion()
+    /// 机械飞爪的暗号（按住 ⌘⇧ 连按 5 下 O）
+    private var clawUnlock = ClawUnlockGesture()
     /// 串门：和局域网里同事的小猫互相串门
     private let visits = VisitCompanion()
     /// 串门带话 / 回话输入弹窗
@@ -147,6 +149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         engine.onKeyDown = { [weak self] key in
             DispatchQueue.main.async {
                 self?.overlayWindow.catView.physics.triggerKeyDown(key)
+                self?.checkClawUnlock(key)
                 // 踢之前按 Esc：不踢了，文件放回原处
                 if key == .escape { self?.fileKick.cancel() }
                 // 只认在终端/IDE 里、且没按修饰键的按键：在 Slack 里按回车、⌘1 切标签、⌘⇧3 截图都不算回应 Claude
@@ -1390,8 +1393,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         visits.visit(peer)
     }
 
-    /// 「🦾 机械飞爪」：把同事的猫抓过来揍一顿（对方版本旧就抓个分身）
+    /// 暗号（按住 ⌘⇧ 连按 5 下 O）：打开 / 藏起机械飞爪
+    private func checkClawUnlock(_ key: PhysicalKey) {
+        let held = InputEngine.shared.activeKeys.union([key])
+        guard clawUnlock.keyDown(key, held: held, now: CACurrentMediaTime()) else { return }
+        let settings = CatSettings.shared
+        settings.clawUnlocked.toggle()
+        overlayWindow.catView.physics.showVisitNotice(settings.clawUnlocked
+            ? "🦾 机械飞爪已解锁：在「🏠 串门」里点同事就能抓"
+            : "🦾 机械飞爪藏起来了")
+    }
+
+    /// 「🦾 机械飞爪」：把同事的猫抓过来揍一顿（对方版本旧就抓个分身）；没用暗号解锁时不出现
     private func addClawItem(for peer: VisitNetwork.Peer, to submenu: NSMenu) {
+        guard CatSettings.shared.clawUnlocked else { return }
         var title = peer.clawAware ? "　🦾 机械飞爪：把「\(peer.name)」抓过来揍一顿"
             : "　🦾 机械飞爪：抓「\(peer.name)」的分身来揍（对方版本旧）"
         let blocker = visits.clawBlocker(for: peer)

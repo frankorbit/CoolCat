@@ -174,6 +174,11 @@ final class CatSettings {
     var visitNoteDefaultStyle: VisitNoteStyle {
         didSet { UserDefaults.standard.set(visitNoteDefaultStyle.rawValue, forKey: "CoolCat.VisitNoteDefaultStyle") }
     }
+    /// 机械飞爪解锁了没（默认藏着：按住 ⌘⇧ 连按 5 下 O 打开 / 再藏起来）。只管自己菜单里有没有「🦾 机械飞爪」，
+    /// 被同事抓不受影响
+    var clawUnlocked: Bool {
+        didSet { UserDefaults.standard.set(clawUnlocked, forKey: "CoolCat.ClawUnlocked") }
+    }
     /// 亲密度解锁的装扮
     var accessory: CatAccessory {
         didSet { if persistChanges { UserDefaults.standard.set(accessory.rawValue, forKey: "CoolCat.Accessory") } }
@@ -284,6 +289,7 @@ final class CatSettings {
         visitDoorMode = d.string(forKey: "CoolCat.VisitDoorMode").flatMap(VisitDoorMode.init(rawValue:))
             ?? (d.bool(forKey: "CoolCat.VisitClosedDoor") ? .closed : .open)
         visitNoteDefaultStyle = d.string(forKey: "CoolCat.VisitNoteDefaultStyle").flatMap(VisitNoteStyle.init(rawValue:)) ?? .envelope
+        clawUnlocked = d.bool(forKey: "CoolCat.ClawUnlocked")
         roaming = d.object(forKey: "CoolCat.Roaming") as? Bool ?? true
         focusMode = d.bool(forKey: "CoolCat.FocusMode")
         lifeMorning = d.object(forKey: "CoolCat.LifeMorning") as? Bool ?? true

@@ -169,6 +169,8 @@ struct AppState {
     std::unique_ptr<FocusCompanion> focus;
     /// 踢飞文件：图标是 GDI+ 位图，GdiplusShutdown 之前放掉
     std::unique_ptr<FileKickCompanion> fileKick;
+    /// 机械飞爪的暗号（按住 Ctrl+Shift 连按 5 下 O）
+    ClawUnlockGesture clawUnlock;
     /// 右键 /「发送到」送来的文件攒一小会儿再一起踢（queueKickFiles）
     std::vector<std::string> kickBatch;
     double kickBatchDue = 0;
@@ -1653,8 +1655,20 @@ std::string clockText(Date date) {
 
 /// 菜单「🏠 串门」：开门 / 关门 / 不合群、去哪位同事家、给同事带话、叫小猫回来、逗在场的客人猫、小本本、最近带话、
 /// 名字（macOS 的 visitMenuItem）；串门的其余选项在「设置 → 互动」
-/// 「🦾 机械飞爪」：把同事的猫抓过来揍一顿（对方版本旧就抓个分身）
+/// 暗号（按住 Ctrl+Shift 连按 5 下 O）：打开 / 藏起机械飞爪（macOS 的 checkClawUnlock）
+void checkClawUnlock(AppState& app, PhysicalKey key) {
+    std::unordered_set<PhysicalKey> held = InputEngine::shared().activeKeys();
+    held.insert(key);
+    if (!app.clawUnlock.keyDown(key, held, nowSeconds())) return;
+    CatSettings& settings = CatSettings::shared();
+    settings.setClawUnlocked(!settings.clawUnlocked);
+    app.physics->showVisitNotice(settings.clawUnlocked ? "🦾 机械飞爪已解锁：在「🏠 串门」里点同事就能抓"
+                                                       : "🦾 机械飞爪藏起来了");
+}
+
+/// 「🦾 机械飞爪」：把同事的猫抓过来揍一顿（对方版本旧就抓个分身）；没用暗号解锁时不出现
 void addClawItem(AppState& app, VisitMenuBuilder& builder, HMENU sub, const VisitCompanion::Peer& peer) {
+    if (!CatSettings::shared().clawUnlocked) return;
     std::string title = peer.clawAware ? "　🦾 机械飞爪：把「" + peer.name + "」抓过来揍一顿"
                                        : "　🦾 机械飞爪：抓「" + peer.name + "」的分身来揍（对方版本旧）";
     const std::optional<std::string> blocker = app.visits->clawBlocker(peer);
@@ -2701,6 +2715,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     // Raw Input 在 UI 线程上处理，回调就在 UI 线程上
     app.input->onKeyDown = [&](PhysicalKey k) {
         app.physics->triggerKeyDown(k);
+        checkClawUnlock(app, k);
         // 踢之前按 Esc：不踢了，文件放回原处
         if (k == PhysicalKey::escape && app.fileKick) app.fileKick->cancel();
         // 只认在终端 / IDE 里、且没按修饰键的按键：在微信里按回车、Ctrl+1 切标签、Win+Shift+S 截图都不算回应 Claude

@@ -498,6 +498,13 @@ public:
         visitNoteDefaultStyle = value;
         Defaults::standard().setString("CoolCat.VisitNoteDefaultStyle", rawValue(visitNoteDefaultStyle));
     }
+    /// 机械飞爪解锁了没（默认藏着：按住 Ctrl+Shift（macOS 是 ⌘⇧）连按 5 下 O 打开 / 再藏起来）。
+    /// 只管自己菜单里有没有「🦾 机械飞爪」，被同事抓不受影响
+    bool clawUnlocked = false;
+    void setClawUnlocked(bool value) {
+        clawUnlocked = value;
+        Defaults::standard().setBool("CoolCat.ClawUnlocked", clawUnlocked);
+    }
     /// 亲密度解锁的装扮
     CatAccessory accessory = CatAccessory::none;
     void setAccessory(CatAccessory value) {
@@ -643,6 +650,7 @@ private:
         std::optional<VisitNoteStyle> savedStyle;
         if (auto raw = d.string("CoolCat.VisitNoteDefaultStyle")) savedStyle = VisitNoteStyleFromRaw(*raw);
         visitNoteDefaultStyle = savedStyle.value_or(VisitNoteStyle::envelope);
+        clawUnlocked = d.boolean("CoolCat.ClawUnlocked").value_or(false);
         roaming = d.boolean("CoolCat.Roaming").value_or(true);
         focusMode = d.boolean("CoolCat.FocusMode").value_or(false);
         lifeMorning = d.boolean("CoolCat.LifeMorning").value_or(true);
