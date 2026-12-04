@@ -79,6 +79,31 @@ guest!.send(.knock(profile: profile, version: VisitService.protocolVersion, lett
 wait("bidirectional visit", seconds: 20) { closed }
 check(received == ["knock", "welcome", "enter", "read", "happened", "bye"], "message ordering: \(received)")
 print("PASS: two Swift clients, friend approval, 400 KB attachment, bidirectional visit, final reply before close")
+// 约架：两边都自报认得八角笼；战书能开新连接，duel 回完即关
+check(a.friends[0].arena == true && b.friends[0].arena == true, "arena capability synced")
+check(a.friends[0].power == MyCombatPower.shared.value, "power synced: \(String(describing: a.friends[0].power))")
+var challenged = false, dueled = false
+closed = false
+b.onIncoming = { link in
+    host = link
+    link.onMessage = { message in
+        guard case .challenge(let card, let from) = message else { return }
+        check(card.name == "阿橘" && from == "device-alice", "challenge card survives relay")
+        challenged = true
+        link.send(.duel(profile: card, seed: 4242, challengerWins: false, injuries: ["scratch"]), thenClose: true)
+    }
+    link.start()
+}
+guest = a.connect(to: a.friends[0].id)
+guest!.onMessage = { message in
+    guard case let .duel(_, seed, challengerWins, injuries) = message else { return }
+    check(seed == 4242 && !challengerWins && injuries == ["scratch"], "duel survives relay")
+    dueled = true
+}
+guest!.onClose = { closed = true }
+guest!.send(.challenge(profile: profile, from: "device-alice"))
+wait("challenge relay", seconds: 20) { challenged && dueled && closed }
+print("PASS: arena challenge opens a relay link, duel reply closes it")
 // Revoke an active visit; both ends must close without delivering further messages.
 var incomingClosed = false
 b.onIncoming = { link in

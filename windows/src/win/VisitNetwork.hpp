@@ -1211,7 +1211,7 @@ public:
         bool clawAware = false;
         /// 登记里写着 arena=1：认得约架（八角笼）
         bool arenaAware = false;
-        /// 登记里写着的战斗力（pw=；旧版本、公网好友没写）
+        /// 登记里写着的战斗力（局域网 pw=、公网同步的 power；旧版本没写）
         std::optional<int> power;
 
         bool canKnock() const { return door == VisitDoorMode::closed && version >= VisitService::knockSince; }
@@ -1221,8 +1221,8 @@ public:
         bool acceptsLetters() const { return version >= VisitService::lettersSince; }
         /// 带话能附图
         bool acceptsLetterImages() const { return version >= VisitService::letterImagesSince; }
-        /// 接得了战书：只认局域网登记里的 arena=1。公网转发只放行串门那几种消息（challenge / duel 会被拒），
-        /// 协议版本号也可能和别的分支撞上，所以不看版本号
+        /// 接得了战书：局域网认登记里的 arena=1，公网好友认小聚同步里的 arena（服务器放行战书、对方也认得才有）。
+        /// 协议版本号可能和别的分支撞上，所以不看版本号
         bool acceptsChallenges() const { return arenaAware; }
 
         friend bool operator==(const Peer& a, const Peer& b) {
@@ -2084,7 +2084,9 @@ private:
         if(cloudEnabled_ && cloud.connected)for(const auto& f:cloud.friends) {
             if(!f.online || f.status!="accepted" || std::any_of(all.begin(),all.end(),[&](const Peer& p){return p.id==f.peerID;}))continue;
             Peer p;p.id=f.peerID;p.name=CatProfile::cleanName(f.name);p.cloudUserID=f.id;p.version=f.version;
-            p.door=VisitDoorModeFromRaw(f.door).value_or(VisitDoorMode::closed);all.push_back(std::move(p));
+            p.door=VisitDoorModeFromRaw(f.door).value_or(VisitDoorMode::closed);
+            p.arenaAware=f.arena;if(f.arena)p.power=f.power;
+            all.push_back(std::move(p));
         }
         std::sort(all.begin(),all.end(),[](const Peer& a,const Peer& b){return a.name==b.name?a.id<b.id:a.name<b.name;});
         if(all==peers_)return;peers_=std::move(all);if(onPeersChanged)onPeersChanged(peers_);

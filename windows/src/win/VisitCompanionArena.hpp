@@ -15,7 +15,7 @@ namespace coolcat {
 template <class P>
 std::optional<std::string> VisitCompanionT<P>::challengeBlocker(const Peer& peer, Date at) const {
     if (!peer.acceptsChallenges()) {
-        return std::string(peer.cloudUserID ? "公网好友暂不支持约架" : "对方版本太旧，接不了战书");
+        return std::string(peer.cloudUserID ? "对方或小聚服务器版本太旧，接不了战书" : "对方版本太旧，接不了战书");
     }
     const CatSettings& settings = CatSettings::shared();
     if (!settings.visits || staysHome(settings.visitDoorMode)) return std::string("不合群中");

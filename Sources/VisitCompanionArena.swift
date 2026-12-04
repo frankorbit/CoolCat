@@ -55,7 +55,7 @@ extension VisitCompanion {
     /// 菜单里显示：现在下不了战书的原因（nil = 下得了）
     func challengeBlocker(for peer: VisitNetwork.Peer, now: Date = Date()) -> String? {
         guard peer.acceptsChallenges else {
-            return peer.cloudUserID != nil ? "公网好友暂不支持约架" : "对方版本太旧，接不了战书"
+            return peer.cloudUserID != nil ? "对方或小聚服务器版本太旧，接不了战书" : "对方版本太旧，接不了战书"
         }
         guard CatSettings.shared.visits, !CatSettings.shared.visitDoorMode.staysHome else { return "不合群中" }
         if peer.door == .antisocial { return "对方不合群" }

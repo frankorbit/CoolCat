@@ -20,27 +20,34 @@ func check(_ value: @autoclosure () -> Bool, _ label: String) { if !value() { fp
         a.requestFriend("bobby") { requested = $0 }
         wait("cross-platform friend approval") { requested && a.friends.first?.online == true }
         var retained: [VisitLink] = []
-        var incomingCount = 0, guestClosed = false, hostClosed = false, remove = false
+        var knocks = 0, guestClosed = false, hostClosed = false, remove = false, challenged = false
         a.onIncoming = { link in
-            retained.append(link); incomingCount += 1
-            let first = incomingCount == 1
+            retained.append(link)
+            var revocationVisit = false
             link.onMessage = { message in
                 switch message {
                 case .knock(let profile, _, let letter, _, let image):
                     check(profile.name == "小白", "C++ name decodes in Swift")
-                    if first {
+                    knocks += 1
+                    if knocks == 1 {
                         check(letter == "Windows 来串门" && image?.count == 400000, "C++ letter and large attachment")
                         link.send(.answering)
                     }
                     link.send(.welcome)
-                    if !first { remove = true }
+                    if knocks > 1 { remove = true; revocationVisit = true }
+                case let .challenge(card, from):
+                    // C++ 下的战书：应战，回 duel 后关
+                    check(card.name == "小白" && from == "device-cpp-bobby", "C++ challenge decodes in Swift")
+                    challenged = true
+                    let mine = CatProfile(name: "阿橘", breed: "大橘", coat: "orange", eye: "amber", petID: nil, accessory: "none")
+                    link.send(.duel(profile: mine, seed: 77, challengerWins: true, injuries: []), thenClose: true)
                 case .enter:
                     link.send(.read); link.send(.happened(event: "fed")); link.send(.fought(won: true, injuries: ["scratch"]))
                     link.send(.bye(reply: "好呀！"), thenClose: true)
                 default: break
                 }
             }
-            if !first { link.onClose = { hostClosed = true } }
+            link.onClose = { if revocationVisit { hostClosed = true } }
             link.start()
         }
         let guest = a.connect(to: a.friends[0].id)
@@ -60,6 +67,19 @@ func check(_ value: @autoclosure () -> Bool, _ label: String) { if !value() { fp
         guest.send(.knock(profile: CatProfile(name: "阿橘", breed: "大橘", coat: "orange", eye: "amber", petID: nil, accessory: "none"), version: 7, letter: "下午一起喝咖啡吗？", image: String(repeating: "a", count: 400000)))
         wait("C++ host final reply") { guestClosed }
         check(received == ["answering", "welcome", "read", "happened", "fought", "bye"], "C++ message ordering")
+        check(a.friends[0].arena == true && a.friends[0].power == 33, "C++ arena capability synced to Swift")
+        var dueled = false, arenaClosed = false
+        let arena = a.connect(to: a.friends[0].id)
+        arena.onMessage = { message in
+            guard case let .duel(card, seed, challengerWins, injuries) = message else { return }
+            check(card.name == "小白" && seed == 99 && !challengerWins && injuries == ["scratch"], "C++ duel decodes in Swift")
+            dueled = true
+        }
+        arena.onClose = { arenaClosed = true }
+        arena.send(.challenge(profile: CatProfile(name: "阿橘", breed: "大橘", coat: "orange", eye: "amber", petID: nil, accessory: "none"),
+                              from: "device-swift-alice"))
+        wait("C++ answers Swift challenge") { dueled && arenaClosed }
+        wait("C++ challenges Swift") { challenged }
         wait("C++ second visit ready for revocation") { remove && !a.busy }
         // Let the welcome leave the Swift client's serial outbox before severing the link.
         RunLoop.main.run(until: Date().addingTimeInterval(1.5))
@@ -68,6 +88,6 @@ func check(_ value: @autoclosure () -> Bool, _ label: String) { if !value() { fp
         RunLoop.main.run(until: Date().addingTimeInterval(1.5))
         a.logout()
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
-        print("PASS: Swift client decoded C++ messages, cross-platform discovery/approval, visit return and revocation")
+        print("PASS: Swift client decoded C++ messages, cross-platform discovery/approval, visit return, arena challenges and revocation")
     }
 }

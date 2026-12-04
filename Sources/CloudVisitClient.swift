@@ -13,6 +13,10 @@ final class CloudVisitClient: ObservableObject {
         let incoming, online: Bool
         let peer_id, name, door: String
         let version: Int
+        /// 对方认得八角笼约架（老服务器不回这一项：当不认得）
+        let arena: Bool?
+        /// 对方的战斗力（不认得约架的不报）
+        let power: Int?
     }
     enum Visibility: String, Decodable, CaseIterable {
         case `private`, `public`
@@ -205,7 +209,8 @@ final class CloudVisitClient: ObservableObject {
         let revision = socialRevision
         let epoch = generation
         request("poll", body: ["peer_id": peerID, "name": name, "door": door.rawValue,
-                               "version": VisitService.protocolVersion, "enabled": enabled, "after": cursor]) { [weak self] result in
+                               "version": VisitService.protocolVersion, "enabled": enabled, "after": cursor,
+                               "arena": true, "power": MyCombatPower.shared.value]) { [weak self] result in
             guard let self, self.generation == epoch else { return }
             self.polling = false
             // A pre-mutation snapshot must not restore removed friends or the old visibility.
@@ -233,7 +238,7 @@ final class CloudVisitClient: ObservableObject {
                         if channel == nil, let text = event.message,
                            let data = text.data(using: .utf8),
                            let message = try? JSONDecoder().decode(VisitMessage.self, from: data),
-                           case .knock = message {
+                           message.opensLink {
                             let link = self.makeLink(id: event.channel, peer: event.sender)
                             self.onIncoming?(link)
                             channel = self.channels[event.channel]

@@ -3,6 +3,7 @@
 #include <winhttp.h>
 #include <wincred.h>
 #include "../core/CloudVisitClient.hpp"
+#include "../core/CombatPower.hpp"
 #if defined(_MSC_VER)
 #pragma comment(lib, "winhttp.lib")
 #pragma comment(lib, "advapi32.lib")
@@ -92,6 +93,7 @@ inline CloudVisitClient& cloudVisitClient() {
         CloudVisitClient client{cloudwin::request};
         Instance() {
             client.saveToken = cloudwin::saveToken;
+            client.arenaPower = [] { return MyCombatPower::shared().value(); };
             client.restore(cloudwin::readToken());
         }
     };

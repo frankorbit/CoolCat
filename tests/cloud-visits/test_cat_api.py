@@ -46,6 +46,37 @@ class CatTests(ChatTests):
   result=self.poll(1);self.assertEqual([json.loads(e['message']) for e in result['events']],[{'knock':{}},{'bye':{}}]);self.assertTrue(result['events'][-1]['closing']);self.assertIn(ch,result['active_channels'])
   result=self.poll(1,after=result['events'][-1]['id']);self.assertNotIn(ch,result['active_channels'])
   self.assertEqual(self.send(0,2,ch,{'enter':{}}).status_code,409)
+ def test_arena_challenge_relay(self):
+  self.accept()
+  # 两边都没自报 arena：战书开不了新互动，名片上也不认得八角笼
+  friend=self.poll(0)['friends'][0];self.assertFalse(friend['arena']);self.assertIsNone(friend['power'])
+  self.assertEqual(self.send(0,2,None,{'challenge':{'profile':{},'from':'device000'}}).status_code,409)
+  self.poll(0,arena=True,power=42)
+  self.assertEqual(self.send(0,2,None,{'challenge':{'profile':{},'from':'device000'}}).status_code,409)
+  self.poll(1,arena=True,power=7)
+  friend=self.poll(0,arena=True,power=42)['friends'][0];self.assertTrue(friend['arena']);self.assertEqual(friend['power'],7)
+  ch=str(uuid.uuid4())
+  self.assertEqual(self.send(0,2,ch,{'challenge':{'profile':{},'from':'device000'}}).status_code,200)
+  self.assertEqual(self.send(1,1,ch,{'duel':{'profile':{},'seed':1,'challengerWins':True,'injuries':[]}},True).status_code,200)
+  self.assertEqual([list(json.loads(e['message'])) for e in self.poll(1)['events']],[['challenge']])
+  result=self.poll(0,arena=True);self.assertEqual([list(json.loads(e['message'])) for e in result['events']],[['duel']]);self.assertTrue(result['events'][0]['closing'])
+  # 不认得八角笼的客户端不再报战斗力；格式不对的拒掉
+  self.poll(1,arena=False,power=7);self.assertIsNone(self.poll(0,arena=True)['friends'][0]['power'])
+  for bad in (dict(arena='1'),dict(arena=True,power=0),dict(arena=True,power=101),dict(arena=True,power='9')):
+   r=self.cat(0,'poll',dict(peer_id='device000',name='猫0',door='open',version=8,enabled=True,after=0,**bad));self.assertEqual(r.status_code,400,bad)
+  # 不合群照样挡战书
+  self.poll(1,arena=True,door='antisocial');self.assertEqual(self.send(0,2,None,{'challenge':{'profile':{},'from':'device000'}}).status_code,409)
+ def test_arena_columns_migrate_old_database(self):
+  import tempfile
+  from test_chat import module
+  with tempfile.TemporaryDirectory() as tmp:
+   with sqlite3.connect(str(Path(tmp)/'chat.sqlite3')) as db:
+    db.execute("CREATE TABLE cat_devices (token TEXT PRIMARY KEY, user_id INTEGER NOT NULL UNIQUE, expires REAL NOT NULL, seen REAL NOT NULL DEFAULT 0, enabled INTEGER NOT NULL DEFAULT 0, peer_id TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '', door TEXT NOT NULL DEFAULT 'closed', version INTEGER NOT NULL DEFAULT 7)")
+    db.execute("INSERT INTO cat_devices(token,user_id,expires) VALUES('old',1,0)")
+   module.create_app(dict(self.config,DATA_DIR=tmp))
+   with sqlite3.connect(str(Path(tmp)/'chat.sqlite3')) as db:
+    self.assertTrue({'arena','power'}<={r[1] for r in db.execute('PRAGMA table_info(cat_devices)')})
+    self.assertEqual(db.execute("SELECT arena,power FROM cat_devices WHERE token='old'").fetchone(),(0,None))
  def test_offline_disabled_relogin(self):
   self.accept();ch=str(uuid.uuid4());self.send(0,2,ch,{'knock':{}})
   self.poll(1,enabled=False);self.assertEqual(self.poll(0)['active_channels'],[])

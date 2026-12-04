@@ -197,7 +197,7 @@ final class VisitNetwork {
         var clawAware = false
         /// 登记里写着 arena=1：认得约架（八角笼）
         var arenaAware = false
-        /// 登记里写着的战斗力（pw=；旧版本、公网好友没写，nil）
+        /// 登记里写着的战斗力（局域网 pw=、公网同步的 power；旧版本没写，nil）
         var power: Int?
 
         var canKnock: Bool { door == .closed && version >= VisitService.knockSince }
@@ -207,8 +207,8 @@ final class VisitNetwork {
         var acceptsLetters: Bool { version >= VisitService.lettersSince }
         /// 带话能附图
         var acceptsLetterImages: Bool { version >= VisitService.letterImagesSince }
-        /// 接得了战书：只认局域网登记里的 arena=1。公网转发只放行串门那几种消息（challenge / duel 会被拒），
-        /// 协议版本号也可能和别的分支撞上，所以不看版本号
+        /// 接得了战书：局域网认登记里的 arena=1，公网好友认小聚同步里的 arena（服务器放行战书、对方也认得才有）。
+        /// 协议版本号可能和别的分支撞上，所以不看版本号
         var acceptsChallenges: Bool { arenaAware }
     }
 
@@ -246,9 +246,11 @@ final class VisitNetwork {
                     continue
                 }
                 let cleanName = CatProfile.cleanName(friend.name)
+                let arena = friend.arena ?? false
                 all.append(Peer(id: friend.peer_id, name: cleanName.isEmpty ? friend.nickname : cleanName,
                                 endpoint: nil, cloudUserID: friend.id, version: friend.version,
-                                door: VisitDoorMode(rawValue: friend.door) ?? .closed))
+                                door: VisitDoorMode(rawValue: friend.door) ?? .closed,
+                                arenaAware: arena, power: arena ? friend.power.map(CombatPower.clamp) : nil))
             }
         }
         all.sort { $0.name == $1.name ? $0.id < $1.id : $0.name < $1.name }
