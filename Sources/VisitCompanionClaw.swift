@@ -14,6 +14,9 @@ extension VisitCompanion {
         if clawGrab != nil { return "飞爪还在外面" }
         if isOut { return "自家猫出门了" }
         if fight != nil { return "正在打架" }
+        if arenaBout != nil { return "正在八角笼里打" }
+        if arenaChallenge != nil { return "战书还在路上" }
+        if MyStamina.shared.isTired { return "你家猫累趴了 ⚡\(MyStamina.shared.value)" }
         if visitors.count + pendingGuests.count >= Self.maxGuests { return "客人太多了" }
         if busyReason?() != nil { return "现在不方便" }
         return nil
@@ -290,7 +293,9 @@ extension VisitCompanion {
         if CatSettings.shared.visitDoorMode == .antisocial { return .closed }
         if let busy = busyReason?() { return busy }
         // 正在打架、正冲过去打、刚抓来一只还没打完：走不开
-        if trip != nil || clawGrab != nil || fight != nil || fightRequest != nil || visitors.contains(where: \.clawed) {
+        // 在八角笼里打、战书还在路上：也走不开
+        if trip != nil || clawGrab != nil || fight != nil || fightRequest != nil || visitors.contains(where: \.clawed)
+            || arenaBout != nil || arenaChallenge != nil {
             return .away
         }
         return snatchBlocker?()

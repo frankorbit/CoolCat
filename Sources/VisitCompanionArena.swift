@@ -54,7 +54,9 @@ extension VisitCompanion {
 
     /// 菜单里显示：现在下不了战书的原因（nil = 下得了）
     func challengeBlocker(for peer: VisitNetwork.Peer, now: Date = Date()) -> String? {
-        guard peer.acceptsChallenges else { return "对方版本太旧，接不了战书" }
+        guard peer.acceptsChallenges else {
+            return peer.cloudUserID != nil ? "公网好友暂不支持约架" : "对方版本太旧，接不了战书"
+        }
         guard CatSettings.shared.visits, !CatSettings.shared.visitDoorMode.staysHome else { return "不合群中" }
         if peer.door == .antisocial { return "对方不合群" }
         if MyStamina.shared.isTired { return "你家猫累趴了 ⚡\(MyStamina.shared.value)" }
@@ -62,7 +64,7 @@ extension VisitCompanion {
         if arenaChallenge != nil { return "战书还在路上" }
         if arenaInvite != nil { return "先回了别人的战书" }
         if isOut { return "你家猫出门了" }
-        if fight != nil || clawGrab != nil { return "你家猫正忙着" }
+        if fight != nil || fightRequest != nil || clawGrab != nil { return "你家猫正忙着" }
         if let until = arenaCooldowns[peer.name], until > now {
             return "刚打过，\(Int(until.timeIntervalSince(now) / 60) + 1) 分钟后再约"
         }
@@ -138,7 +140,7 @@ extension VisitCompanion {
             link.send(.busy(reason: reason.rawValue), thenClose: true)
             return
         }
-        incoming[key] = nil
+        // 连接留在 incoming 里，等它真的关了再放手：回 duel / busy 要等发完才关
         pendingGuests[key] = nil
         let bubble = VisitBubbleWindow()
         bubble.update(content: Self.challengeBubbleContent(for: profile))
@@ -148,8 +150,10 @@ extension VisitCompanion {
         arenaInvite = ArenaInvite(profile: profile, link: link, bubble: bubble)
         link.onMessage = nil
         link.onClose = { [weak self, weak link] in
+            guard let self else { return }
+            defer { self.incoming[key] = nil }
             // 对方等不及先走了：收起气泡
-            guard let self, let invite = self.arenaInvite, invite.link === link else { return }
+            guard let invite = self.arenaInvite, invite.link === link else { return }
             invite.bubble.orderOut(nil)
             self.arenaInvite = nil
         }
@@ -162,7 +166,7 @@ extension VisitCompanion {
         if let busy = busyReason?() { return busy }
         if MyStamina.shared.isTired { return .tired }
         if arenaInvite != nil || arenaChallenge != nil { return .queued }
-        if arenaBout != nil || isOut || fight != nil || clawGrab != nil { return .away }
+        if arenaBout != nil || isOut || fight != nil || fightRequest != nil || clawGrab != nil { return .away }
         return nil
     }
 
@@ -183,7 +187,9 @@ extension VisitCompanion {
         guard let invite = arenaInvite else { return }
         arenaInvite = nil
         invite.bubble.orderOut(nil)
-        invite.link.onClose = nil
+        // 回的话发完才关：关了再从 incoming 里放手
+        let key = ObjectIdentifier(invite.link)
+        invite.link.onClose = { [weak self] in self?.incoming[key] = nil }
         guard accept else {
             invite.link.send(.busy(reason: reason.rawValue), thenClose: true)
             return
@@ -254,7 +260,8 @@ extension VisitCompanion {
             endArena()
             return .release(exit)
         }
-        bout.window.show(bout.match, time: time, on: screen, unit: unit)
+        // 开会时（可能在共享屏幕）笼子先收起来，照样计时、猫照样藏着；散会了接着演
+        bout.window.show(bout.match, time: time, on: screen, unit: unit, onScreen: busyReason?() != .meeting)
         // 跳进笼子之前猫还没到：先藏在笼子正中间（窗口里不画）
         return .hold(bout.window.myFeetOnScreen(bout.match, time: max(time, ArenaScript.descendEnd)))
     }

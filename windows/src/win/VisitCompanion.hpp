@@ -553,7 +553,10 @@ public:
                std::optional<VisitNoteStyle> style = std::nullopt,
                const std::optional<CanvasImage>& image = std::nullopt) {
         // 飞爪还在外面抓猫：自家猫得在家等着开打
-        if (trip_ || clawGrab || staysHome(CatSettings::shared().visitDoorMode)) return false;
+        // 在八角笼里打、战书还在路上（对方随时应战）：也不出门
+        if (trip_ || clawGrab || arenaBout || arenaChallenge || staysHome(CatSettings::shared().visitDoorMode)) {
+            return false;
+        }
         // 只发了图没写字：替它写一句，后面「有没有带话」都按有字来走
         const std::optional<std::string> imageCode =
             peer.acceptsLetterImages() && image ? P::encodeLetterImage(*image) : std::nullopt;

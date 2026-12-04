@@ -133,6 +133,7 @@ struct FakeNetwork {
         bool clawAware = false;
         bool arenaAware = false;
         std::optional<int> power = std::nullopt;
+        int64_t cloudUserID = 0;
         bool acceptsChallenges() const { return arenaAware; }
         bool canKnock() const { return door == VisitDoorMode::closed && version >= VisitService::knockSince; }
         bool canVisit() const { return door == VisitDoorMode::open || canKnock(); }
@@ -234,7 +235,7 @@ struct FakeClawWin {
 
 struct FakeArenaWin {
     bool visible = false;
-    void show(const ArenaMatch&, double, const Rect&, float) { visible = true; }
+    void show(const ArenaMatch&, double, const Rect&, float, bool onScreen) { visible = onScreen; }
     void orderOut() { visible = false; }
     Pt myFeetOnScreen(const ArenaMatch&, double) const { return {}; }
 };

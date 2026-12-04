@@ -49,13 +49,17 @@ final class ArenaWindow: NSPanel {
         }
     }
 
-    /// 摆到这块屏幕底部正中，画剧本第 time 秒
-    func show(_ match: ArenaMatch, time: Double, on screen: NSScreen, unit: CGFloat) {
+    /// 摆到这块屏幕底部正中，画剧本第 time 秒。onScreen = false：位置照算（散场时猫从哪儿出来），窗口先收起来（开会时）
+    func show(_ match: ArenaMatch, time: Double, on screen: NSScreen, unit: CGFloat, onScreen: Bool = true) {
         let size = CGSize(width: ArenaArt.canvas.width * unit, height: ArenaArt.canvas.height * unit)
         let visible = screen.visibleFrame
         let frame = CGRect(x: visible.midX - size.width / 2, y: visible.minY, width: size.width,
                            height: size.height).integral
         if frame != self.frame { setFrame(frame, display: false) }
+        guard onScreen else {
+            if isVisible { orderOut(nil) }
+            return
+        }
         arenaView.update(match, time: time, unit: unit)
         if !isVisible { orderFrontRegardless() }
     }

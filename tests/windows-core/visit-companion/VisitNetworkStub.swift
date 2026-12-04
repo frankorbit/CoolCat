@@ -112,6 +112,7 @@ final class VisitNetwork {
         var clawAware = false
         var arenaAware = false
         var power: Int?
+        var cloudUserID: Int?
 
         var acceptsChallenges: Bool { arenaAware }
         var canKnock: Bool { door == .closed && version >= VisitService.knockSince }

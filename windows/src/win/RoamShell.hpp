@@ -103,7 +103,8 @@ public:
         const RoamScreen homeScreen = WindowList::screenContaining({home.midX(), home.midY()});
         // 这一帧在哪块屏幕上活动：要踢的文件在别的屏幕上时去那块（正在别处溜达就先回座位：holdKick）
         bool holdKick = false;
-        const RoamScreen screen = roamScreen(homeScreen, holdKick);
+        // 八角笼摆在座位那块屏幕上：打着的时候漫游世界也用那块（在别的屏幕上溜达时被拎进笼子，散场掉在那块屏幕上）
+        const RoamScreen screen = visits.isInArena() ? homeScreen : roamScreen(homeScreen, holdKick);
         const bool isHomeScreen = screen == homeScreen;
         const Rect& visible = screen.visibleFrame;
         // 换了一块屏幕活动：马上重扫那块屏幕上的窗口

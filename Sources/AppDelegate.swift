@@ -751,7 +751,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let settings = CatSettings.shared
         let physics = overlayWindow.catView.physics
         guard let homeScreen = overlayWindow.screen ?? NSScreen.main else { return }
-        let (screen, holdKick) = roamScreen(home: homeScreen)
+        // 八角笼摆在座位那块屏幕上：打着的时候漫游世界也用那块（在别的屏幕上溜达时被拎进笼子，散场掉在那块屏幕上）
+        let (screen, holdKick) = visits.isInArena ? (homeScreen, false) : roamScreen(home: homeScreen)
         let k = settings.scale
         let home = overlayWindow.frame
         let visible = screen.visibleFrame

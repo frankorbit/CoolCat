@@ -24,6 +24,8 @@ extension VisitCompanion {
         }
         // 开会时（可能在共享屏幕）不打；自家猫得在这块屏幕上、站在地上
         guard busyReason?() == nil, let cat = home.cat else { return }
+        // 在八角笼里打、或者战书还在路上：不再另外打一架
+        guard arenaBout == nil, arenaChallenge == nil else { return }
         let range = VisitFight.range * host.scale, minGap = VisitFight.minGap * host.scale
         for index in visitors.indices {
             let visitor = visitors[index]
@@ -32,8 +34,16 @@ extension VisitCompanion {
                 continue
             }
             let requested = fightRequest?.id == visitor.id
-            // 太累了（哪边都算）：凑在一起也打不起来
-            guard !MyStamina.shared.isTired, !Stamina.isTired(Stamina.of(visitor.profile)) else { continue }
+            // 太累了（哪边都算）：凑在一起也打不起来；点了「打一架」的作罢，说一声（飞爪抓来的放它回去）
+            if MyStamina.shared.isTired || Stamina.isTired(Stamina.of(visitor.profile)) {
+                if requested {
+                    fightRequest = nil
+                    onNotice?(MyStamina.shared.isTired ? Self.tiredNotice
+                        : "😮‍💨 「\(visitor.profile.displayName)」累趴了，打不动")
+                    if visitor.clawed { visitors[index].leaving = true }
+                }
+                continue
+            }
             if !requested {
                 // 没点「打一架」：两只一起玩的时候才可能打起来，每次来只掷一次
                 guard home.playmate != nil, !fightRolled.contains(visitor.id) else { continue }
@@ -106,6 +116,8 @@ extension VisitCompanion {
         let power = visitors[index].link == nil ? "" : Self.powerChange(
             MyCombatPower.shared.record(.casual, won: fight.hostWins),
             stamina: MyStamina.shared.spend(.casual, won: fight.hostWins))
+        // 登记里的战斗力跟着变（同事菜单里的胜率）
+        if !power.isEmpty { network.refreshAdvertisement() }
         if fight.hostWins {
             visitors[index].injuries.formUnion(fight.injuries)
             onNotice?("🏆 你家猫打赢了！「\(name)」\(hurt)\(power)")
@@ -212,6 +224,10 @@ extension VisitCompanion {
             onNotice?("🥊 你家猫出门串门去了，没法打")
             return
         }
+        guard arenaBout == nil else {
+            onNotice?("🥊 你家猫正在八角笼里打，顾不上")
+            return
+        }
         guard !MyStamina.shared.isTired else {
             onNotice?(Self.tiredNotice)
             return
@@ -309,6 +325,7 @@ extension VisitCompanion {
         notebook.fought(won: won, guest: nil)
         let power = Self.powerChange(MyCombatPower.shared.record(.casual, won: won),
                                      stamina: MyStamina.shared.spend(.casual, won: won))
+        network.refreshAdvertisement()
         if won {
             // 之前吃过亏、纸条正贴着：纸条上会写打赢了，不再冒一样的气泡
             if !logTrip({ $0.recordFight(won: true, injuries: []) }) {

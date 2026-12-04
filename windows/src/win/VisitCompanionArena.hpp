@@ -14,7 +14,9 @@ namespace coolcat {
 /// 菜单里显示：现在下不了战书的原因（nullopt = 下得了）
 template <class P>
 std::optional<std::string> VisitCompanionT<P>::challengeBlocker(const Peer& peer, Date at) const {
-    if (!peer.acceptsChallenges()) return std::string("对方版本太旧，接不了战书");
+    if (!peer.acceptsChallenges()) {
+        return std::string(peer.cloudUserID ? "公网好友暂不支持约架" : "对方版本太旧，接不了战书");
+    }
     const CatSettings& settings = CatSettings::shared();
     if (!settings.visits || staysHome(settings.visitDoorMode)) return std::string("不合群中");
     if (peer.door == VisitDoorMode::antisocial) return std::string("对方不合群");
@@ -25,7 +27,7 @@ std::optional<std::string> VisitCompanionT<P>::challengeBlocker(const Peer& peer
     if (arenaChallenge) return std::string("战书还在路上");
     if (arenaInvite) return std::string("先回了别人的战书");
     if (isOut()) return std::string("你家猫出门了");
-    if (fight || clawGrab) return std::string("你家猫正忙着");
+    if (fight || fightRequest || clawGrab) return std::string("你家猫正忙着");
     const auto cooldown = arenaCooldowns.find(peer.name);
     if (cooldown != arenaCooldowns.end() && cooldown->second > at) {
         return "刚打过，" + std::to_string(static_cast<int>((cooldown->second - at) / 60) + 1) + " 分钟后再约";
@@ -122,10 +124,10 @@ void VisitCompanionT<P>::receivedChallenge(const CatProfile& profile, const Link
         link->send(VisitMessage::busy(std::string(rawValue(*reason))), true);
         return;
     }
-    // 先拿住：下面从 incoming 里删掉时连接可能就析构了，而我们还在它的回调里
+    // 连接留在 incoming 里，等它真的关了再放手：回 duel / busy 是排队发的，
+    // 连接一析构（~VisitLink）套接字就关了，排着队没发出去的就丢了
     const LinkPtr keep = link;
     const LinkKey key = keep.get();
-    incoming.erase(key);
     pendingGuests.erase(key);
     auto bubble = std::make_shared<Bubble>();
     bubble->update(challengeBubbleContent(profile));
@@ -134,10 +136,13 @@ void VisitCompanionT<P>::receivedChallenge(const CatProfile& profile, const Link
     bubble->onDismiss = [this] { answerChallenge(false); };
     arenaInvite = ArenaInvite{profile, keep, bubble, 0};
     keep->onMessage = nullptr;
-    keep->onClose = [this, weak = std::weak_ptr<Link>(keep)] {
+    keep->onClose = [this, key] {
+        // 先拿住：下面从 incoming 里删掉时连接可能就析构了，而我们还在它的回调里
+        LinkPtr closed;
+        if (auto it = incoming.find(key); it != incoming.end()) closed = it->second;
+        incoming.erase(key);
         // 对方等不及先走了：收起气泡
-        const LinkPtr closed = weak.lock();
-        if (!arenaInvite || !closed || arenaInvite->link != closed) return;
+        if (!arenaInvite || arenaInvite->link.get() != key) return;
         arenaInvite->bubble->orderOut();
         arenaInvite.reset();
     };
@@ -154,7 +159,7 @@ std::optional<VisitBusyReason> VisitCompanionT<P>::challengeRefusal() const {
     }
     if (MyStamina::shared().isTired()) return VisitBusyReason::tired;
     if (arenaInvite || arenaChallenge) return VisitBusyReason::queued;
-    if (arenaBout || isOut() || fight || clawGrab) return VisitBusyReason::away;
+    if (arenaBout || isOut() || fight || fightRequest || clawGrab) return VisitBusyReason::away;
     return std::nullopt;
 }
 
@@ -179,7 +184,14 @@ void VisitCompanionT<P>::answerChallenge(bool accept, VisitBusyReason reason) {
     const ArenaInvite invite = *arenaInvite;
     arenaInvite.reset();
     invite.bubble->orderOut();
-    invite.link->onClose = nullptr;
+    // 回的话发完才关：关了再从 incoming 里放手（连接一直有 incoming 握着，发得完）
+    const LinkKey key = invite.link.get();
+    incoming[key] = invite.link;
+    invite.link->onClose = [this, key] {
+        LinkPtr closed;
+        if (auto it = incoming.find(key); it != incoming.end()) closed = it->second;
+        incoming.erase(key);
+    };
     if (!accept) {
         invite.link->send(VisitMessage::busy(std::string(rawValue(reason))), true);
         return;
@@ -263,7 +275,9 @@ ArenaCatControl VisitCompanionT<P>::stepArena(double at, const Rect& visible, fl
         endArena();
         return {ArenaCatControl::Kind::release, exit};
     }
-    bout.window->show(bout.match, time, visible, unit);
+    // 开会时（可能在共享屏幕）笼子先收起来，照样计时、猫照样藏着；散会了接着演
+    const bool meeting = busyReason && busyReason() == std::optional<VisitBusyReason>(VisitBusyReason::meeting);
+    bout.window->show(bout.match, time, visible, unit, !meeting);
     // 跳进笼子之前猫还没到：先藏在笼子正中间（窗口里不画）
     return {ArenaCatControl::Kind::hold,
             bout.window->myFeetOnScreen(bout.match, std::max(time, ArenaScript::descendEnd))};

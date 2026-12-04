@@ -1221,8 +1221,9 @@ public:
         bool acceptsLetters() const { return version >= VisitService::lettersSince; }
         /// 带话能附图
         bool acceptsLetterImages() const { return version >= VisitService::letterImagesSince; }
-        /// 接得了战书：局域网看登记里的 arena=1，公网好友看协议版本
-        bool acceptsChallenges() const { return arenaAware || version >= VisitService::arenaSince; }
+        /// 接得了战书：只认局域网登记里的 arena=1。公网转发只放行串门那几种消息（challenge / duel 会被拒），
+        /// 协议版本号也可能和别的分支撞上，所以不看版本号
+        bool acceptsChallenges() const { return arenaAware; }
 
         friend bool operator==(const Peer& a, const Peer& b) {
             return a.id == b.id && a.name == b.name && a.endpoint == b.endpoint && a.version == b.version &&

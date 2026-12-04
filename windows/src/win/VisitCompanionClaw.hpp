@@ -16,6 +16,9 @@ std::optional<std::string> VisitCompanionT<P>::clawBlocker(const Peer& peer) con
     if (clawGrab) return std::string("飞爪还在外面");
     if (isOut()) return std::string("自家猫出门了");
     if (fight) return std::string("正在打架");
+    if (arenaBout) return std::string("正在八角笼里打");
+    if (arenaChallenge) return std::string("战书还在路上");
+    if (MyStamina::shared().isTired()) return "你家猫累趴了 ⚡" + std::to_string(MyStamina::shared().value());
     if (static_cast<int>(visitors.size() + pendingGuests.size()) >= maxGuests) return std::string("客人太多了");
     if (busyReason && busyReason()) return std::string("现在不方便");
     return std::nullopt;
@@ -350,7 +353,10 @@ std::optional<VisitBusyReason> VisitCompanionT<P>::snatchRefusal() const {
     }
     // 正在打架、正冲过去打、刚抓来一只还没打完：走不开
     const bool clawedHere = indexOf([](const Visitor& v) { return v.clawed; }) >= 0;
-    if (trip_ || clawGrab || fight || fightRequest || clawedHere) return VisitBusyReason::away;
+    // 在八角笼里打、战书还在路上：也走不开
+    if (trip_ || clawGrab || fight || fightRequest || clawedHere || arenaBout || arenaChallenge) {
+        return VisitBusyReason::away;
+    }
     return snatchBlocker ? snatchBlocker() : std::nullopt;
 }
 

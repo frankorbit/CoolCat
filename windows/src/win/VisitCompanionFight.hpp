@@ -25,6 +25,8 @@ void VisitCompanionT<P>::updateFight(const RoamWorld& host, const VisitHostCat& 
     }
     // 开会时（可能在共享屏幕）不打；自家猫得在这块屏幕上、站在地上
     if ((busyReason && busyReason().has_value()) || !home.cat) return;
+    // 在八角笼里打、或者战书还在路上：不再另外打一架
+    if (arenaBout || arenaChallenge) return;
     const VisitHostCatPosition cat = *home.cat;
     const float range = VisitFight::range * host.scale;
     const float minGap = VisitFight::minGap * host.scale;
@@ -35,8 +37,16 @@ void VisitCompanionT<P>::updateFight(const RoamWorld& host, const VisitHostCat& 
             continue;
         }
         const bool requested = fightRequest && fightRequest->id == visitor.id;
-        // 太累了（哪边都算）：凑在一起也打不起来
-        if (MyStamina::shared().isTired() || Stamina::isTired(Stamina::of(visitor.profile))) continue;
+        // 太累了（哪边都算）：凑在一起也打不起来；点了「打一架」的作罢，说一声（飞爪抓来的放它回去）
+        if (MyStamina::shared().isTired() || Stamina::isTired(Stamina::of(visitor.profile))) {
+            if (requested) {
+                fightRequest.reset();
+                postNotice(MyStamina::shared().isTired() ? tiredNotice()
+                                                         : "😮‍💨 「" + visitor.profile.displayName() + "」累趴了，打不动");
+                if (visitor.clawed) visitors[index].leaving = true;
+            }
+            continue;
+        }
         if (!requested) {
             // 没点「打一架」：两只一起玩的时候才可能打起来，每次来只掷一次
             if (!home.playmate || fightRolled.count(visitor.id)) continue;
@@ -123,6 +133,8 @@ void VisitCompanionT<P>::settleFight(const VisitFight& result, size_t index) {
     if (visitors[index].link) {
         const PowerChange change = MyCombatPower::shared().record(CombatPower::Bout::casual, result.hostWins);
         power = powerChange(change, MyStamina::shared().spend(CombatPower::Bout::casual, result.hostWins, now()));
+        // 登记里的战斗力跟着变（同事菜单里的胜率）
+        network.refreshAdvertisement();
     }
     if (result.hostWins) {
         visitors[index].injuries.insert(result.injuries.begin(), result.injuries.end());
@@ -256,6 +268,10 @@ void VisitCompanionT<P>::requestFight(const std::string& visitorID) {
         postNotice("🥊 你家猫出门串门去了，没法打");
         return;
     }
+    if (arenaBout) {
+        postNotice("🥊 你家猫正在八角笼里打，顾不上");
+        return;
+    }
     if (MyStamina::shared().isTired()) {
         postNotice(tiredNotice());
         return;
@@ -377,6 +393,7 @@ void VisitCompanionT<P>::guestFought(bool won, const std::vector<std::string>& r
     const std::string power =
         powerChange(MyCombatPower::shared().record(CombatPower::Bout::casual, won),
                     MyStamina::shared().spend(CombatPower::Bout::casual, won, now()));
+    network.refreshAdvertisement();
     if (won) {
         // 之前吃过亏、纸条正贴着：纸条上会写打赢了，不再冒一样的气泡
         if (!logTrip([](VisitTripLog& log) { log.recordFight(true, {}); })) {

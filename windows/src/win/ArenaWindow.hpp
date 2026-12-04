@@ -26,12 +26,17 @@ public:
     ArenaWindow(const ArenaWindow&) = delete;
     ArenaWindow& operator=(const ArenaWindow&) = delete;
 
-    /// 摆到这块屏幕（visible：可见区域，Mac 屏幕坐标）底部正中，画剧本第 time 秒。unit：侧身小猫画布单位对应的像素
-    void show(const ArenaMatch& match, double time, const Rect& visible, float unit) {
+    /// 摆到这块屏幕（visible：可见区域，Mac 屏幕坐标）底部正中，画剧本第 time 秒。unit：侧身小猫画布单位对应的像素。
+    /// onScreen = false：位置照算（散场时猫从哪儿出来），窗口先收起来（开会时）
+    void show(const ArenaMatch& match, double time, const Rect& visible, float unit, bool onScreen = true) {
         unit_ = std::max(0.01f, unit);
         const float width = ArenaArt::canvas.width * unit_, height = ArenaArt::canvas.height * unit_;
         const float x0 = std::floor(visible.midX() - width / 2), y0 = std::floor(visible.minY());
         frame_ = Rect{x0, y0, std::ceil(x0 + width) - x0, std::ceil(y0 + height) - y0};
+        if (!onScreen) {
+            if (surface_->isVisible()) surface_->hide();
+            return;
+        }
         surface_->render(visit_win::toWindowsRect(frame_), unit_, [&](Canvas& ctx) { scene_.draw(ctx, match, time); });
         if (!surface_->isVisible()) {
             surface_->orderFront();

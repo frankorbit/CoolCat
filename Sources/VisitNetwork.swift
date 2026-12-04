@@ -207,8 +207,9 @@ final class VisitNetwork {
         var acceptsLetters: Bool { version >= VisitService.lettersSince }
         /// 带话能附图
         var acceptsLetterImages: Bool { version >= VisitService.letterImagesSince }
-        /// 接得了战书：局域网看登记里的 arena=1，公网好友看协议版本
-        var acceptsChallenges: Bool { arenaAware || version >= VisitService.arenaSince }
+        /// 接得了战书：只认局域网登记里的 arena=1。公网转发只放行串门那几种消息（challenge / duel 会被拒），
+        /// 协议版本号也可能和别的分支撞上，所以不看版本号
+        var acceptsChallenges: Bool { arenaAware }
     }
 
     /// 同事列表变了（主线程）

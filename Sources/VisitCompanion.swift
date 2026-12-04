@@ -338,7 +338,9 @@ extension VisitCompanion {
     func visit(_ peer: VisitNetwork.Peer, letter: String? = nil, style: VisitNoteStyle? = nil,
                image: NSImage? = nil) -> Bool {
         // 飞爪还在外面抓猫：自家猫得在家等着开打
-        guard trip == nil, clawGrab == nil, !CatSettings.shared.visitDoorMode.staysHome else { return false }
+        // 在八角笼里打、战书还在路上（对方随时应战）：也不出门
+        guard trip == nil, clawGrab == nil, arenaBout == nil, arenaChallenge == nil,
+              !CatSettings.shared.visitDoorMode.staysHome else { return false }
         // 只发了图没写字：替它写一句，后面「有没有带话」都按有字来走
         let imageCode = peer.acceptsLetterImages ? image.flatMap(VisitLetterImage.encode) : nil
         let written = letter.flatMap(VisitLetter.cleanNonEmpty) ?? (imageCode != nil ? VisitLetter.imageOnlyText : nil)
