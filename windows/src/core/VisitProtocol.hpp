@@ -137,7 +137,7 @@ inline bool operator!=(const CatProfile& a, const CatProfile& b) { return !(a ==
 ///
 /// C++：有关联值的枚举 → kind + 各 case 的字段（只有当前 case 的字段有意义），用同名静态函数构造
 struct VisitMessage {
-    enum class Kind { knock, welcome, answering, busy, enter, recall, read, happened, fought, bye };
+    enum class Kind { knock, welcome, answering, busy, enter, recall, read, happened, fought, bye, grab, grabbed };
 
     Kind kind = Kind::welcome;
 
@@ -162,6 +162,9 @@ struct VisitMessage {
     std::optional<std::vector<std::string>> injuries;
     // bye
     std::optional<std::string> reply;
+    // grab（profile 是抓的一方的名片）/ grabbed（profile 是被抓猫的名片，version 是它的协议版本）
+    /// from：抓的一方这次启动的编号
+    std::optional<std::string> from;
 
     static VisitMessage knock(CatProfile profile, std::optional<int> version = std::nullopt,
                               std::optional<std::string> letter = std::nullopt,
@@ -207,6 +210,20 @@ struct VisitMessage {
         m.reply = std::move(reply);
         return m;
     }
+    /// 机械飞爪来抓猫（只发给登记里写着 claw=1 的同事）
+    static VisitMessage grab(CatProfile profile, std::optional<std::string> from = std::nullopt) {
+        VisitMessage m = of(Kind::grab);
+        m.profile = std::move(profile);
+        m.from = std::move(from);
+        return m;
+    }
+    /// 被抓的猫已经拎出屏幕：带上它的名片和协议版本，之后按客人走
+    static VisitMessage grabbed(CatProfile profile, std::optional<int> version = std::nullopt) {
+        VisitMessage m = of(Kind::grabbed);
+        m.profile = std::move(profile);
+        m.version = version;
+        return m;
+    }
 
     /// 一行消息最长多少字节：要装得下带图的敲门消息（VisitLetterImage.maxEncodedLength 加上名片）
     static constexpr size_t maxLineLength = 512 * 1024;
@@ -224,6 +241,8 @@ struct VisitMessage {
             case Kind::happened: return "happened";
             case Kind::fought: return "fought";
             case Kind::bye: return "bye";
+            case Kind::grab: return "grab";
+            case Kind::grabbed: return "grabbed";
         }
         return "welcome";
     }
@@ -253,6 +272,14 @@ struct VisitMessage {
             case Kind::bye:
                 if (reply) body.set("reply", *reply);
                 break;
+            case Kind::grab:
+                body.set("profile", profile.encode());
+                if (from) body.set("from", *from);
+                break;
+            case Kind::grabbed:
+                body.set("profile", profile.encode());
+                if (version) body.set("version", *version);
+                break;
             case Kind::welcome:
             case Kind::answering:
             case Kind::enter:
@@ -274,7 +301,7 @@ struct VisitMessage {
         if (!body.isObject()) return std::nullopt;
         std::optional<Kind> kind;
         for (Kind k : {Kind::knock, Kind::welcome, Kind::answering, Kind::busy, Kind::enter, Kind::recall, Kind::read,
-                       Kind::happened, Kind::fought, Kind::bye}) {
+                       Kind::happened, Kind::fought, Kind::bye, Kind::grab, Kind::grabbed}) {
             if (key == caseName(k)) kind = k;
         }
         if (!kind) return std::nullopt;
@@ -310,6 +337,20 @@ struct VisitMessage {
                 break;
             }
             case Kind::bye: m.reply = codable::optionalString(body, "reply", ok); break;
+            case Kind::grab:
+            case Kind::grabbed: {
+                const Json* profileJson = body.find("profile");
+                if (!profileJson) return std::nullopt;
+                auto profile = CatProfile::decode(*profileJson);
+                if (!profile) return std::nullopt;
+                m.profile = std::move(*profile);
+                if (*kind == Kind::grab) {
+                    m.from = codable::optionalString(body, "from", ok);
+                } else {
+                    m.version = codable::optionalInt(body, "version", ok);
+                }
+                break;
+            }
             case Kind::welcome:
             case Kind::answering:
             case Kind::enter:
@@ -375,6 +416,8 @@ inline bool operator==(const VisitMessage& a, const VisitMessage& b) {
         case Kind::happened: return a.event == b.event && a.seconds == b.seconds;
         case Kind::fought: return a.won == b.won && a.injuries == b.injuries;
         case Kind::bye: return a.reply == b.reply;
+        case Kind::grab: return a.profile == b.profile && a.from == b.from;
+        case Kind::grabbed: return a.profile == b.profile && a.version == b.version;
         case Kind::welcome:
         case Kind::answering:
         case Kind::enter:
@@ -495,6 +538,8 @@ enum class VisitBusyReason {
     noAnswer,
     /// 门口已经有别的猫在敲门了（第 5 版起）
     queued,
+    /// 自家猫不在家（出门串门、正被别的飞爪抓着），飞爪抓了个空
+    away,
 };
 
 inline const char* rawValue(VisitBusyReason v) {
@@ -507,6 +552,7 @@ inline const char* rawValue(VisitBusyReason v) {
         case VisitBusyReason::declined: return "declined";
         case VisitBusyReason::noAnswer: return "noAnswer";
         case VisitBusyReason::queued: return "queued";
+        case VisitBusyReason::away: return "away";
     }
     return "meeting";
 }
@@ -514,7 +560,8 @@ inline const char* rawValue(VisitBusyReason v) {
 inline const std::vector<VisitBusyReason>& VisitBusyReasonAllCases() {
     static const std::vector<VisitBusyReason> all = {
         VisitBusyReason::meeting, VisitBusyReason::full,     VisitBusyReason::hidden,   VisitBusyReason::off,
-        VisitBusyReason::closed,  VisitBusyReason::declined, VisitBusyReason::noAnswer, VisitBusyReason::queued};
+        VisitBusyReason::closed,  VisitBusyReason::declined, VisitBusyReason::noAnswer, VisitBusyReason::queued,
+        VisitBusyReason::away};
     return all;
 }
 
@@ -536,6 +583,7 @@ inline std::string notice(VisitBusyReason reason, const std::string& host) {
         case VisitBusyReason::declined: return "🚪 「" + host + "」没给开门，下次再去";
         case VisitBusyReason::noAnswer: return "🔔 「" + host + "」家没人应门，下次再去";
         case VisitBusyReason::queued: return "🔔 「" + host + "」家门口已经有猫在敲门了，下次再去";
+        case VisitBusyReason::away: return "「" + host + "」的猫不在家，下次再去";
     }
     return "";
 }
@@ -577,6 +625,8 @@ struct VisitService {
     static constexpr const char* antisocialKey = "antisocial";
     /// 这份登记是什么时候写的（毫秒）：同一只猫报了好几份（多网卡、旧的还没过期）时认最新的；旧版本不写，当 0
     static constexpr const char* revisionKey = "rev";
+    /// 认得机械飞爪（收得了 grab）：和协议版本号分开写，免得和别的分支占用的版本号撞上
+    static constexpr const char* clawKey = "claw";
     /// 门的模式变了以后过这么久各再登记一遍：组播会丢包，同事错过了第一次的通告就会一直认缓存里的旧门
     static constexpr double reannounceDelays[] = {3, 15};
 };

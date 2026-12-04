@@ -193,6 +193,8 @@ final class VisitNetwork {
         var version: Int = 1
         /// 对方的门：开着直接去；关门要先敲门（对方够新才等得了敲门）；不合群不能去
         var door: VisitDoorMode = .open
+        /// 登记里写着 claw=1：认得机械飞爪，抓的是本尊；没写的（旧版本）只能抓个分身
+        var clawAware = false
 
         var canKnock: Bool { door == .closed && version >= VisitService.knockSince }
         var canVisit: Bool { door == .open || canKnock }
@@ -415,6 +417,7 @@ final class VisitNetwork {
         txt[VisitService.closedKey] = door.isShut ? "1" : "0"
         txt[VisitService.antisocialKey] = door == .antisocial ? "1" : "0"
         txt[VisitService.revisionKey] = String(Int64(Date().timeIntervalSince1970 * 1000))
+        txt[VisitService.clawKey] = "1"
         return NWListener.Service(name: "CoolCat-\(myID)", type: VisitService.type, domain: nil, txtRecord: txt)
     }
 
@@ -439,7 +442,7 @@ final class VisitNetwork {
             let door: VisitDoorMode = txt[VisitService.antisocialKey] == "1" ? .antisocial
                 : (txt[VisitService.closedKey] == "1" ? .closed : .open)
             found.append(Peer(id: id, name: name.isEmpty ? "同事的猫" : name, endpoint: result.endpoint,
-                              version: version, door: door))
+                              version: version, door: door, clawAware: txt[VisitService.clawKey] == "1"))
         }
         found.sort { $0.name < $1.name }
         localPeers = found

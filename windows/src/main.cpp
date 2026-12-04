@@ -1144,6 +1144,8 @@ void setupVisitDebugFlags(AppState& app) {
         return *std::next(it);
     };
     VisitCompanion* visits = app.visits.get();
+    // `--claw-demo`：启动 2 秒后放飞爪抓一只演示猫「阿橘」回来揍（不走网络）
+    if (has(L"--claw-demo")) scheduleVisitDebug(app, 2, [visits] { visits->demoClaw(); return true; });
     // `--visit-demo`：启动 2 秒后假装来了一只同事的猫（不走网络）
     if (has(L"--visit-demo")) scheduleVisitDebug(app, 2, [visits] { visits->demoVisitor(); return true; });
     // `--prank-demo feed,bully,leash,hit`：没有客人就来一只演示客人猫，每隔 6 秒对第一只客人猫做一件事
@@ -1234,6 +1236,13 @@ void setupVisits(AppState& app) {
         // 小猫藏起来了：每帧的循环停了，客人猫画不出来
         if (!app.isVisible) return VisitBusyReason::hidden;
         return app.physics->isInMeeting() ? std::optional<VisitBusyReason>(VisitBusyReason::meeting) : std::nullopt;
+    };
+    // 飞爪来抓自家猫：手头有正事（agent 等你、番茄钟、踢文件、在喂鱼）时抓不走
+    visits.snatchBlocker = [&app]() -> std::optional<VisitBusyReason> {
+        const bool focusing = app.focus && app.focus->timer().phase() == FocusTimer::Phase::focusing;
+        const bool kicking = app.fileKick && app.fileKick->isBusy();
+        if (app.physics->agentNeedsYou() || kicking || focusing || app.physics->feedAge) return VisitBusyReason::away;
+        return std::nullopt;
     };
     app.roamShell.connectVisits(visits);
     applyVisitSettings(app);
@@ -1644,6 +1653,20 @@ std::string clockText(Date date) {
 
 /// 菜单「🏠 串门」：开门 / 关门 / 不合群、去哪位同事家、给同事带话、叫小猫回来、逗在场的客人猫、小本本、最近带话、
 /// 名字（macOS 的 visitMenuItem）；串门的其余选项在「设置 → 互动」
+/// 「🦾 机械飞爪」：把同事的猫抓过来揍一顿（对方版本旧就抓个分身）
+void addClawItem(AppState& app, VisitMenuBuilder& builder, HMENU sub, const VisitCompanion::Peer& peer) {
+    std::string title = peer.clawAware ? "　🦾 机械飞爪：把「" + peer.name + "」抓过来揍一顿"
+                                       : "　🦾 机械飞爪：抓「" + peer.name + "」的分身来揍（对方版本旧）";
+    const std::optional<std::string> blocker = app.visits->clawBlocker(peer);
+    if (blocker) {
+        title += "（" + *blocker + "）";
+        builder.add(sub, title, false);
+        return;
+    }
+    const VisitCompanion::Peer target = peer;
+    builder.add(sub, title, true, [&app, target] { app.visits->grab(target); });
+}
+
 void appendVisitMenu(AppState& app, HMENU menu, VisitMenuBuilder& builder) {
     VisitCompanion& visits = *app.visits;
     const CatSettings& settings = CatSettings::shared();
@@ -1683,6 +1706,7 @@ void appendVisitMenu(AppState& app, HMENU menu, VisitMenuBuilder& builder) {
                 if (!peer.canVisit()) {
                     builder.add(sub, std::string(icon(peer.door)) + " 「" + peer.name + "」" + peerStatus(peer.door),
                                 false);
+                    if (peer.door != VisitDoorMode::antisocial) addClawItem(app, builder, sub, peer);
                     continue;
                 }
                 // 记仇 😾 / 吃过鱼 🐟×n：小猫自己挑去谁家时会照这个
@@ -1696,6 +1720,7 @@ void appendVisitMenu(AppState& app, HMENU menu, VisitMenuBuilder& builder) {
                 } else {
                     builder.add(sub, "　💌 「" + peer.name + "」的版本太旧，收不了带话", false);
                 }
+                addClawItem(app, builder, sub, peer);
             }
         }
     }

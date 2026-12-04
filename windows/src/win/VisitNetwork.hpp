@@ -1206,6 +1206,8 @@ public:
         int version = 1;
         /// 对方的门：开着直接去；关门要先敲门（对方够新才等得了敲门）；不合群不能去
         VisitDoorMode door = VisitDoorMode::open;
+        /// 登记里写着 claw=1：认得机械飞爪，抓的是本尊；没写的（旧版本）只能抓个分身
+        bool clawAware = false;
 
         bool canKnock() const { return door == VisitDoorMode::closed && version >= VisitService::knockSince; }
         bool canVisit() const { return door == VisitDoorMode::open || canKnock(); }
@@ -1217,7 +1219,7 @@ public:
 
         friend bool operator==(const Peer& a, const Peer& b) {
             return a.id == b.id && a.name == b.name && a.endpoint == b.endpoint && a.version == b.version &&
-                   a.door == b.door && a.cloudUserID == b.cloudUserID;
+                   a.door == b.door && a.cloudUserID == b.cloudUserID && a.clawAware == b.clawAware;
         }
         friend bool operator!=(const Peer& a, const Peer& b) { return !(a == b); }
     };
@@ -1612,6 +1614,7 @@ private:
             {VisitService::closedKey, isShut(advertisedDoor_) ? "1" : "0"},
             {VisitService::antisocialKey, advertisedDoor_ == VisitDoorMode::antisocial ? "1" : "0"},
             {VisitService::revisionKey, std::to_string(static_cast<long long>(coolcat::now() * 1000))},
+            {VisitService::clawKey, "1"},
         };
         for (const auto& entry : entries) {
             op->keys.push_back(visitnet::widen(entry.first));
@@ -1931,6 +1934,7 @@ private:
             peer.endpoint.addresses = service.addresses;
             peer.version = version;
             peer.door = door;
+            peer.clawAware = txtValue(service, VisitService::clawKey) == std::optional<std::string>("1");
             found.push_back(std::move(peer));
         }
         std::stable_sort(found.begin(), found.end(), [](const Peer& a, const Peer& b) { return a.name < b.name; });

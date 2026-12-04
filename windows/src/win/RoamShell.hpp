@@ -155,10 +155,14 @@ public:
         const std::optional<RoamKickTarget> kickTarget =
             holdKick ? std::nullopt : fileKick.kickTarget(surfaces_, floor, walkerK, catSpot, "home");
 
+        const Pt seat{home.minX() + CatPhysics::seatAnchor.x * k, home.maxY() - CatPhysics::seatAnchor.y * k};
+        // 同事的飞爪来抓自家猫：先推飞爪（拎出屏幕的那一帧 exitEdge 才定下来，漫游世界要用新的）
+        updateSnatch(now, screen, seat, walkerK, physics, visits);
+
         RoamWorld world;
         world.floor = floor;
         world.windowTops = surfaces_;
-        world.seat = {home.minX() + CatPhysics::seatAnchor.x * k, home.maxY() - CatPhysics::seatAnchor.y * k};
+        world.seat = seat;
         world.homeRect = home;
         world.keyIdle = keyIdle;
         // 举牌预览期间不管打字：你可能正在别处打字，预览也要看得到；到点举牌的路上也不管打字（番茄钟是你自己定的）
@@ -251,6 +255,9 @@ public:
         coop.surfaces = hostWorld.windowTops;
         coop.floor = hostWorld.floor;
         coop.screenBounds = homeScreen.visibleFrame;
+        // 飞爪先推：挂在爪子上的客人猫这一帧的位置要在摆客人窗口之前定下来，不然慢一帧
+        stepGrabClaw(now, homeScreen, hostWorld, catHere ? roam.pos : hostWorld.seat, static_cast<float>(physics.time),
+                     visits);
         visits.stepVisitors(dt, hostWorld, homeCat, static_cast<float>(physics.time), coop,
                             [&physics](const CatProfile& profile, const std::optional<std::string>& note) {
                                 physics.showVisitNotice(note ? "💌 「" + profile.displayName() + "」来带话啦"
@@ -323,6 +330,63 @@ public:
     std::string scanSummary() const { return scan_.summary(); }
 
 private:
+    // MARK: 机械飞爪
+
+    /// 被抓的一方：同事的飞爪从屏幕顶飞下来揪住自家猫（在座位上就从座位上拎走），拎出屏幕顶就算去对方家了
+    void updateSnatch(double now, const RoamScreen& screen, Pt seat, float unit, CatPhysics& physics,
+                      VisitCompanion& visits) {
+        const auto& trip = visits.trip();
+        if (!trip || trip->state != VisitCompanion::TripState::snatched) {
+            // 拎到一半不拎了（叫回来了、断了、藏起来又出来了）：松爪，猫掉下来自己回家
+            if (visits.snatchRig || roam.isCarried()) {
+                visits.snatchRig.reset();
+                if (visits.snatchWindow) visits.snatchWindow->orderOut();
+                roam.dropFromClaw();
+            }
+            return;
+        }
+        if (!visits.snatchRig) {
+            const Pt feet = roam.isHome ? seat : roam.pos;
+            visits.snatchRig = ClawRig{ClawRig::Mission::snatch, now, screen.frame.maxY(),
+                                       ClawRig::gripPoint(feet, roam.facing, unit), ClawRig::offscreenMargin(unit)};
+        }
+        const ClawRig rig = *visits.snatchRig;
+        const ClawRig::Frame frame = rig.frame(now);
+        if (!visits.snatchWindow) visits.snatchWindow = std::make_shared<ClawWindow>();
+        visits.snatchWindow->show(frame, unit, static_cast<float>(physics.time));
+        if (frame.holding) {
+            if (roam.isHome) physics.catAway = true;
+            roam.hang(ClawRig::feet(frame.tip, roam.facing, unit));
+        }
+        if (rig.isDone(now)) {
+            const RoamEdge edge = randomBool() ? RoamEdge::left : RoamEdge::right;
+            roam.carriedAway(edge);
+            visits.snatchLifted(edge);
+            visits.snatchRig.reset();
+            visits.snatchWindow->orderOut();
+        }
+    }
+
+    /// 抓的一方：飞爪从自家猫头顶出发，拎着抓来的猫回来，松爪丢在自家猫旁边（客人猫都在座位那块屏幕上）
+    void stepGrabClaw(double now, const RoamScreen& homeScreen, const RoamWorld& host, Pt catFeet, float time,
+                      VisitCompanion& visits) {
+        // 漫游世界的 scale 已经是侧身小猫的画布单位（k × walkerArtScale）
+        const float unit = host.scale;
+        const RoamSurface& floor = host.floor;
+        const Pt launch{catFeet.x, catFeet.y + (ClawRig::gripAboveFeet + 110) * unit};
+        // 丢在自家猫靠屏幕中间那一侧，离开一段好冲上去打
+        const float side = catFeet.x > (floor.minX + floor.maxX) / 2 ? -1.0f : 1.0f;
+        const float margin = 90 * unit;
+        const float dropX = std::min(std::max(catFeet.x + side * 230 * unit, floor.minX + margin), floor.maxX - margin);
+        ClawScene scene;
+        scene.unit = unit;
+        scene.top = homeScreen.frame.maxY();
+        scene.launchSpot = launch;
+        scene.dropSpot = Pt{dropX, floor.y + (ClawRig::gripAboveFeet + 130) * unit};
+        scene.time = time;
+        visits.stepClaw(now, scene);
+    }
+
     void handle(const RoamEvent& event, CatPhysics& physics) {
         switch (event.kind) {
             case RoamEvent::Kind::leftSeat: physics.catAway = true; break;

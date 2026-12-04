@@ -17,6 +17,10 @@ extension VisitCompanion {
             fightRequest = nil
             let name = visitors.first { $0.id == request.id }?.profile.displayName ?? "客人"
             onNotice?("🥊 没打起来，「\(name)」溜得太快了")
+            // 飞爪抓来的没打成：也放它回去
+            if let index = visitors.firstIndex(where: { $0.id == request.id && $0.clawed }) {
+                visitors[index].leaving = true
+            }
         }
         // 开会时（可能在共享屏幕）不打；自家猫得在这块屏幕上、站在地上
         guard busyReason?() == nil, let cat = home.cat else { return }
@@ -53,7 +57,9 @@ extension VisitCompanion {
             || activateRoyalPresence(.visitor(visitor.id), now: now) { return }
         fightRequest = nil
         fightRolled.insert(visitor.id)
-        let hostWins = forcedFightOutcome ?? Bool.random()
+        // 飞爪抓来的：自家猫有主场优势
+        let hostWins = forcedFightOutcome
+            ?? (visitor.clawed ? Double.random(in: 0..<1) < VisitFight.clawHostEdge : Bool.random())
         fight = VisitFight(visitorID: visitor.id, start: now, hostWins: hostWins,
                            injuries: VisitFight.pickInjuries { Double.random(in: 0..<1) },
                            hostFeet: hostFeet, guestFeet: visitor.roam.pos)
@@ -81,7 +87,8 @@ extension VisitCompanion {
             settleFight(current, visitorIndex: index)
         case .over:
             // 客人猫打输了：哭着跑回家；打赢了接着玩
-            if current.hostWins { visitors[index].leaving = true }
+            // 飞爪抓来的：打完不管输赢都放它回去
+            if current.hostWins || visitors[index].clawed { visitors[index].leaving = true }
             endFight()
         }
     }

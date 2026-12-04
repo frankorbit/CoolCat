@@ -23,6 +23,9 @@ func describe(_ message: VisitMessage) -> String {
     case let .fought(won, injuries):
         return "fought won=\(won ? "1" : "0") injuries=\(injuries.map { $0.joined(separator: ",") } ?? "nil")"
     case .bye(let reply): return "bye reply=\(opt(reply))"
+    case let .grab(_, from): return "grab from=\(opt(from))"
+    case let .grabbed(profile, version):
+        return "grabbed name=\(profile.displayName) v=\(version.map { "\($0)" } ?? "nil")"
     }
 }
 
@@ -103,6 +106,7 @@ final class VisitNetwork {
         let endpoint: NWEndpoint
         var version: Int = 1
         var door: VisitDoorMode = .open
+        var clawAware = false
 
         var canKnock: Bool { door == .closed && version >= VisitService.knockSince }
         var canVisit: Bool { door == .open || canKnock }

@@ -20,6 +20,8 @@ void VisitCompanionT<P>::updateFight(const RoamWorld& host, const VisitHostCat& 
         const int index = indexOf([&](const Visitor& v) { return v.id == id; });
         const std::string name = index >= 0 ? visitors[static_cast<size_t>(index)].profile.displayName() : "客人";
         postNotice("🥊 没打起来，「" + name + "」溜得太快了");
+        // 飞爪抓来的没打成：也放它回去
+        if (index >= 0 && visitors[static_cast<size_t>(index)].clawed) visitors[static_cast<size_t>(index)].leaving = true;
     }
     // 开会时（可能在共享屏幕）不打；自家猫得在这块屏幕上、站在地上
     if ((busyReason && busyReason().has_value()) || !home.cat) return;
@@ -59,7 +61,9 @@ void VisitCompanionT<P>::startFight(size_t index, Pt hostFeet, double now) {
     const Visitor& visitor = visitors[index];
     fightRequest.reset();
     fightRolled.insert(visitor.id);
-    const bool hostWins = forcedFightOutcome.value_or(randomBool());
+    // 飞爪抓来的：自家猫有主场优势
+    const bool hostWins = forcedFightOutcome.value_or(
+        visitor.clawed ? randomDouble(0, 1) < VisitFight::clawHostEdge : randomBool());
     VisitFight next;
     next.visitorID = visitor.id;
     next.start = now;
@@ -97,8 +101,8 @@ void VisitCompanionT<P>::advanceFight(const RoamWorld& host, double now) {
             settleFight(current, index);
             break;
         case VisitFight::Phase::over:
-            // 客人猫打输了：哭着跑回家；打赢了接着玩
-            if (current.hostWins) visitors[index].leaving = true;
+            // 客人猫打输了：哭着跑回家；打赢了接着玩。飞爪抓来的：打完不管输赢都放它回去
+            if (current.hostWins || visitors[index].clawed) visitors[index].leaving = true;
             endFight();
             break;
     }

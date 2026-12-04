@@ -633,6 +633,8 @@ struct RoamDirector {
             land,
             sit,
             fall,
+            /// 被机械飞爪拎着：位置由飞爪每帧定，漫游逻辑都停下
+            carried,
         };
         Kind kind = Kind::sit;
         /// walk(toX:run:)
@@ -734,6 +736,7 @@ struct RoamDirector {
             a.vy = vy;
             return a;
         }
+        static Activity carried() { return make(Kind::carried); }
 
         friend bool operator==(const Activity& a, const Activity& b) {
             if (a.kind != b.kind) return false;
@@ -754,6 +757,7 @@ struct RoamDirector {
                 case Kind::land: return a.t == b.t && a.duration == b.duration && a.skidding == b.skidding;
                 case Kind::sit: return a.remaining == b.remaining;
                 case Kind::fall: return a.vy == b.vy;
+                case Kind::carried: return true;
             }
             return false;
         }
@@ -838,7 +842,8 @@ public:
             case Activity::Kind::crouch: return RoamPose::crouch;
             case Activity::Kind::jump:
             case Activity::Kind::fall:
-            case Activity::Kind::pounce: return RoamPose::air;
+            case Activity::Kind::pounce:
+            case Activity::Kind::carried: return RoamPose::air;
             case Activity::Kind::stalk:
                 switch (a.stalkState.phase) {
                     case Stalk::Phase::notice: return RoamPose::stand;
@@ -1031,6 +1036,58 @@ public:
         forcedHops = 3;
     }
 
+    // MARK: Claw
+
+    /// 被机械飞爪拎着（feet：这一帧脚底在哪）。在座位上的直接被拎离座位；手头的事全放下
+    void hang(Pt feet) {
+        if (is(Activity::Kind::carried)) {
+            pos = feet;
+            return;
+        }
+        if (isHome) {
+            isHome = false;
+            tripTime = 0;
+            budget = 0;
+            greeted = false;
+            greetingSit = false;
+            runBlend = 0;
+            moveBlend = 0;
+        }
+        releaseTrinket();
+        knockGoal = std::nullopt;
+        endPlay();
+        pendingPeek = std::nullopt;
+        pendingJump = std::nullopt;
+        pendingClimb = std::nullopt;
+        resumeStalk = false;
+        returning = false;
+        returningUrgently = false;
+        delivering = false;
+        keepingCompany = false;
+        kicking = false;
+        surfaceID = std::nullopt;
+        currentSpeed = 0;
+        pos = feet;
+        activity = Activity::carried();
+    }
+
+    /// 飞爪松开：从半空掉下去，落到脚下最高的面上
+    void dropFromClaw() {
+        if (!is(Activity::Kind::carried)) return;
+        activity = Activity::fall(0);
+    }
+
+    /// 被飞爪拎出屏幕顶：算作串门去了，回来时从 edge 那条屏幕边走回来（visitExit 清掉的那一帧）
+    void carriedAway(RoamEdge edge) {
+        if (!is(Activity::Kind::carried)) return;
+        visiting = true;
+        tripForced = true;
+        visitEdge = edge;
+        activity = Activity::away();
+    }
+
+    bool isCarried() const { return is(Activity::Kind::carried); }
+
 private:
     std::optional<RoamEdge> forcedPeek;
     bool forcedNap = false;
@@ -1198,6 +1255,11 @@ private:
         }
 
         tripTime += dt;
+        // 被飞爪拎着：什么都不管，等飞爪松开（掉下来）或拎出屏幕（算串门去了）
+        if (is(Activity::Kind::carried)) {
+            currentSpeed = 0;
+            return events;
+        }
         // agent 刚开始等你：跑回去提醒（手动出门时本来就在等的不算）
         const bool attentionRaised = world.needsAttention && !lastNeedsAttention;
         lastNeedsAttention = world.needsAttention;
@@ -1536,6 +1598,9 @@ private:
                     }
                     break;
                 }
+                case Activity::Kind::carried:
+                    currentSpeed = 0;
+                    break;
                 case Activity::Kind::fall: {
                     const float vy = activity->vy;
                     currentSpeed *= std::exp(-18 * dt);
@@ -1678,7 +1743,8 @@ private:
             case Activity::Kind::fall:
             case Activity::Kind::peek:
             case Activity::Kind::pounce:
-            case Activity::Kind::climb: return false;
+            case Activity::Kind::climb:
+            case Activity::Kind::carried: return false;
         }
         return false;
     }
@@ -3092,6 +3158,7 @@ private:
             return;
         }
         if (is(Activity::Kind::fall)) return;
+        if (is(Activity::Kind::carried)) return;
         if (is(Activity::Kind::nap)) {
             // 在睡觉：醒过来（被吵醒的话一激灵），醒透了再回家
             Nap n = activity->napState;

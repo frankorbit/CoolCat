@@ -39,6 +39,7 @@ func actName(_ a: RoamDirector.Activity?) -> String {
     case .land(let t, let d, let skid): return "land(\(f(t)),\(f(d)),\(skid ? 1 : 0))"
     case .sit(let r): return "sit(\(f(r)))"
     case .fall(let vy): return "fall(\(f(vy)))"
+    case .carried: return "carried"
     }
 }
 
@@ -136,6 +137,12 @@ struct Driver {
             if s >= 4000 { world.keyIdle = Double(s - 4000) * Double(dt) }
             if s == 4000 { world.userActive = true }
             if s >= 12000 && s < 12100 { world.mustStayHome = true }
+            // 机械飞爪：拎起来晃一会儿松开掉下去；再拎一次拎出屏幕（算串门去了），过一阵从左边回来
+            if s >= 6000 && s < 6150 { director.hang(at: CGPoint(x: 1000 + CGFloat(s - 6000), y: 700)) }
+            if s == 6150 { director.dropFromClaw() }
+            if s >= 9500 && s < 9600 { director.hang(at: CGPoint(x: 500, y: 800 + CGFloat(s - 9500) * 3)) }
+            if s == 9600 { director.carriedAway(edge: .left) }
+            if s >= 9600 && s < 10500 { world.visitExit = .left }
         case 2:
             // 光标逗猫：慢慢晃，偶尔甩一下，偶尔离开屏幕
             if s == 0 { director.goOutNow() }

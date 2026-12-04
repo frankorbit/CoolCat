@@ -160,6 +160,8 @@ struct VisitFight {
     static constexpr float minGap = 70;
     /// 每只客人猫每次来串门，凑近时打起来的机会
     static constexpr double chance = 0.15;
+    /// 飞爪抓来的猫在人家地盘上：自家猫赢的机会
+    static constexpr double clawHostEdge = 0.7;
     /// 菜单里点了「打一架」，自家猫多久还没冲到客人跟前就算了
     static constexpr double requestTimeout = 25;
 

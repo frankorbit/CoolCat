@@ -796,6 +796,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let catSpot = roam.isHome ? CGPoint(x: home.midX, y: home.minY) : roam.pos
         let kickTarget = holdKick ? nil : fileKick.kickTarget(for: "home", surfaces: roamSurfaces, floor: floor,
                                                               scale: k * CatRenderer.walkerArtScale, from: catSpot)
+        // 同事的飞爪来抓自家猫：先推飞爪（拎出屏幕的那一帧 exitEdge 才定下来，漫游世界要用新的）
+        let seat = CGPoint(x: home.minX + CatPhysics.seatAnchor.x * k, y: home.maxY - CatPhysics.seatAnchor.y * k)
+        updateSnatch(now: now, screen: screen, seat: seat, k: k)
         var world = RoamWorld(
             floor: floor,
             windowTops: roamSurfaces,
@@ -919,6 +922,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             floor: hostWorld.floor,
             screenBounds: homeScreen.visibleFrame
         )
+        // 飞爪先推：挂在爪子上的客人猫这一帧的位置要在摆客人窗口之前定下来，不然慢一帧
+        stepGrabClaw(now: now, homeScreen: homeScreen, host: hostWorld,
+                     catFeet: catHere ? roam.pos : hostWorld.seat, time: physics.time)
         visits.stepVisitors(dt: dt, host: hostWorld, home: homeCat, time: physics.time, coop: coop) { profile, note in
             physics.showVisitNotice(note != nil ? "💌 「\(profile.displayName)」来带话啦" : "👋 「\(profile.displayName)」来串门啦")
         }
@@ -988,6 +994,63 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: - 番茄钟
 
     // MARK: - 踢飞文件
+
+    // MARK: - 机械飞爪
+
+    /// 被抓的一方：同事的飞爪从屏幕顶飞下来揪住自家猫（在座位上就从座位上拎走），拎出屏幕顶就算去对方家了
+    private func updateSnatch(now: CFTimeInterval, screen: NSScreen, seat: CGPoint, k: CGFloat) {
+        let unit = k * CatRenderer.walkerArtScale
+        guard visits.trip?.state == .snatched else {
+            // 拎到一半不拎了（叫回来了、断了）：松爪，猫掉下来自己回家
+            if visits.snatchRig != nil || roam.isCarried {
+                visits.snatchRig = nil
+                visits.snatchWindow?.orderOut(nil)
+                roam.dropFromClaw()
+            }
+            return
+        }
+        let rig: ClawRig
+        if let existing = visits.snatchRig {
+            rig = existing
+        } else {
+            let feet = roam.isHome ? seat : roam.pos
+            rig = ClawRig(mission: .snatch, start: now, top: screen.frame.maxY,
+                          target: ClawRig.grip(forFeet: feet, facing: roam.facing, unit: unit),
+                          offscreen: ClawRig.offscreenMargin(unit: unit))
+            visits.snatchRig = rig
+        }
+        let frame = rig.frame(at: now)
+        let window = visits.snatchWindow ?? ClawWindow()
+        visits.snatchWindow = window
+        window.show(frame, unit: unit, time: overlayWindow.catView.physics.time)
+        if frame.holding {
+            if roam.isHome { overlayWindow.catView.physics.catAway = true }
+            roam.hang(at: ClawRig.feet(hangingFrom: frame.tip, facing: roam.facing, unit: unit))
+        }
+        if rig.isDone(at: now) {
+            let edge: RoamEdge = Bool.random() ? .left : .right
+            roam.carriedAway(edge: edge)
+            visits.snatchLifted(edge: edge)
+            visits.snatchRig = nil
+            window.orderOut(nil)
+        }
+    }
+
+    /// 抓的一方：飞爪从自家猫头顶出发，拎着抓来的猫回来，松爪丢在自家猫旁边（客人猫都在座位那块屏幕上）
+    private func stepGrabClaw(now: CFTimeInterval, homeScreen: NSScreen, host: RoamWorld, catFeet: CGPoint,
+                              time: CGFloat) {
+        // 漫游世界的 scale 已经是侧身小猫的画布单位（k × walkerArtScale），别再乘一遍
+        let unit = host.scale
+        let floor = host.floor
+        let launch = CGPoint(x: catFeet.x, y: catFeet.y + (ClawRig.gripAboveFeet + 110) * unit)
+        // 丢在自家猫靠屏幕中间那一侧，离开一段好冲上去打
+        let side: CGFloat = catFeet.x > (floor.minX + floor.maxX) / 2 ? -1 : 1
+        let margin = 90 * unit
+        let dropX = min(max(catFeet.x + side * 230 * unit, floor.minX + margin), floor.maxX - margin)
+        let drop = CGPoint(x: dropX, y: floor.y + (ClawRig.gripAboveFeet + 130) * unit)
+        visits.stepClaw(now: now, scene: ClawScene(unit: unit, top: homeScreen.frame.maxY, launchSpot: launch,
+                                                   dropSpot: drop, time: time))
+    }
 
     /// 这一帧小猫在哪块屏幕上活动：平时在座位那块；要踢的文件在别的屏幕上时去那块。
     /// 正在另一块屏幕上溜达时先不去（holdKick：叫它回座位，回来了再从座位跳过去）
@@ -1062,6 +1125,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if !self.isPetVisible { return .hidden }
             return self.overlayWindow.catView.physics.isInMeeting ? .meeting : nil
         }
+        // 飞爪来抓自家猫：手头有正事（agent 等你、番茄钟、踢文件、在喂鱼）时抓不走
+        visits.snatchBlocker = { [weak self] in
+            guard let self else { return nil }
+            let physics = self.overlayWindow.catView.physics
+            if physics.agentNeedsYou || self.fileKick.isBusy || self.focus.timer.phase == .focusing
+                || physics.feedAge != nil {
+                return .away
+            }
+            return nil
+        }
         applyVisitSettings()
         setupVisitDebugFlags()
     }
@@ -1083,6 +1156,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// 串门的调试参数：演示客人、送信、逗猫、指定去谁家
     private func setupVisitDebugFlags() {
+        // `--claw-demo`（调试用）：启动 2 秒后放飞爪抓一只演示猫「阿橘」回来揍（不走网络）
+        if CommandLine.arguments.contains("--claw-demo") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.visits.demoClaw() }
+        }
         // `--visit-demo`（调试用）：启动 2 秒后假装来了一只同事的猫（不走网络）
         if CommandLine.arguments.contains("--visit-demo") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.visits.demoVisitor() }
@@ -1223,6 +1300,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 for peer in visits.peers {
                     if !peer.canVisit {
                         _ = add("\(peer.door.icon) 「\(peer.name)」\(peer.door.peerStatus)", nil)
+                        if peer.door != .antisocial { addClawItem(for: peer, to: submenu) }
                     } else {
                         // 记仇 😾 / 吃过鱼 🐟×n：小猫自己挑去谁家时会照这个
                         let go = peer.canKnock ? "🚪 去「\(peer.name)」家敲门" : "去「\(peer.name)」家串门"
@@ -1230,6 +1308,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                 #selector(visitFromMenu(_:)), object: peer.id)
                         _ = add(peer.acceptsLetters ? "　💌 给「\(peer.name)」带话…" : "　💌 「\(peer.name)」的版本太旧，收不了带话",
                                 peer.acceptsLetters ? #selector(noteFromMenu(_:)) : nil, object: peer.id)
+                        addClawItem(for: peer, to: submenu)
                     }
                 }
             }
@@ -1309,6 +1388,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         visits.visit(peer)
+    }
+
+    /// 「🦾 机械飞爪」：把同事的猫抓过来揍一顿（对方版本旧就抓个分身）
+    private func addClawItem(for peer: VisitNetwork.Peer, to submenu: NSMenu) {
+        var title = peer.clawAware ? "　🦾 机械飞爪：把「\(peer.name)」抓过来揍一顿"
+            : "　🦾 机械飞爪：抓「\(peer.name)」的分身来揍（对方版本旧）"
+        let blocker = visits.clawBlocker(for: peer)
+        if let blocker { title += "（\(blocker)）" }
+        let entry = NSMenuItem(title: title, action: blocker == nil ? #selector(clawFromMenu(_:)) : nil,
+                               keyEquivalent: "")
+        entry.target = self
+        entry.representedObject = peer.id
+        entry.isEnabled = blocker == nil
+        submenu.addItem(entry)
+    }
+
+    @objc private func clawFromMenu(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String, let peer = visits.peers.first(where: { $0.id == id }) else {
+            return
+        }
+        visits.grab(peer)
     }
 
     @objc private func noteFromMenu(_ sender: NSMenuItem) {
