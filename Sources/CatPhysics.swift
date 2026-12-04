@@ -1052,7 +1052,9 @@ final class CatPhysics {
         } else {
             feedAge = 0
             fishBites = 0
-            toast = Toast(text: "🐟 小鱼干来啦！", style: .habit)
+            // 吃一条回点体力
+            MyStamina.shared.feed()
+            toast = Toast(text: "🐟 小鱼干来啦！⚡ 体力 \(MyStamina.shared.value)", style: .habit)
         }
     }
 

@@ -52,6 +52,11 @@ std::string describe(const VisitMessage& m) {
         case VisitMessage::Kind::grab: return "grab from=" + opt(m.from);
         case VisitMessage::Kind::grabbed:
             return "grabbed name=" + m.profile.displayName() + " v=" + (m.version ? std::to_string(*m.version) : "nil");
+        case VisitMessage::Kind::challenge:
+            return "challenge name=" + m.profile.displayName() + " from=" + opt(m.from);
+        case VisitMessage::Kind::duel:
+            return "duel name=" + m.profile.displayName() + " seed=" + std::to_string(m.seed) +
+                   " challengerWins=" + flag(m.challengerWins);
     }
     return "?";
 }
@@ -126,6 +131,9 @@ struct FakeNetwork {
         int version = 1;
         VisitDoorMode door = VisitDoorMode::open;
         bool clawAware = false;
+        bool arenaAware = false;
+        std::optional<int> power = std::nullopt;
+        bool acceptsChallenges() const { return arenaAware; }
         bool canKnock() const { return door == VisitDoorMode::closed && version >= VisitService::knockSince; }
         bool canVisit() const { return door == VisitDoorMode::open || canKnock(); }
         bool acceptsLetters() const { return version >= VisitService::lettersSince; }
@@ -144,6 +152,7 @@ struct FakeNetwork {
     const std::optional<std::string>& problem() const { return problemText; }
     void start(const std::string& name, VisitDoorMode door) { line("net start " + name + " " + rawValue(door)); }
     void stop() { line("net stop"); }
+    void refreshAdvertisement() { line("net refresh"); }
     std::shared_ptr<FakeLink> connect(const Peer& peer) {
         auto link = std::make_shared<FakeLink>("to" + std::to_string(++connections) + "-" + peer.name);
         allLinks.push_back(link);
@@ -223,6 +232,13 @@ struct FakeClawWin {
     void applyWindowLevelAndBehavior() {}
 };
 
+struct FakeArenaWin {
+    bool visible = false;
+    void show(const ArenaMatch&, double, const Rect&, float) { visible = true; }
+    void orderOut() { visible = false; }
+    Pt myFeetOnScreen(const ArenaMatch&, double) const { return {}; }
+};
+
 struct FakeFightCloud {
     void setFighters(std::pair<FightArt::Fighter, FightArt::Fighter>) {}
     void render(const FightCloudScene&, Pt, float) {}
@@ -239,6 +255,7 @@ struct TestPlatform {
     using Decor = FakeDecor;
     using FightCloud = FakeFightCloud;
     using ClawWin = FakeClawWin;
+    using ArenaWin = FakeArenaWin;
     static double mediaTime() { return fakeNow; }
     static std::optional<std::string> encodeLetterImage(const CanvasImage&) { return std::nullopt; }
     static std::optional<std::vector<uint8_t>> validatedLetterImage(const std::string&) { return std::nullopt; }

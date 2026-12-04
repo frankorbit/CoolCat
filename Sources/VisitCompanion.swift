@@ -263,6 +263,11 @@ final class VisitCompanion {
     var snatchBlocker: (() -> VisitBusyReason?)?
     /// 记住同事的猫长什么样：飞爪抓旧版本同事时照着画分身
     var lookbook = VisitLookbook.load()
+    /// 约架（八角笼）：我下的战书（等对方回）、别人下给我的战书（等我点）、正在演的那一场、和谁刚打过（冷却）
+    var arenaChallenge: ArenaChallenge?
+    var arenaInvite: ArenaInvite?
+    var arenaBout: ArenaBout?
+    var arenaCooldowns: [String: Date] = [:]
     /// 超时检查用自己的定时器：小猫藏起来时每帧的循环停了，超时照样要算
     private var ticker: Timer?
     var hasVisitors: Bool { !visitors.isEmpty }
@@ -307,11 +312,13 @@ final class VisitCompanion {
             // 不合群：在外面的叫回来（被拴着就不挣，对方松绳后会送它回家）
             if door.staysHome {
                 cancelClaw()
+                cancelArenaRequests()
                 recall()
             }
         } else {
             answerKnock(open: false, reason: .off)
             cancelClaw()
+            cancelArenaRequests()
             recall(force: true)
             dismissGuests()
             incoming.values.forEach { $0.close() }
@@ -540,6 +547,9 @@ extension VisitCompanion {
         case .grab(let profile, let from):
             awaitingKnock[key] = nil
             beingGrabbed(by: profile, from: from, link: link)
+        case .challenge(let profile, _):
+            awaitingKnock[key] = nil
+            receivedChallenge(from: profile, link: link)
         default:
             break
         }
@@ -781,6 +791,9 @@ extension VisitCompanion {
     func sendEveryoneHome() {
         answerKnock(open: false, reason: .hidden)
         cancelClaw()
+        // 每帧的循环停了：战书作废，笼子收起来（猫等下次显示时由 updateSnatch 放下来）
+        cancelArenaRequests()
+        endArena()
         // 每帧的循环要停了：拎到一半的飞爪先收起来（猫等下次显示时由 updateSnatch 放下来）
         snatchWindow?.orderOut(nil)
         recall(force: true)

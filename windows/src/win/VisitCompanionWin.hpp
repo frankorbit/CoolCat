@@ -4,6 +4,7 @@
 //   · Bubble / NoteOverlay / UrgentOverlay / RoamWin / Decor：VisitBubbleWindow / VisitNoteOverlay / VisitUrgentOverlay /
 //     VisitorRoamWindow / VisitorDecor（各自文件开头有用法）
 //   · ClawWin：这里的 ClawWindow（机械飞爪，点击穿透的分层窗口）
+//   · ArenaWin：ArenaWindow.hpp（八角笼，点击穿透的分层窗口）
 //   · FightCloud：这里的 FightCloudWindow（Swift 的 FightCloudWindow + FightOverlayView：点击穿透的分层窗口，
 //     画对峙的闪电、扭打的烟尘、打完散开的尘团）
 //   · 图片：VisitLetterImage（WIC 编码 / 校验 / 解码）、VisitImageViewer（放大看、另存）
@@ -28,11 +29,13 @@
 #include "../core/FightBrawlArt.hpp"
 #include "../core/FightBrawlFX.hpp"
 #include "../core/FightBrawlParts.hpp"
+#include "../core/FightFlourish.hpp"
 #include "VisitBubbleWindow.hpp"
 #include "VisitLetterImage.hpp"
 #include "VisitNoteOverlay.hpp"
 #include "VisitUrgentOverlay.hpp"
 #include "VisitorRoamWindow.hpp"
+#include "ArenaWindow.hpp"
 #include "VisitCompanion.hpp"
 
 namespace coolcat {
@@ -145,18 +148,32 @@ public:
             stage.radius = radiusPt;
             stage.fighters = fighters_;
             switch (scene.kind) {
-                case FightCloudScene::Kind::tension:
-                    FightArt::drawTension(ctx, scene.time, local(scene.from), local(scene.target));
+                case FightCloudScene::Kind::tension: {
+                    const Pt from = local(scene.from), toward = local(scene.target);
+                    FightArt::drawTension(ctx, scene.time, from, toward);
+                    FightFlourish::drawVersus(ctx, scene.time,
+                                              Pt{(from.x + toward.x) / 2, (from.y + toward.y) / 2 - radiusPt * 0.5f},
+                                              radiusPt * 0.55f);
                     break;
-                case FightCloudScene::Kind::brawl:
+                }
+                case FightCloudScene::Kind::brawl: {
                     // 新的一架开打：换一套节奏
                     if (scene.time < lastBrawlTime_) brawl_ = newBrawl();
                     lastBrawlTime_ = scene.time;
+                    // 重击那一下整团一震
+                    const Pt shake = FightFlourish::shake(brawl_, scene.time, radiusPt);
+                    ctx.saveGState();
+                    ctx.translateBy(shake.x, shake.y);
                     FightArt::drawBrawl(ctx, brawl_, scene.time, stage);
+                    FightFlourish::drawBrawlExtras(ctx, brawl_, scene.time, stage.center, radiusPt);
+                    ctx.restoreGState();
                     break;
-                case FightCloudScene::Kind::settling:
+                }
+                case FightCloudScene::Kind::aftermath:
                     lastBrawlTime_ = std::numeric_limits<float>::max();
-                    FightArt::drawSettling(ctx, scene.progress, stage);
+                    if (scene.time < settleTime) FightArt::drawSettling(ctx, scene.time / settleTime, stage);
+                    FightFlourish::drawKnockout(ctx, scene.time, local(scene.target), local(scene.from),
+                                                radiusPt * 0.7f);
                     break;
             }
         });
@@ -165,6 +182,9 @@ public:
 
     void orderOut() { surface_->hide(); }
     bool isVisible() const { return surface_->isVisible(); }
+
+    /// 烟尘散开要多久
+    static constexpr float settleTime = 0.6f;
 
 private:
     static BrawlFX newBrawl() {
@@ -245,6 +265,7 @@ struct WinVisitPlatform {
     using Decor = VisitorDecor;
     using FightCloud = FightCloudWindow;
     using ClawWin = ClawWindow;
+    using ArenaWin = ArenaWindow;
 
     static double mediaTime() { return coolcat::mediaTime(); }
 

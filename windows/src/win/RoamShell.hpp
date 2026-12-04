@@ -158,6 +158,9 @@ public:
         const Pt seat{home.minX() + CatPhysics::seatAnchor.x * k, home.maxY() - CatPhysics::seatAnchor.y * k};
         // 同事的飞爪来抓自家猫：先推飞爪（拎出屏幕的那一帧 exitEdge 才定下来，漫游世界要用新的）
         updateSnatch(now, screen, seat, walkerK, physics, visits);
+        updateArena(now, homeScreen, walkerK, physics, visits);
+        // 体力：在座位上歇着回得快，出门溜达回得慢
+        MyStamina::shared().tick(coolcat::now(), roam.isHome);
 
         RoamWorld world;
         world.floor = floor;
@@ -338,7 +341,8 @@ private:
         const auto& trip = visits.trip();
         if (!trip || trip->state != VisitCompanion::TripState::snatched) {
             // 拎到一半不拎了（叫回来了、断了、藏起来又出来了）：松爪，猫掉下来自己回家
-            if (visits.snatchRig || roam.isCarried()) {
+            // （八角笼里的猫由 updateArena 拎着，不归这里管）
+            if (visits.snatchRig || (roam.isCarried() && !visits.isInArena())) {
                 visits.snatchRig.reset();
                 if (visits.snatchWindow) visits.snatchWindow->orderOut();
                 roam.dropFromClaw();
@@ -364,6 +368,25 @@ private:
             visits.snatchLifted(edge);
             visits.snatchRig.reset();
             visits.snatchWindow->orderOut();
+        }
+    }
+
+    // MARK: 八角笼约架
+
+    /// 约架开打：自家猫被「拎」进笼子（漫游里藏起来，笼子窗口里画），散场时从笼子里的位置掉下来自己回家
+    void updateArena(double now, const RoamScreen& homeScreen, float unit, CatPhysics& physics,
+                     VisitCompanion& visits) {
+        const ArenaCatControl control = visits.stepArena(now, homeScreen.visibleFrame, unit);
+        switch (control.kind) {
+            case ArenaCatControl::Kind::none: break;
+            case ArenaCatControl::Kind::hold:
+                if (roam.isHome) physics.catAway = true;
+                roam.hang(control.point);
+                break;
+            case ArenaCatControl::Kind::release:
+                roam.hang(control.point);
+                roam.dropFromClaw();
+                break;
         }
     }
 

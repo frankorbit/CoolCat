@@ -1,0 +1,319 @@
+#pragma once
+// Sources/VisitCompanionArena.swift：约架（八角笼）。
+//
+//     发起方 → challenge（我的名片：战斗力、体力）
+//     被挑战方 → 头顶冒气泡问主人应不应战（30 秒没点算没理）→ 应战就掷骰子、回 duel（种子、谁赢、输的伤）/ 不应战回 busy
+//     两边各自记上战斗力和体力的涨跌（开打前就记，中途退出也躲不掉），按同一个种子演同一场：
+//     笼子从天而降，自家猫跳进笼子，三个回合打完分胜负，笼子升走，猫自己走回座位
+// 只由 VisitCompanion.hpp 末尾 include（模板成员的定义）。画笼子的窗口是平台的：P::ArenaWin。
+
+namespace coolcat {
+
+// MARK: - Arena: Menu
+
+/// 菜单里显示：现在下不了战书的原因（nullopt = 下得了）
+template <class P>
+std::optional<std::string> VisitCompanionT<P>::challengeBlocker(const Peer& peer, Date at) const {
+    if (!peer.acceptsChallenges()) return std::string("对方版本太旧，接不了战书");
+    const CatSettings& settings = CatSettings::shared();
+    if (!settings.visits || staysHome(settings.visitDoorMode)) return std::string("不合群中");
+    if (peer.door == VisitDoorMode::antisocial) return std::string("对方不合群");
+    if (MyStamina::shared().isTired()) {
+        return "你家猫累趴了 ⚡" + std::to_string(MyStamina::shared().value());
+    }
+    if (arenaBout) return std::string("正在八角笼里打");
+    if (arenaChallenge) return std::string("战书还在路上");
+    if (arenaInvite) return std::string("先回了别人的战书");
+    if (isOut()) return std::string("你家猫出门了");
+    if (fight || clawGrab) return std::string("你家猫正忙着");
+    const auto cooldown = arenaCooldowns.find(peer.name);
+    if (cooldown != arenaCooldowns.end() && cooldown->second > at) {
+        return "刚打过，" + std::to_string(static_cast<int>((cooldown->second - at) / 60) + 1) + " 分钟后再约";
+    }
+    return std::nullopt;
+}
+
+/// 菜单里的胜率（对方体力不知道，按满的算）
+template <class P>
+double VisitCompanionT<P>::challengeOdds(const Peer& peer) const {
+    return CombatPower::winChance(MyCombatPower::shared().value(), peer.power.value_or(CombatPower::initial), false,
+                                  MyStamina::shared().value());
+}
+
+// MARK: - Arena: Challenger
+
+/// 给这位同事下战书
+template <class P>
+void VisitCompanionT<P>::challenge(const Peer& peer) {
+    if (challengeBlocker(peer, now())) return;
+    LinkPtr link = network.connect(peer);
+    const std::string peerName = peer.name;
+    arenaChallenge = ArenaChallenge{peerName, link, P::mediaTime()};
+    link->onMessage = [this](const VisitMessage& message) { handleChallengeReply(message); };
+    link->onClose = [this, peerName, weak = std::weak_ptr<Link>(link)] {
+        const LinkPtr keep = weak.lock();
+        if (!keep || !arenaChallenge || arenaChallenge->link != keep) return;
+        arenaChallenge.reset();
+        postNotice(keep->didConnect() ? "🥊 「" + peerName + "」那边断了，战书没送到"
+                                      : "🥊 连不上「" + peerName + "」，战书没送到");
+    };
+    link->send(VisitMessage::challenge(CatProfileMine(), network.myID));
+    postNotice("🥊 战书送到「" + peerName + "」家了，等它应战…");
+}
+
+template <class P>
+void VisitCompanionT<P>::handleChallengeReply(const VisitMessage& message) {
+    if (!arenaChallenge) return;
+    const std::string peerName = arenaChallenge->peerName;
+    switch (message.kind) {
+        case VisitMessage::Kind::duel: {
+            dropChallengeLink();
+            const bool challengerWins = message.challengerWins;
+            const CatProfile& profile = message.profile;
+            const int theirBefore = CombatPower::of(profile);
+            const PowerChange myPower = MyCombatPower::shared().record(CombatPower::Bout::challenger, challengerWins);
+            const PowerChange stamina =
+                MyStamina::shared().spend(CombatPower::Bout::challenger, challengerWins, now());
+            if (!challengerWins) MyInjuries::shared().state.add(arenaInjuries(message.injuries), now());
+            const int theirAfter = CombatPower::applying(CombatPower::Bout::challenged, !challengerWins, theirBefore);
+            ArenaMatch match;
+            match.script = ArenaScript(message.seed, challengerWins);
+            match.mySide = ArenaScript::Side::challenger;
+            match.myName = CatProfileMine().displayName();
+            match.opponent = profile;
+            match.myPower = myPower;
+            match.theirPower = {theirBefore, theirAfter};
+            startArena(match, stamina, peerName);
+            break;
+        }
+        case VisitMessage::Kind::busy: {
+            dropChallengeLink();
+            const VisitBusyReason reason = message.reason ? VisitBusyReasonFromRaw(*message.reason)
+                                                                .value_or(VisitBusyReason::declined)
+                                                          : VisitBusyReason::declined;
+            switch (reason) {
+                case VisitBusyReason::declined: postNotice("🥊 「" + peerName + "」没接你的战书，怂了"); break;
+                case VisitBusyReason::noAnswer: postNotice("🥊 「" + peerName + "」一直没理你的战书"); break;
+                default: postNotice("🥊 " + notice(reason, peerName)); break;
+            }
+            break;
+        }
+        default: break;
+    }
+}
+
+template <class P>
+void VisitCompanionT<P>::dropChallengeLink() {
+    if (!arenaChallenge) return;
+    const LinkPtr link = arenaChallenge->link;
+    arenaChallenge.reset();
+    if (!link) return;
+    link->onMessage = nullptr;
+    link->onClose = nullptr;
+    link->close();
+}
+
+// MARK: - Arena: Challenged
+
+/// 收到战书：走得开就冒气泡问你应不应战，走不开直接回 busy
+template <class P>
+void VisitCompanionT<P>::receivedChallenge(const CatProfile& profile, const LinkPtr& link) {
+    if (const std::optional<VisitBusyReason> reason = challengeRefusal()) {
+        link->send(VisitMessage::busy(std::string(rawValue(*reason))), true);
+        return;
+    }
+    // 先拿住：下面从 incoming 里删掉时连接可能就析构了，而我们还在它的回调里
+    const LinkPtr keep = link;
+    const LinkKey key = keep.get();
+    incoming.erase(key);
+    pendingGuests.erase(key);
+    auto bubble = std::make_shared<Bubble>();
+    bubble->update(challengeBubbleContent(profile));
+    bubble->setOpenProgress(0);
+    bubble->onReply = [this] { answerChallenge(true); };
+    bubble->onDismiss = [this] { answerChallenge(false); };
+    arenaInvite = ArenaInvite{profile, keep, bubble, 0};
+    keep->onMessage = nullptr;
+    keep->onClose = [this, weak = std::weak_ptr<Link>(keep)] {
+        // 对方等不及先走了：收起气泡
+        const LinkPtr closed = weak.lock();
+        if (!arenaInvite || !closed || arenaInvite->link != closed) return;
+        arenaInvite->bubble->orderOut();
+        arenaInvite.reset();
+    };
+}
+
+/// 接不了战书的原因（nullopt = 问主人）
+template <class P>
+std::optional<VisitBusyReason> VisitCompanionT<P>::challengeRefusal() const {
+    const CatSettings& settings = CatSettings::shared();
+    if (!settings.visits) return VisitBusyReason::off;
+    if (settings.visitDoorMode == VisitDoorMode::antisocial) return VisitBusyReason::closed;
+    if (busyReason) {
+        if (const std::optional<VisitBusyReason> busy = busyReason()) return busy;
+    }
+    if (MyStamina::shared().isTired()) return VisitBusyReason::tired;
+    if (arenaInvite || arenaChallenge) return VisitBusyReason::queued;
+    if (arenaBout || isOut() || fight || clawGrab) return VisitBusyReason::away;
+    return std::nullopt;
+}
+
+/// 战书气泡：谁、多强、你家猫赢了涨多少、胜率
+template <class P>
+VisitBubbleContent VisitCompanionT<P>::challengeBubbleContent(const CatProfile& profile) {
+    const int theirs = CombatPower::of(profile), stamina = Stamina::of(profile);
+    const int mine = MyCombatPower::shared().value(), myStamina = MyStamina::shared().value();
+    const double chance = CombatPower::winChance(mine, theirs, false, myStamina, stamina);
+    return bubbleContent("🥊 「" + profile.displayName() + "」（⚔️ " + std::to_string(theirs) + " ⚡ " +
+                             std::to_string(stamina) + "）向你家猫下战书！",
+                         "八角笼里见：赢了战斗力 +1，输了不扣分。你家猫 ⚔️ " + std::to_string(mine) + " ⚡ " +
+                             std::to_string(myStamina) + "，胜率 " +
+                             std::to_string(static_cast<int>(std::lround(chance * 100))) + "%",
+                         true, true, VisitBubbleStyle::openedLetter, "应战");
+}
+
+/// 应不应战：应战就由这边掷骰子定输赢，告诉对方，两边一起开打
+template <class P>
+void VisitCompanionT<P>::answerChallenge(bool accept, VisitBusyReason reason) {
+    if (!arenaInvite) return;
+    const ArenaInvite invite = *arenaInvite;
+    arenaInvite.reset();
+    invite.bubble->orderOut();
+    invite.link->onClose = nullptr;
+    if (!accept) {
+        invite.link->send(VisitMessage::busy(std::string(rawValue(reason))), true);
+        return;
+    }
+    // 点之前状况变了（出门了、累了、开会了……）：照实回绝
+    if (const std::optional<VisitBusyReason> refusal = challengeRefusal()) {
+        invite.link->send(VisitMessage::busy(std::string(rawValue(*refusal))), true);
+        return;
+    }
+    const CatProfile card = CatProfileMine();
+    const int theirBefore = CombatPower::of(invite.profile);
+    const double chance = CombatPower::winChance(MyCombatPower::shared().value(), theirBefore, false,
+                                                 MyStamina::shared().value(), Stamina::of(invite.profile));
+    const bool iWin = randomDouble(0, 1) < chance;
+    const int64_t seed = static_cast<int64_t>(randomDouble(0, 1) * 2147483647.0);
+    const std::vector<FightInjury> injuries = VisitFight::pickInjuries([] { return randomDouble(0, 1); });
+    std::vector<std::string> raw;
+    for (FightInjury injury : injuries) raw.emplace_back(rawValue(injury));
+    invite.link->send(VisitMessage::duel(card, seed, !iWin, raw), true);
+    const PowerChange myPower = MyCombatPower::shared().record(CombatPower::Bout::challenged, iWin);
+    const PowerChange stamina = MyStamina::shared().spend(CombatPower::Bout::challenged, iWin, now());
+    if (!iWin) MyInjuries::shared().state.add(injuries, now());
+    const int theirAfter = CombatPower::applying(CombatPower::Bout::challenger, !iWin, theirBefore);
+    ArenaMatch match;
+    match.script = ArenaScript(seed, !iWin);
+    match.mySide = ArenaScript::Side::challenged;
+    match.myName = card.displayName();
+    match.opponent = invite.profile;
+    match.myPower = myPower;
+    match.theirPower = {theirBefore, theirAfter};
+    startArena(match, stamina, invite.profile.displayName());
+}
+
+/// 摆好问你应不应战的气泡；30 秒没点算没理
+template <class P>
+void VisitCompanionT<P>::stepArenaInvite(float dt, const HomeBubbleAnchor& anchor,
+                                         const std::shared_ptr<Bubble>& above, float pt) {
+    if (!arenaInvite) return;
+    ArenaInvite invite = *arenaInvite;
+    invite.age += static_cast<double>(dt);
+    if (invite.age >= answerWindow) {
+        arenaInvite = invite;
+        answerChallenge(false, VisitBusyReason::noAnswer);
+        return;
+    }
+    const float openProgress = static_cast<float>(
+        std::min(1.0, std::max(0.0, (invite.age - bubbleClosedHold) / bubbleOpenDuration)));
+    invite.bubble->setOpenProgress(openProgress);
+    Pt point = anchor.point;
+    if (above && above->isVisible()) point.y = std::max(point.y, above->frame().maxY() + 4 * pt);
+    invite.bubble->place(point, anchor.bounds, anchor.edgeAlpha);
+    arenaInvite = invite;
+}
+
+// MARK: - Arena: Bout
+
+/// cooldownKey：菜单里认人用的名字（发起方用对方登记的名字，名片上的名字在公网模式下可能对不上）
+template <class P>
+void VisitCompanionT<P>::startArena(const ArenaMatch& match, PowerChange stamina, const std::string& cooldownKey) {
+    arenaCooldowns[cooldownKey] = now() + arenaCooldown;
+    notebook.fought(match.iWon(), match.opponent.displayName());
+    network.refreshAdvertisement();
+    arenaBout = ArenaBout{match, P::mediaTime(), std::make_shared<ArenaWin>(), stamina};
+    postNotice("🥊 八角笼约架：你家猫 vs 「" + match.opponent.displayName() + "」，开打！");
+}
+
+/// 推一帧八角笼；告诉 main.cpp 自家猫这一帧摆在哪。visible：主屏幕可见区域（Mac 屏幕坐标）
+template <class P>
+ArenaCatControl VisitCompanionT<P>::stepArena(double at, const Rect& visible, float unit) {
+    // 战书等太久：算了
+    if (arenaChallenge && at - arenaChallenge->since > challengeTimeout) {
+        const std::string peerName = arenaChallenge->peerName;
+        dropChallengeLink();
+        postNotice("🥊 「" + peerName + "」一直没回战书");
+    }
+    if (!arenaBout) return {};
+    const ArenaBout bout = *arenaBout;
+    const double time = at - bout.start;
+    if (time >= ArenaScript::duration) {
+        const Pt exit = bout.window->myFeetOnScreen(bout.match, ArenaScript::duration - 0.01);
+        endArena();
+        return {ArenaCatControl::Kind::release, exit};
+    }
+    bout.window->show(bout.match, time, visible, unit);
+    // 跳进笼子之前猫还没到：先藏在笼子正中间（窗口里不画）
+    return {ArenaCatControl::Kind::hold,
+            bout.window->myFeetOnScreen(bout.match, std::max(time, ArenaScript::descendEnd))};
+}
+
+/// 散场：收起笼子，冒结果气泡
+template <class P>
+void VisitCompanionT<P>::endArena() {
+    if (!arenaBout) return;
+    const ArenaBout bout = *arenaBout;
+    arenaBout.reset();
+    bout.window->orderOut();
+    const ArenaMatch& match = bout.match;
+    const std::string power =
+        "⚔️ " + std::to_string(match.myPower.before) + " → " + std::to_string(match.myPower.after);
+    const std::string stamina =
+        " · ⚡ " + std::to_string(bout.stamina.before) + " → " + std::to_string(bout.stamina.after);
+    const std::string name = match.opponent.displayName();
+    postNotice(match.iWon() ? "🏆 八角笼里赢了「" + name + "」！（" + power + stamina + "）"
+                            : "🤕 八角笼里输给了「" + name + "」（" + power + stamina + "）");
+}
+
+/// 关了串门、藏起来：战书都作废（正在演的那一场照样演完，输赢早记上了）
+template <class P>
+void VisitCompanionT<P>::cancelArenaRequests() {
+    if (arenaChallenge) dropChallengeLink();
+    if (arenaInvite) answerChallenge(false, VisitBusyReason::off);
+}
+
+/// 自家猫的样子：在笼子里打的时候桌面上的猫整只不画
+template <class P>
+std::optional<VisitorLook> VisitCompanionT<P>::arenaHostLook() const {
+    if (!arenaBout) return std::nullopt;
+    VisitorLook look;
+    look.hidden = true;
+    return look;
+}
+
+/// duel 里输的那只落下的伤：去重、按原始值排序（和 Swift 一样）
+template <class P>
+std::vector<FightInjury> VisitCompanionT<P>::arenaInjuries(const std::optional<std::vector<std::string>>& raw) {
+    std::vector<FightInjury> out;
+    if (!raw) return out;
+    for (const std::string& value : *raw) {
+        const std::optional<FightInjury> injury = FightInjuryFromRaw(value);
+        if (injury && std::find(out.begin(), out.end(), *injury) == out.end()) out.push_back(*injury);
+    }
+    std::sort(out.begin(), out.end(),
+              [](FightInjury a, FightInjury b) { return std::string(rawValue(a)) < std::string(rawValue(b)); });
+    return out;
+}
+
+}  // namespace coolcat

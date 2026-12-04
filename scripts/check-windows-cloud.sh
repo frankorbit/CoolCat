@@ -12,7 +12,7 @@ cleanup(){
 trap cleanup EXIT
 clang++ -std=c++17 -O1 -pthread -I "$ROOT/windows/src/core" "$ROOT/tests/cloud-visits/windows.cpp" -lcurl -o "$TEMP/cpp"
 swiftc -swift-version 5 -module-cache-path "$TEMP/cache" \
- "$ROOT/Sources/CatRoam.swift" "$ROOT/Sources/VisitProtocol.swift" "$ROOT/Sources/VisitNetwork.swift" "$ROOT/Sources/CloudVisitClient.swift" \
+ "$ROOT/Sources/CatRoam.swift" "$ROOT/Sources/VisitProtocol.swift" "$ROOT/Sources/CombatPower.swift" "$ROOT/Sources/VisitNetwork.swift" "$ROOT/Sources/CloudVisitClient.swift" \
  "$ROOT/tests/cloud-visits/windows-peer.swift" -o "$TEMP/swift" \
  -framework CoreGraphics -framework Foundation -framework Security -framework Network -framework Combine
 "${COOLCAT_TEST_PYTHON:-python3}" "$ROOT/tests/cloud-visits/server.py" "$TEMP/url" > "$TEMP/server.log" 2>&1 &

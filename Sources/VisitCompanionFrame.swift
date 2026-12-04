@@ -134,6 +134,8 @@ extension VisitCompanion {
         // 问你开不开门的气泡：猫在屏幕边上、出门了就摆在座位上，免得看不见
         let followsCat = anchor.edgeAlpha >= 0.95
         stepKnockRequest(dt: dt, anchor: followsCat ? anchor : seat, above: followsCat ? homeReply?.bubble : nil)
+        stepArenaInvite(dt: dt, anchor: followsCat ? anchor : seat,
+                        above: knockRequest?.bubble ?? (followsCat ? homeReply?.bubble : nil))
         stepTripNote(elapsed: dt, anchor: roam.isHome ? noteSeat : anchor, seat: noteSeat, catIsHome: roam.isHome,
                      yieldToReply: homeReply != nil || knockRequest != nil)
         guard var current = homeReply else { return }

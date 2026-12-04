@@ -7,7 +7,7 @@ CHECK_DIR="$(mktemp -d)"
 trap 'rm -rf "$CHECK_DIR"' EXIT
 swiftc -module-cache-path "$CHECK_DIR/cache" \
     "$ROOT/Sources/CatRoam.swift" \
-    "$ROOT/Sources/VisitProtocol.swift" \
+    "$ROOT/Sources/VisitProtocol.swift" "$ROOT/Sources/CombatPower.swift" \
     "$ROOT/Sources/VisitClaw.swift" \
     "$ROOT/Sources/KeyMap.swift" \
     "$ROOT/Sources/KeyHabits.swift" \

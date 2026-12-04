@@ -1681,6 +1681,24 @@ void addClawItem(AppState& app, VisitMenuBuilder& builder, HMENU sub, const Visi
     builder.add(sub, title, true, [&app, target] { app.visits->grab(target); });
 }
 
+/// 「🥊 下战书」：约对方进八角笼打一架（两边屏幕同时直播）；胜率、赢输涨跌写在标题里
+void addChallengeItem(AppState& app, VisitMenuBuilder& builder, HMENU sub, const VisitCompanion::Peer& peer) {
+    const int mine = MyCombatPower::shared().value();
+    const int theirs = peer.power.value_or(CombatPower::initial);
+    const int odds = static_cast<int>(std::lround(app.visits->challengeOdds(peer) * 100));
+    const std::string win = CombatPower::describe(CombatPower::delta(CombatPower::Bout::challenger, true));
+    const std::string lose = CombatPower::describe(CombatPower::delta(CombatPower::Bout::challenger, false));
+    if (const std::optional<std::string> blocker = app.visits->challengeBlocker(peer, coolcat::now())) {
+        builder.add(sub, "　🥊 向「" + peer.name + "」下战书（" + *blocker + "）", false);
+        return;
+    }
+    const std::string title = "　🥊 向「" + peer.name + "」下战书（⚔️ 你 " + std::to_string(mine) + " vs 它 " +
+                              std::to_string(theirs) + " · 胜率 " + std::to_string(odds) + "% · 赢 " + win +
+                              " / 输 " + lose + "）";
+    const VisitCompanion::Peer target = peer;
+    builder.add(sub, title, true, [&app, target] { app.visits->challenge(target); });
+}
+
 void appendVisitMenu(AppState& app, HMENU menu, VisitMenuBuilder& builder) {
     VisitCompanion& visits = *app.visits;
     const CatSettings& settings = CatSettings::shared();
@@ -1696,6 +1714,19 @@ void appendVisitMenu(AppState& app, HMENU menu, VisitMenuBuilder& builder) {
                         settings.visitDoorMode == door);
         }
         builder.separator(sub);
+        // 战斗力、体力：约架前心里有个数
+        const int stamina = MyStamina::shared().value();
+        builder.add(sub,
+                    "⚔️ 战斗力 " + std::to_string(MyCombatPower::shared().value()) + "/" +
+                        std::to_string(CombatPower::maximum) + " · ⚡ 体力 " + std::to_string(stamina) + "/" +
+                        std::to_string(Stamina::maximum) +
+                        (Stamina::isTired(stamina) ? "（累趴了，歇会儿或喂条小鱼干）" : ""),
+                    false);
+        if (visits.arenaBout) {
+            builder.add(sub, "🥊 正在八角笼里和「" + visits.arenaBout->match.opponent.displayName() + "」打…", false);
+        } else if (visits.arenaChallenge) {
+            builder.add(sub, "🥊 战书已送到「" + visits.arenaChallenge->peerName + "」，等它应战…", false);
+        }
         if (const std::optional<double> left = visits.leashedLeft()) {
             builder.add(sub, "🪢 小猫在同事家被拴住了，还有 " + VisitorLeash::countdown(*left), false);
         } else if (const auto knock = visits.knocking()) {
@@ -1720,7 +1751,10 @@ void appendVisitMenu(AppState& app, HMENU menu, VisitMenuBuilder& builder) {
                 if (!peer.canVisit()) {
                     builder.add(sub, std::string(icon(peer.door)) + " 「" + peer.name + "」" + peerStatus(peer.door),
                                 false);
-                    if (peer.door != VisitDoorMode::antisocial) addClawItem(app, builder, sub, peer);
+                    if (peer.door != VisitDoorMode::antisocial) {
+                        addClawItem(app, builder, sub, peer);
+                        addChallengeItem(app, builder, sub, peer);
+                    }
                     continue;
                 }
                 // 记仇 😾 / 吃过鱼 🐟×n：小猫自己挑去谁家时会照这个
@@ -1735,6 +1769,7 @@ void appendVisitMenu(AppState& app, HMENU menu, VisitMenuBuilder& builder) {
                     builder.add(sub, "　💌 「" + peer.name + "」的版本太旧，收不了带话", false);
                 }
                 addClawItem(app, builder, sub, peer);
+                addChallengeItem(app, builder, sub, peer);
             }
         }
     }

@@ -10,7 +10,7 @@ cleanup() {
 }
 trap cleanup EXIT
 swiftc -swift-version 5 -module-cache-path "$CHECK_DIR/cache" \
-    "$ROOT/Sources/CatRoam.swift" "$ROOT/Sources/VisitProtocol.swift" \
+    "$ROOT/Sources/CatRoam.swift" "$ROOT/Sources/VisitProtocol.swift" "$ROOT/Sources/CombatPower.swift" \
     "$ROOT/Sources/VisitNetwork.swift" "$ROOT/Sources/CloudVisitClient.swift" \
     "$ROOT/tests/cloud-visits/main.swift" -o "$CHECK_DIR/check" \
     -framework CoreGraphics -framework Foundation -framework Security -framework Network -framework Combine

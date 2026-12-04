@@ -109,8 +109,6 @@ struct VisitFight {
     static let chance = 0.15
     /// 菜单里点了「打一架」，自家猫多久还没冲到客人跟前就算了
     static let requestTimeout: CFTimeInterval = 25
-    /// 飞爪抓来的猫在人家地盘上：自家猫赢的机会
-    static let clawHostEdge = 0.7
 
     func phase(at now: CFTimeInterval) -> Phase {
         let elapsed = now - start

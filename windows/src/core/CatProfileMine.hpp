@@ -52,6 +52,9 @@ inline CatProfile CatProfileMine() {
     profile.accessory = rawValue(settings.accessory);
     profile.petSpec = pet;
     profile.injuries = CatProfileInjuriesOnCard();
+    // 战斗力、体力：同事那边算胜率、下战书前心里有数
+    profile.power = MyCombatPower::shared().value();
+    profile.stamina = MyStamina::shared().value();
     return profile;
 }
 

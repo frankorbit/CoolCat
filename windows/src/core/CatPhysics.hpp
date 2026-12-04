@@ -27,6 +27,7 @@
 #include "BeatCalibration.hpp"
 #include "CatBond.hpp"
 #include "CatPlay.hpp"
+#include "CombatPower.hpp"
 #include "Choreography.hpp"
 #include "ClaudeTypes.hpp"
 #include "Color.hpp"
@@ -1619,7 +1620,9 @@ public:
         } else {
             feedAge = 0.0f;
             fishBites = 0;
-            toast = Toast{"🐟 小鱼干来啦！", Toast::Style::habit};
+            // 吃一条回点体力
+            MyStamina::shared().feed(now());
+            toast = Toast{"🐟 小鱼干来啦！⚡ 体力 " + std::to_string(MyStamina::shared().value()), Toast::Style::habit};
         }
     }
 

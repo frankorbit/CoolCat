@@ -802,6 +802,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // 同事的飞爪来抓自家猫：先推飞爪（拎出屏幕的那一帧 exitEdge 才定下来，漫游世界要用新的）
         let seat = CGPoint(x: home.minX + CatPhysics.seatAnchor.x * k, y: home.maxY - CatPhysics.seatAnchor.y * k)
         updateSnatch(now: now, screen: screen, seat: seat, k: k)
+        updateArena(now: now, homeScreen: homeScreen, pointScale: k)
+        // 体力：在座位上歇着回得快，出门溜达回得慢
+        MyStamina.shared.tick(resting: roam.isHome)
         var world = RoamWorld(
             floor: floor,
             windowTops: roamSurfaces,
@@ -1004,8 +1007,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func updateSnatch(now: CFTimeInterval, screen: NSScreen, seat: CGPoint, k: CGFloat) {
         let unit = k * CatRenderer.walkerArtScale
         guard visits.trip?.state == .snatched else {
-            // 拎到一半不拎了（叫回来了、断了）：松爪，猫掉下来自己回家
-            if visits.snatchRig != nil || roam.isCarried {
+            // 拎到一半不拎了（叫回来了、断了）：松爪，猫掉下来自己回家（八角笼里的猫由 updateArena 拎着，不归这里管）
+            if visits.snatchRig != nil || (roam.isCarried && !visits.isInArena) {
                 visits.snatchRig = nil
                 visits.snatchWindow?.orderOut(nil)
                 roam.dropFromClaw()
@@ -1036,6 +1039,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             visits.snatchLifted(edge: edge)
             visits.snatchRig = nil
             window.orderOut(nil)
+        }
+    }
+
+    // MARK: - 八角笼约架
+
+    /// 约架开打：自家猫被「拎」进笼子（漫游里藏起来，笼子窗口里画），散场时从笼子里的位置掉下来自己回家
+    private func updateArena(now: CFTimeInterval, homeScreen: NSScreen, pointScale: CGFloat) {
+        switch visits.stepArena(now: now, screen: homeScreen, unit: pointScale * CatRenderer.walkerArtScale) {
+        case .none:
+            break
+        case .hold(let feet):
+            if roam.isHome { overlayWindow.catView.physics.catAway = true }
+            roam.hang(at: feet)
+        case .release(let feet):
+            roam.hang(at: feet)
+            roam.dropFromClaw()
         }
     }
 
@@ -1281,6 +1300,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 doorItem.state = CatSettings.shared.visitDoorMode == door ? .on : .off
             }
             submenu.addItem(.separator())
+            // 战斗力、体力：约架前心里有个数
+            let stamina = MyStamina.shared.value
+            _ = add("⚔️ 战斗力 \(MyCombatPower.shared.value)/\(CombatPower.maximum) · ⚡ 体力 \(stamina)/\(Stamina.maximum)"
+                    + (Stamina.isTired(stamina) ? "（累趴了，歇会儿或喂条小鱼干）" : ""), nil)
+            if let bout = visits.arenaBout {
+                _ = add("🥊 正在八角笼里和「\(bout.match.opponent.displayName)」打…", nil)
+            } else if let pending = visits.arenaChallenge {
+                _ = add("🥊 战书已送到「\(pending.peerName)」，等它应战…", nil)
+            }
             if !visits.isOut, CatProfile.mine.petSpec?.hasRoyalPresence == true {
                 let roar = add("🐯 王之霸气（生气）", #selector(royalRoarFromMenu))
                 roar.isEnabled = visits.canUseRoyalPresence(.host, now: CACurrentMediaTime())
@@ -1303,7 +1331,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 for peer in visits.peers {
                     if !peer.canVisit {
                         _ = add("\(peer.door.icon) 「\(peer.name)」\(peer.door.peerStatus)", nil)
-                        if peer.door != .antisocial { addClawItem(for: peer, to: submenu) }
+                        if peer.door != .antisocial {
+                            addClawItem(for: peer, to: submenu)
+                            addChallengeItem(for: peer, to: submenu)
+                        }
                     } else {
                         // 记仇 😾 / 吃过鱼 🐟×n：小猫自己挑去谁家时会照这个
                         let go = peer.canKnock ? "🚪 去「\(peer.name)」家敲门" : "去「\(peer.name)」家串门"
@@ -1312,6 +1343,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         _ = add(peer.acceptsLetters ? "　💌 给「\(peer.name)」带话…" : "　💌 「\(peer.name)」的版本太旧，收不了带话",
                                 peer.acceptsLetters ? #selector(noteFromMenu(_:)) : nil, object: peer.id)
                         addClawItem(for: peer, to: submenu)
+                        addChallengeItem(for: peer, to: submenu)
                     }
                 }
             }
@@ -1417,6 +1449,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         entry.representedObject = peer.id
         entry.isEnabled = blocker == nil
         submenu.addItem(entry)
+    }
+
+    /// 「🥊 下战书」：约对方进八角笼打一架（两边屏幕同时直播）；胜率、赢输涨跌写在标题里
+    private func addChallengeItem(for peer: VisitNetwork.Peer, to submenu: NSMenu) {
+        let mine = MyCombatPower.shared.value
+        let theirs = peer.power ?? CombatPower.initial
+        let odds = Int((visits.challengeOdds(for: peer) * 100).rounded())
+        let win = CombatPower.describe(delta: CombatPower.delta(.challenger, won: true))
+        let lose = CombatPower.describe(delta: CombatPower.delta(.challenger, won: false))
+        var title = "　🥊 向「\(peer.name)」下战书（⚔️ 你 \(mine) vs 它 \(theirs) · 胜率 \(odds)% · 赢 \(win) / 输 \(lose)）"
+        let blocker = visits.challengeBlocker(for: peer)
+        if let blocker { title = "　🥊 向「\(peer.name)」下战书（\(blocker)）" }
+        let entry = NSMenuItem(title: title, action: blocker == nil ? #selector(challengeFromMenu(_:)) : nil,
+                               keyEquivalent: "")
+        entry.target = self
+        entry.representedObject = peer.id
+        entry.isEnabled = blocker == nil
+        submenu.addItem(entry)
+    }
+
+    @objc private func challengeFromMenu(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String, let peer = visits.peers.first(where: { $0.id == id }) else {
+            return
+        }
+        visits.challenge(peer)
     }
 
     @objc private func clawFromMenu(_ sender: NSMenuItem) {

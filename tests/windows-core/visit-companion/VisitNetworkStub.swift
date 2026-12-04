@@ -26,6 +26,9 @@ func describe(_ message: VisitMessage) -> String {
     case let .grab(_, from): return "grab from=\(opt(from))"
     case let .grabbed(profile, version):
         return "grabbed name=\(profile.displayName) v=\(version.map { "\($0)" } ?? "nil")"
+    case let .challenge(profile, from): return "challenge name=\(profile.displayName) from=\(opt(from))"
+    case let .duel(profile, seed, challengerWins, _):
+        return "duel name=\(profile.displayName) seed=\(seed) challengerWins=\(challengerWins ? "1" : "0")"
     }
 }
 
@@ -107,7 +110,10 @@ final class VisitNetwork {
         var version: Int = 1
         var door: VisitDoorMode = .open
         var clawAware = false
+        var arenaAware = false
+        var power: Int?
 
+        var acceptsChallenges: Bool { arenaAware }
         var canKnock: Bool { door == .closed && version >= VisitService.knockSince }
         var canVisit: Bool { door == .open || canKnock }
         var acceptsLetters: Bool { version >= VisitService.lettersSince }
@@ -125,6 +131,7 @@ final class VisitNetwork {
 
     func start(name: String, door: VisitDoorMode) { print("net start \(name) \(door.rawValue)") }
     func stop() { print("net stop") }
+    func refreshAdvertisement() { print("net refresh") }
     func updateAdvertisement(name: String, door: VisitDoorMode) {}
 
     func connect(to peer: Peer) -> VisitLink {

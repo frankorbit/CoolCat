@@ -179,6 +179,10 @@ void VisitCompanionT<P>::stepHomeReply(float dt, const RoamDirector& roam, const
     const bool followsCat = anchor.edgeAlpha >= 0.95f;
     stepKnockRequest(dt, followsCat ? anchor : seat,
                      followsCat && homeReply ? homeReply->bubble : std::shared_ptr<Bubble>(), pt);
+    stepArenaInvite(dt, followsCat ? anchor : seat,
+                    knockRequest ? knockRequest->bubble
+                                 : (followsCat && homeReply ? homeReply->bubble : std::shared_ptr<Bubble>()),
+                    pt);
     stepTripNote(dt, roam.isHome ? noteSeat : anchor, noteSeat, roam.isHome,
                  homeReply.has_value() || knockRequest.has_value());
     if (!homeReply) return;
