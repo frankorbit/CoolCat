@@ -17,6 +17,7 @@
 #include "../../../shared/CoatPatterns.hpp"
 #include "AudioSpectrumSnapshot.hpp"
 #include "Canvas.hpp"
+#include "CharacterSprites.hpp"
 #include "CatBond.hpp"
 #include "CatPhysics.hpp"
 #include "ClaudeBridge.hpp"
@@ -362,6 +363,8 @@ public:
         const auto& settings = CatSettings::shared();
         const CatCoatTheme coat = settings.coatTheme;
         refreshActivePet(coat);
+        const auto character = CharacterSprites::kind(pet);
+        const bool sprite = character != CharacterSprites::Kind::none;
         const float breath = std::sin(physics.time * 2.1f) * 1.6f;
         const float seatX = CatPhysics::seatAnchor.x + physics.bodyShiftX.value;
         const float seatY = CatPhysics::seatAnchor.y;
@@ -375,7 +378,7 @@ public:
         drawMouse(ctx, physics, settings.keyboardTheme);
 
         // 2. 斜放的迷你 65% 机械键盘 + 按键发光
-        drawKeyboard(ctx, physics, settings.keyboardTheme, settings.eyeTheme, settings.showKeyLegends);
+        if (!sprite || physics.catAway) drawKeyboard(ctx, physics, settings.keyboardTheme, settings.eyeTheme, settings.showKeyLegends);
 
         // 小猫出门溜达了：座位空着，只画键盘、鼠标、按键气泡和授权提示
         if (physics.catAway) {
@@ -395,7 +398,7 @@ public:
         drawSnow(ctx, physics.snow);
 
         // 3. 尾巴（在身体后面）
-        drawTail(ctx, seatX, seatY, physics, coat);
+        if (!sprite) drawTail(ctx, seatX, seatY, physics, coat);
 
         // 4. 3D 投影的耳朵（画在头顶轮廓后面，暹罗的重点色耳朵才能从奶白头骨里干净地长出来）
         const float siameseLift = (coat == CatCoatTheme::siamese) ? -3.0f : 0.0f;
@@ -404,14 +407,18 @@ public:
             126 + siameseLift + physics.headOffsetY.value + physics.headPitch.value * 4.8f + breath * 1.1f
                 - (1 - headSize()) * 40  // 小脑袋往上抬，露出细脖子
         };
-        drawEarsLayer(ctx, headCenter, physics, coat);
+        if (!sprite) drawEarsLayer(ctx, headCenter, physics, coat);
 
         // 4b. 转头时远侧耳机罩被脑袋挡住，先画在头后面
         const float headphones = std::max(0.0f, physics.headphonesOn.value);
-        if (headphones > 0.01f) {
+        if (headphones > 0.01f && character != CharacterSprites::Kind::shiro) {
             drawHeadphones(ctx, headCenter, physics, coat, settings.eyeTheme, HeadphoneLayer::back);
         }
 
+        if (sprite) {
+            CharacterSprites::seated(ctx, character, seatX, physics);
+            drawKeyboard(ctx, physics, settings.keyboardTheme, settings.eyeTheme, settings.showKeyLegends);
+        } else {
         // 5. 一笔连成的头 + 脖子 + 梨形躯干轮廓，暹罗的 2.5D 面罩
         const NeckSilhouette neck = drawUnifiedSilhouette(ctx, seatX, seatY, headCenter, breath, physics, coat);
 
@@ -426,9 +433,20 @@ public:
         // 7. 2.5D 转头的五官：发光的眼睛和胡须
         drawHeadFeatures(ctx, headCenter, physics, settings.eyeTheme, coat);
 
+        }
+
         // 7b. 头梁 + 近侧耳机罩盖在头上
         if (headphones > 0.01f) {
+            if (character == CharacterSprites::Kind::shiro) {
+                ctx.saveGState();
+                ctx.translateBy(seatX+physics.headYaw.value*2,145+physics.headOffsetY.value*.18f+float(std::sin(physics.time*2.1f))*.6f);
+                ctx.scaleBy(1.35f,1.35f);
+                drawHeadphones(ctx,Pt{0,0},physics,coat,settings.eyeTheme,HeadphoneLayer::back);
+                drawHeadphones(ctx,Pt{0,0},physics,coat,settings.eyeTheme,HeadphoneLayer::front);
+                ctx.restoreGState();
+            } else {
             drawHeadphones(ctx, headCenter, physics, coat, settings.eyeTheme, HeadphoneLayer::front);
+            }
         }
 
         // 7b2. 亲密度装扮：墨镜 / 蝴蝶结
@@ -448,7 +466,7 @@ public:
         drawGift(ctx, physics);
 
         // 8. 前爪（压在躯干和键盘/鼠标上，带清楚的分界描边 / 暹罗的巧克力袜子）
-        drawFrontPaws(ctx, seatX, seatY, breath, physics, coat);
+        if (!sprite) drawFrontPaws(ctx, seatX, seatY, breath, physics, coat);
 
         // 8a. 爪子捧着的咖啡 / 奶瓶 / 水杯，电量小图标
         drawHeldProp(ctx, physics);

@@ -20,6 +20,76 @@
 
 namespace coolcat {
 
+inline bool CatRenderer::drawCharacterSprite(Canvas& ctx,const WalkerPose& pose,float profile) {
+    const auto kind=CharacterSprites::kind(pet);
+    if(kind==CharacterSprites::Kind::none)return false;
+    const bool nailong=kind==CharacterSprites::Kind::nailong;
+    const bool mocha=kind==CharacterSprites::Kind::mocha;
+    const bool shiro=kind==CharacterSprites::Kind::shiro;
+    const bool chi=kind==CharacterSprites::Kind::chi||nailong||mocha||shiro;
+    const int phase=int(std::floor(std::max(0.0f,pose.phase)/(3.14159265358979323846f*2)*4))%4;
+    int index=0;
+    switch(pose.pose){
+        case RoamPose::sit:case RoamPose::sign:index=chi?(pose.blink?1:0):8;break;
+        case RoamPose::curl:index=pose.curl>.3f||pose.asleep?(chi?12:9):10;break;
+        case RoamPose::run:index=chi?std::array<int,4>{8,9,8,9}[phase]:std::array<int,4>{5,6,7,6}[phase];break;
+        case RoamPose::walk:case RoamPose::stalk:case RoamPose::climb:index=chi?std::array<int,4>{4,5,6,7}[phase]:std::array<int,4>{1,2,3,4}[phase];break;
+        case RoamPose::crouch:case RoamPose::wiggle:case RoamPose::land:index=10;break;
+        case RoamPose::air:index=11;break;
+        case RoamPose::pawShake:index=chi?13:2;break;
+        case RoamPose::knockTap:index=pose.tap>.15f?(chi?2:3):0;break;
+        case RoamPose::kick:index=kickBody(pose.kickTime).tilt>.05f?(nailong?14:3):0;break;
+        default:index=chi?4:0;break;
+    }
+    const auto& frames=shiro?CharacterSprites::shiro:(mocha?CharacterSprites::mocha:(nailong?CharacterSprites::nailong:(chi?CharacterSprites::chi:CharacterSprites::cat)));
+    const auto& f=frames[index];
+    const float k=chi?150.0f/f.image.width:.5f;
+    const bool moving=pose.pose==RoamPose::walk||pose.pose==RoamPose::run||pose.pose==RoamPose::stalk||pose.pose==RoamPose::climb;
+    const float bounce=moving?std::fabs(std::sin(pose.phase))*1.8f:std::sin(pose.time*2.1f)*.45f;
+    const float shake=pose.pose==RoamPose::bodyShake?std::sin(pose.time*32)*3*std::sin(3.14159265358979323846f*pose.shake):0;
+    const float air=pose.pose==RoamPose::air?8:(pose.pose==RoamPose::run?std::max(0.0f,std::sin(pose.phase))*3:0);
+    if(pose.pose!=RoamPose::climb)drawGroundShadow(ctx,walkerFeet.x,walkerFeet.y,70,air,.12f);
+    ctx.saveGState();ctx.translateBy(walkerFeet.x+shake,walkerFeet.y-bounce-air);
+    const bool turning=pose.turnScale&&profile<.7f;
+    const auto& front=turning?frames[chi?0:8]:f;
+    ctx.scaleBy(turning?.94f+profile*.06f:1,1);
+    CharacterSprites::drawImage(ctx,front.image,{-front.origin.x*k,-front.origin.y*k,front.image.width*k,front.image.height*k});
+    ctx.restoreGState();
+    const bool sitting=(chi?index<4:index==8)||turning;
+    const Pt head{walkerFeet.x+(sitting?0:(nailong?12:24))+shake,walkerFeet.y-(nailong?(index==12?49:100):(sitting?83:((chi?index==12:index==9)?49:79)))-bounce-air};
+    const auto accessory=walkerLook().accessory;
+    if(accessory==CatAccessory::bell||accessory==CatAccessory::scarf){
+        float y=head.y+33;
+        drawWalkerNeckAccessory(ctx,{head.x-14,y},{head.x+13,y},{head.x,y+5},.65f,.22f,
+            {head.x-18,y+15},{head.x-20,y+4},pose,pose.runBlend.value_or(0),pose.moveBlend.value_or(0));
+    }
+    ctx.saveGState();ctx.translateBy(head.x,head.y);
+    if(pose.santaHat)drawSideSantaHat(ctx,25,pose.time);
+    else if(pose.headphones)drawSideHeadphones(ctx,37,rgb(0xA9CB8A),profile);
+    if(accessory==CatAccessory::bow){
+        ctx.setFillColor(rgb(0xF27BA5));
+        ctx.fillEllipse({-33,-39,16,12});ctx.fillEllipse({-19,-39,16,12});
+        ctx.setFillColor(rgb(0xD84D85));ctx.fillEllipse({-22,-37,8,8});
+    } else if(accessory==CatAccessory::shades){
+        ctx.setFillColor(rgb(0x22252B));ctx.fill({-28,-17,26,21});ctx.fill({4,-17,26,21});
+        ctx.setStrokeColor(rgb(0x22252B));ctx.setLineWidth(3);ctx.move({-2,-11});ctx.addLine({4,-11});ctx.strokePath();
+    }
+    if(!pose.injuries.empty()){
+        auto face=Path::ellipseIn({-39,-35,78,72});
+        drawInjuryTints(ctx,37,5,pose.injuries);
+        drawHeadDressings(ctx,InjuredHead{37,5,profile,pose.injuries},{face},face,rgb(0x4A352B));
+    }
+    if(pose.trinket){ctx.saveGState();ctx.translateBy(5,27);drawTrinket(ctx,*pose.trinket);ctx.restoreGState();}
+    ctx.restoreGState();
+    if(pose.pose==RoamPose::sign){
+        auto geo=makeSignGeometry(pose,walkerFeet,1,1,0);
+        auto pal=walkerPalette(walkerLook().coat,walkerLook().eye);
+        auto paint=[&](const Path& p){ctx.setFillColor(pal.paws);ctx.addPath(p);ctx.fillPath();};
+        drawSignStick(ctx,geo,pal,1,[&](const Path& p,Pt,Pt){paint(p);},paint);
+    }
+    return true;
+}
+
 inline CatRenderer::WalkerPalette CatRenderer::walkerPalette(CatCoatTheme coat, EyeColorTheme eyeTheme) {
     const Color eye = pet ? pet->eyeColor() : primaryColor(eyeTheme);
     const bool cute = isCute(coat);
@@ -257,6 +327,7 @@ inline CatRenderer::TurnMetrics CatRenderer::turnMetrics(const WalkerPose& pose)
 
 inline void CatRenderer::drawMovingWalker(Canvas& ctx, const WalkerPose& pose, const WalkerPalette& pal,
                                           float profile, float headYaw) {
+    if (drawCharacterSprite(ctx, pose, profile)) return;
     using catrenderer_detail::kBlack;
     using catrenderer_detail::kWhite;
     const float pTurn = std::max(0.0f, std::min(1.0f, profile));
@@ -1476,7 +1547,12 @@ inline void CatRenderer::drawPeek(Canvas& ctx, RoamEdge edge, float reveal, cons
             break;
         }
     }
-    drawFrontHead(ctx, head, r, tilt, look, pose.blink, pal, pose.santaHat);
+    const auto character = CharacterSprites::kind(pet);
+    if (character != CharacterSprites::Kind::none) {
+        ctx.saveGState();ctx.translateBy(head.x,head.y);ctx.rotate(tilt);
+        CharacterSprites::drawImage(ctx,character == CharacterSprites::Kind::shiro ? CharacterSprites::shiroHead : character == CharacterSprites::Kind::mocha ? CharacterSprites::mochaHead : (character == CharacterSprites::Kind::nailong ? CharacterSprites::nailongHead : (character == CharacterSprites::Kind::chi ? CharacterSprites::chiHead : CharacterSprites::catHead)),
+            {-r*1.25f,-r,r*2.5f,r*1.84f});ctx.restoreGState();
+    } else drawFrontHead(ctx, head, r, tilt, look, pose.blink, pal, pose.santaHat);
     // 爪子盖在脑袋前面，扒着屏幕边
     for (const PeekPaw& paw : paws) {
         const Pt c = paw.c;
@@ -1770,6 +1846,7 @@ inline Path CatRenderer::taperedLimb(Pt start, Pt control, Pt end, float startWi
 /// 侧身优雅坐姿：流畅水滴形猫背与圆屁股、优雅上扬 S 形尾巴、双前爪并排撑地（举牌时仅留远侧支撑腿）
 inline void CatRenderer::drawSittingWalker(Canvas& ctx, const WalkerPose& pose, const WalkerPalette& pal,
                                            float headYaw) {
+    if (drawCharacterSprite(ctx, pose, 1)) return;
     using catrenderer_detail::kBlack;
     using catrenderer_detail::kWhite;
     const Pt feet = walkerFeet;
@@ -2002,6 +2079,7 @@ inline Pt CatRenderer::curledHeadCenter(float curl) {
 /// curl 从 0（刚趴下、抬着头、尾巴拖在身后）过渡到 1（头埋下来枕在前爪上、背拱起来、尾巴绕到身前盖住爪子），
 /// 睡着时身子随呼吸一起一伏。头始终和身子连成一块，不描接缝
 inline void CatRenderer::drawCurledWalker(Canvas& ctx, const WalkerPose& pose, const WalkerPalette& pal) {
+    if (drawCharacterSprite(ctx, pose)) return;
     using catrenderer_detail::kBlack;
     const Pt feet = walkerFeet;
     const float x0 = feet.x, g = feet.y;

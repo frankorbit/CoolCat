@@ -35,6 +35,34 @@ inline const std::vector<std::pair<std::string, std::string>>& builtInPetJSON() 
   "tricolor": true
 }
 )PETJSON"},
+        {"chi", R"PETJSON({
+  "accent" : "#43464E",
+  "eye" : "#202226",
+  "eye2" : "#202226",
+  "id" : "chi",
+  "main" : "#92959C",
+  "name" : "小起 · Chi",
+  "secondary" : "#FCFCFA",
+  "shape" : {
+    "bodyWidth" : 0.94,
+    "curlyWhiskers" : false,
+    "earFlare" : 0,
+    "earSize" : 1.05,
+    "earStyle" : "pointed",
+    "eyeScale" : 1.25,
+    "fluffy" : false,
+    "headShape" : "round",
+    "headSize" : 1.06,
+    "headWidth" : 1.06,
+    "limbWidth" : 1,
+    "tailWidth" : 1.05,
+    "wavyCoat" : false
+  },
+  "style" : "tabby",
+  "whiteFace" : true,
+  "whiteLegs" : true
+}
+)PETJSON"},
         {"devon-rex", R"PETJSON({
   "accent": "#2A2527",
   "eye": "#4C6787",
@@ -90,6 +118,61 @@ inline const std::vector<std::pair<std::string, std::string>>& builtInPetJSON() 
   "style": "solid"
 }
 )PETJSON"},
+        {"luo-xiaohei", R"PETJSON({
+  "accent" : "#30343C",
+  "eye" : "#F5F8ED",
+  "faceStyle" : "minimal",
+  "id" : "luo-xiaohei",
+  "innerEar" : "#A9CB8A",
+  "main" : "#14161B",
+  "name" : "罗小黑",
+  "nose" : "#435362",
+  "seatedForm" : "xiaoheiHuman",
+  "secondary" : "#14161B",
+  "shape" : {
+    "bodyWidth" : 1,
+    "curlyWhiskers" : false,
+    "earFlare" : 0.06,
+    "earSize" : 1.08,
+    "earStyle" : "pointed",
+    "eyeScale" : 1.3,
+    "fluffy" : false,
+    "headShape" : "round",
+    "headSize" : 1.16,
+    "headWidth" : 1.24,
+    "limbWidth" : 0.88,
+    "tailWidth" : 0.92,
+    "wavyCoat" : false
+  },
+  "style" : "solid",
+  "whiteFace" : false,
+  "whiteLegs" : false
+}
+)PETJSON"},
+        {"nailong", R"PETJSON({
+  "id": "nailong",
+  "name": "奶龙",
+  "style": "solid",
+  "main": "#FFD34C",
+  "secondary": "#FFF0BA",
+  "accent": "#B77B36",
+  "eye": "#64AC28",
+  "faceStyle": "minimal",
+  "innerEar": "#FFD34C",
+  "nose": "#633311",
+  "shape": {
+    "earStyle": "round",
+    "earSize": 0.5,
+    "headShape": "round",
+    "headSize": 1.1,
+    "headWidth": 1.12,
+    "bodyWidth": 1.35,
+    "limbWidth": 1.15,
+    "tailWidth": 1.2,
+    "eyeScale": 1.15
+  }
+}
+)PETJSON"},
         {"orange-tabby", R"PETJSON({
   "accent": "#C0702F",
   "eye": "#7BC96F",
@@ -131,6 +214,64 @@ inline const std::vector<std::pair<std::string, std::string>>& builtInPetJSON() 
     "headWidth": 1.08
   },
   "style": "tabby"
+}
+)PETJSON"},
+        {"shiro", R"PETJSON({
+  "accent": "#555555",
+  "eye": "#171717",
+  "faceStyle": "minimal",
+  "id": "shiro",
+  "innerEar": "#FFFFFF",
+  "main": "#FFFFFF",
+  "name": "小白 · Shiro",
+  "nose": "#171717",
+  "secondary": "#FFFFFF",
+  "shape": {
+    "bodyWidth": 1.05,
+    "curlyWhiskers": false,
+    "earFlare": 0,
+    "earSize": 1.1,
+    "earStyle": "floppy",
+    "eyeScale": 0.6,
+    "fluffy": false,
+    "headShape": "round",
+    "headSize": 1.08,
+    "headWidth": 1.2,
+    "limbWidth": 1,
+    "tailWidth": 0.65,
+    "wavyCoat": false
+  },
+  "style": "solid"
+}
+)PETJSON"},
+        {"siamese-mocha", R"PETJSON({
+  "accent": "#38271F",
+  "eye": "#418DD1",
+  "eye2": "#418DD1",
+  "id": "siamese-mocha",
+  "main": "#563B31",
+  "name": "摩卡 · 暹罗",
+  "secondary": "#F3DFC3",
+  "shape": {
+    "bodyWidth": 1.0,
+    "curlyWhiskers": false,
+    "earFlare": 0,
+    "earSize": 1.04,
+    "earStyle": "pointed",
+    "eyeScale": 1.2,
+    "fluffy": false,
+    "headShape": "round",
+    "headSize": 1.08,
+    "headWidth": 1.1,
+    "limbWidth": 1,
+    "tailWidth": 1.05,
+    "wavyCoat": false
+  },
+  "style": "colorpoint",
+  "whiteFace": false,
+  "whiteLegs": false,
+  "innerEar": "#BA8775",
+  "nose": "#493026"
 }
 )PETJSON"},
         {"tuxedo", R"PETJSON({

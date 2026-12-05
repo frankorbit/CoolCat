@@ -35,6 +35,7 @@ protocol SettingsHost: AnyObject {
     var visitProblem: String? { get }
     func visit(peerID: String)
     func sendNote(peerID: String)
+    func chat(peerID: String?)
 }
 
 struct VisitPeerSummary: Identifiable, Equatable {
@@ -44,6 +45,7 @@ struct VisitPeerSummary: Identifiable, Equatable {
     let door: VisitDoorMode
     /// 关着门但等得了敲门（对方版本够新）
     let canKnock: Bool
+    var acceptsChat = false
 }
 
 enum SettingsDemo {
@@ -892,7 +894,7 @@ private struct InteractionPane: View {
                 }
             }
             SettingsCard(title: "串门 🏠",
-                         footer: "同一局域网直接连接；登录小聚后，也能与双方同意的公网好友串门。只共享猫咪资料、互动和主动发送的带话或附图，不共享屏幕。首次局域网连接会请求「本地网络」权限") {
+                         footer: "同一局域网直接连接；登录小聚后，也能与双方同意的公网好友串门。只共享猫咪资料、互动和主动发送的聊天、带话或附图，不共享屏幕。首次局域网连接会请求「本地网络」权限") {
                 ToggleRow(title: "和朋友的猫互相串门",
                           subtitle: "局域网里的同事或已连接的公网好友：小猫闲着时自己决定去谁家，走出屏幕边去他那儿溜达一圈；"
                               + "他的猫也会从你屏幕边跳进来，头上顶着名字，先跑来跟你的猫打招呼。你开会时不接待客人",
@@ -911,6 +913,11 @@ private struct InteractionPane: View {
                         .frame(width: 228)
                     }
                     RowDivider()
+                    SettingsRow(title: "围坐唠嗑", subtitle: "点自己的宠物输入，消息从发言者头顶弹出") {
+                        Button("在我家唠嗑") { store.host.chat(peerID: nil) }
+                            .disabled(CatSettings.shared.visitDoorMode.staysHome)
+                    }
+                    RowDivider()
                     let peers = store.host.visitPeers
                     if let problem = store.host.visitProblem {
                         InfoRow(title: "局域网", value: problem, valueColor: .orange)
@@ -924,6 +931,9 @@ private struct InteractionPane: View {
                             SettingsRow(title: "「\(peer.name)」", subtitle: peer.canKnock ? "🚪 关着门，要先敲门" : "同事的猫") {
                                 HStack(spacing: 6) {
                                     Button(peer.canKnock ? "敲门" : "去串门") { store.host.visit(peerID: peer.id) }
+                                    Button("唠嗑") { store.host.chat(peerID: peer.id) }
+                                        .disabled(!peer.acceptsChat)
+                                        .help(peer.acceptsChat ? "去朋友家一起唠嗑" : "对方需要更新 CoolCat")
                                     Button("带话…") { store.host.sendNote(peerID: peer.id) }
                                         .disabled(!peer.acceptsLetters)
                                 }

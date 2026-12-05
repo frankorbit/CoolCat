@@ -96,6 +96,11 @@ enum VisitMessage: Codable, Equatable {
     case knock(profile: CatProfile, version: Int? = nil, letter: String? = nil, style: String? = nil,
                image: String? = nil)
     case welcome
+    // v8: host-authored room snapshots; guests submit text only, never an author identity.
+    case chatState(VisitChatSnapshot)
+    case chatSay(id: UUID, text: String)
+    case chatRejected(id: UUID, reason: String)
+    case chatPing
     /// 主人家关着门，在问主人开不开（第 5 版起，只发给第 5 版以上的客人）：客人别按没开门算，等 welcome / busy
     case answering
     /// reason：VisitBusyReason 的原始值；不认识的原因当作「不方便」
@@ -245,7 +250,9 @@ enum VisitService {
     /// 1 = 串门；2 = 送信（knock 带 letter、主人家回 read）；3 = 互动（主人家发 happened）；
     /// 4 = 打架（主人家发 fought，名片里带着还没好的伤）；5 = 敲门（关着门时主人家先回 answering，主人点开门才 welcome）；
     /// 6 = 留给局域网小游戏（另一个分支）；7 = 带话附图（knock 带 image）
-    static let protocolVersion = 7
+    static let protocolVersion = 8
+    static let chatSince = 8
+    static let chatStyle = "chat-room-v1"
     /// 收得了信的最低版本
     static let lettersSince = 2
     /// 收得了 happened（知道自家猫被揍、被拴）的最低版本：更旧的客人不发，也不能拴（它那边到点会把猫叫回去）
@@ -580,5 +587,48 @@ struct VisitMailbox {
     mutating func receive(from sender: String, text: String, at date: Date, imageData: Data? = nil) {
         letters.insert(Letter(from: sender, text: VisitLetter.clean(text), date: date, imageData: imageData), at: 0)
         if letters.count > Self.capacity { letters.removeLast(letters.count - Self.capacity) }
+    }
+}
+
+// MARK: - Multiplayer chat (v8)
+struct VisitChatMember: Codable, Equatable {
+    let id: UUID
+    let profile: CatProfile
+}
+struct VisitChatEntry: Codable, Equatable {
+    let id: UUID
+    let authorID: UUID
+    let name: String
+    let text: String
+    let date: Date
+    var system: Bool = false
+}
+struct VisitChatSnapshot: Codable, Equatable {
+    let roomID: UUID
+    let hostID: UUID
+    let youID: UUID
+    let members: [VisitChatMember]
+    let entries: [VisitChatEntry]
+
+    var isValid: Bool {
+        guard (1...VisitChatRules.maxMembers).contains(members.count),
+              Set(members.map(\.id)).count == members.count,
+              members.contains(where: { $0.id == hostID }),
+              members.contains(where: { $0.id == youID }),
+              entries.count <= VisitChatRules.maxHistory,
+              Set(entries.map(\.id)).count == entries.count else { return false }
+        return entries.allSatisfy { VisitChatRules.clean($0.text) == $0.text && $0.name.utf8.count <= 256 }
+    }
+}
+enum VisitChatRules {
+    static let maxMembers = 5
+    static let maxHistory = 100
+    static let minimumInterval: TimeInterval = 0.35
+    static func clean(_ raw: String) -> String? {
+        guard raw.utf8.count <= 4096 else { return nil }
+        let allowed = raw.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) || $0 == "\n" }
+        let value = String(String.UnicodeScalarView(allowed)).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty, value.count <= 500 else { return nil }
+        return value
     }
 }

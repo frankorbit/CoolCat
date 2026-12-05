@@ -45,6 +45,7 @@
 // 第四期：编程助手的 hook 中继和 `ctl` 命令行、番茄钟、会议模式（手动开关）、踢飞文件；第五期：音乐（SMTC + 系统声音频谱）
 #include "win/ClaudeRelayWin.hpp"
 #include "win/AgentControlWin.hpp"
+#include "win/CharacterSpritesWin.hpp"
 #include "win/FileKickWin.hpp"
 #include "win/ForegroundApp.hpp"
 #include "win/MusicWin.hpp"
@@ -2664,6 +2665,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     Gdiplus::GdiplusStartupInput gdipInput;
     ULONG_PTR gdipToken = 0;
     Gdiplus::GdiplusStartup(&gdipToken, &gdipInput, nullptr);
+    CharacterSpritesWin::install();
     // 串门的图片（WIC）、文件对话框、拖放要 COM（STA）：建任何窗口之前
     const HRESULT oleResult = OleInitialize(nullptr);
 
@@ -2773,7 +2775,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     );
     if (!app.hwnd) {
         if (app.menuOwnerHwnd) DestroyWindow(app.menuOwnerHwnd);
-        Gdiplus::GdiplusShutdown(gdipToken);
+        CharacterSprites::reset();
+    Gdiplus::GdiplusShutdown(gdipToken);
         if (SUCCEEDED(oleResult)) OleUninitialize();
         if (hMutex) CloseHandle(hMutex);
         return 1;
@@ -2907,6 +2910,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     app.visitCompose.reset();
     app.visits.reset();
     g_app = nullptr;
+    CharacterSprites::reset();
     Gdiplus::GdiplusShutdown(gdipToken);
     if (SUCCEEDED(oleResult)) OleUninitialize();
     if (hMutex) CloseHandle(hMutex);

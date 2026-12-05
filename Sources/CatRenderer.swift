@@ -259,7 +259,7 @@ enum CatRenderer {
         drawMouse(in: ctx, physics: physics, theme: settings.keyboardTheme)
 
         // 2. Mini Angled 65% Mechanical Keyboard + Dynamic Keycap Glow
-        if physics.catAway || pet?.seatedForm != .xiaoheiHuman || !XiaoheiSprites.available {
+        if physics.catAway || (!(pet?.seatedForm == .xiaoheiHuman && XiaoheiSprites.available) && !ChiSprites.matches(pet) && !NailongSprites.matches(pet) && !MochaSprites.matches(pet) && !ShiroSprites.matches(pet)) {
             drawKeyboard(in: ctx, physics: physics, theme: settings.keyboardTheme, eyeTheme: settings.eyeTheme, showLegends: settings.showKeyLegends)
         }
 
@@ -290,12 +290,30 @@ enum CatRenderer {
                 - (1 - headSize) * 40   // 小脑袋往上抬，露出细脖子
         )
         let human = pet?.seatedForm == .xiaoheiHuman && XiaoheiSprites.available
+        let chi = ChiSprites.matches(pet)
+        let nailong = NailongSprites.matches(pet)
+        let mocha = MochaSprites.matches(pet)
+        let shiro = ShiroSprites.matches(pet)
         let headphones = max(0, physics.headphonesOn.value)
         if human {
             if headphones > 0.01 {
                 drawHeadphones(in: ctx, center: headCenter, physics: physics, coat: coat, eyeTheme: settings.eyeTheme, layer: .back)
             }
             drawXiaoheiHuman(in: ctx, center: headCenter, seatX: seatX, physics: physics)
+            drawKeyboard(in: ctx, physics: physics, theme: settings.keyboardTheme, eyeTheme: settings.eyeTheme, showLegends: settings.showKeyLegends)
+        } else if shiro {
+            drawShiroSeated(in: ctx, seatX: seatX, physics: physics)
+            drawKeyboard(in: ctx, physics: physics, theme: settings.keyboardTheme, eyeTheme: settings.eyeTheme, showLegends: settings.showKeyLegends)
+        } else if mocha {
+            if MochaRig.enabled && MochaRig.available {
+                MochaRig.drawBase(in:ctx,seatX:seatX,physics:physics)
+            } else { drawMochaSeated(in: ctx, seatX: seatX, physics: physics) }
+            drawKeyboard(in: ctx, physics: physics, theme: settings.keyboardTheme, eyeTheme: settings.eyeTheme, showLegends: settings.showKeyLegends)
+        } else if nailong {
+            drawNailongSeated(in: ctx, seatX: seatX, physics: physics)
+            drawKeyboard(in: ctx, physics: physics, theme: settings.keyboardTheme, eyeTheme: settings.eyeTheme, showLegends: settings.showKeyLegends)
+        } else if chi {
+            drawChiSeated(in: ctx, seatX: seatX, physics: physics)
             drawKeyboard(in: ctx, physics: physics, theme: settings.keyboardTheme, eyeTheme: settings.eyeTheme, showLegends: settings.showKeyLegends)
         } else {
             drawTail(in: ctx, seatX: seatX, seatY: seatY, physics: physics, coat: coat)
@@ -336,7 +354,16 @@ enum CatRenderer {
 
         // 7b. 头梁 + 近侧耳机罩盖在头上
         if headphones > 0.01 {
+            if shiro {
+                ctx.saveGState()
+                ctx.translateBy(x:seatX+physics.headYaw.value*2,y:145+physics.headOffsetY.value*0.18+sin(physics.time*2.1)*0.6)
+                ctx.scaleBy(x:1.35,y:1.35)
+                drawHeadphones(in:ctx,center:.zero,physics:physics,coat:coat,eyeTheme:settings.eyeTheme,layer:.back)
+                drawHeadphones(in:ctx,center:.zero,physics:physics,coat:coat,eyeTheme:settings.eyeTheme,layer:.front)
+                ctx.restoreGState()
+            } else {
             drawHeadphones(in: ctx, center: headCenter, physics: physics, coat: coat, eyeTheme: settings.eyeTheme, layer: .front)
+            }
         }
 
         // 7b2. 亲密度装扮：墨镜 / 蝴蝶结
@@ -356,7 +383,9 @@ enum CatRenderer {
         drawGift(in: ctx, physics: physics)
 
         // 8. Front Arms / Paws (over torso & keyboard/mouse with crisp separation outlines / Siamese chocolate socks!)
-        if !human {
+        if mocha && MochaRig.enabled && MochaRig.available {
+            MochaRig.drawPaws(in:ctx,seatX:seatX,physics:physics)
+        } else if !human && !chi && !nailong && !mocha && !shiro {
             drawFrontPaws(in: ctx, seatX: seatX, seatY: seatY, breath: breath, physics: physics, coat: coat)
         }
 
@@ -438,6 +467,37 @@ enum CatRenderer {
         }
 
         ctx.restoreGState()
+    }
+
+    private static func drawNailongSeated(in ctx: CGContext, seatX: CGFloat, physics: CatPhysics) {
+        let frame = NailongSprites.frames[ChiSprites.seatedFrame(physics)]
+        let size: CGFloat = 200
+        XiaoheiSprites.draw(frame.image, in: ctx, rect: CGRect(
+            x: seatX-size/2+physics.headYaw.value*2,
+            y: 260-size*0.95+physics.headOffsetY.value*0.18+sin(physics.time*2.1)*0.6,
+            width: size, height: size))
+    }
+
+    private static func drawShiroSeated(in ctx: CGContext, seatX: CGFloat, physics: CatPhysics) {
+        let frame = ShiroSprites.frames[ChiSprites.seatedFrame(physics)]
+        let size: CGFloat = 215
+        XiaoheiSprites.draw(frame.image,in:ctx,rect:CGRect(x:seatX-size/2+physics.headYaw.value*2,
+            y:260-size*ShiroSprites.baselines[0]+physics.headOffsetY.value*0.18+sin(physics.time*2.1)*0.6,width:size,height:size))
+    }
+
+    private static func drawMochaSeated(in ctx: CGContext, seatX: CGFloat, physics: CatPhysics) {
+        let frame = MochaSprites.frames[ChiSprites.seatedFrame(physics)]
+        let size: CGFloat = 215
+        XiaoheiSprites.draw(frame.image,in:ctx,rect:CGRect(x:seatX-size/2+physics.headYaw.value*2,
+            y:260-size*MochaSprites.baselines[0]+physics.headOffsetY.value*0.18+sin(physics.time*2.1)*0.6,width:size,height:size))
+    }
+
+    private static func drawChiSeated(in ctx: CGContext, seatX: CGFloat, physics: CatPhysics) {
+        let frame = ChiSprites.frames[ChiSprites.seatedFrame(physics)]
+        let size: CGFloat = 215
+        let breath = sin(physics.time*2.1)*0.6
+        XiaoheiSprites.draw(frame.image,in:ctx,rect:CGRect(x:seatX-size/2+physics.headYaw.value*2,
+            y:260-size*0.94+physics.headOffsetY.value*0.18+breath,width:size,height:size))
     }
 
     // Movie-reference sprite cells keep the original character detail at desktop scale.

@@ -1,0 +1,27 @@
+{
+  "accent": "#555555",
+  "eye": "#171717",
+  "faceStyle": "minimal",
+  "id": "shiro",
+  "innerEar": "#FFFFFF",
+  "main": "#FFFFFF",
+  "name": "小白 · Shiro",
+  "nose": "#171717",
+  "secondary": "#FFFFFF",
+  "shape": {
+    "bodyWidth": 1.05,
+    "curlyWhiskers": false,
+    "earFlare": 0,
+    "earSize": 1.1,
+    "earStyle": "floppy",
+    "eyeScale": 0.6,
+    "fluffy": false,
+    "headShape": "round",
+    "headSize": 1.08,
+    "headWidth": 1.2,
+    "limbWidth": 1,
+    "tailWidth": 0.65,
+    "wavyCoat": false
+  },
+  "style": "solid"
+}

@@ -19,6 +19,11 @@ if [ -d "$ROOT/Resources/pets" ]; then
     cp "$ROOT/Resources/pets/"*.json "$RES_DIR/pets/"
 fi
 
+if [ -d "$ROOT/Resources/chat" ]; then
+    mkdir -p "$RES_DIR/chat"
+    cp -R "$ROOT/Resources/chat/." "$RES_DIR/chat/"
+fi
+
 if [ -d "$ROOT/Resources/characters" ]; then
     mkdir -p "$RES_DIR/characters"
     cp "$ROOT/Resources/characters/"*.png "$RES_DIR/characters/"
@@ -114,6 +119,8 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/FinderBridge.swift"
     "$ROOT/Sources/VisitProtocol.swift"
     "$ROOT/Sources/VisitNetwork.swift"
+    "$ROOT/Sources/VisitChat.swift"
+    "$ROOT/Sources/VisitChatWindow.swift"
     "$ROOT/Sources/CloudVisitClient.swift"
     "$ROOT/Sources/CloudVisitSection.swift"
     "$ROOT/Sources/VisitCompanion.swift"
@@ -167,6 +174,7 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/FightBrawlArt.swift"
     "$ROOT/Sources/FightBrawlParts.swift"
     "$ROOT/Sources/FightPreview.swift"
+    "$ROOT/Sources/MochaRig.swift"
     "$ROOT/Sources/CatRenderer.swift"
     "$ROOT/Sources/CoatPatterns.swift"
     "$ROOT/Sources/OverlayWindow.swift"

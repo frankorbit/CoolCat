@@ -40,6 +40,7 @@ final class VisitCompanion {
     }
 
     let network = VisitNetwork()
+    let chat = VisitChat()
     /// 提示气泡
     var onNotice: ((String) -> Void)?
     /// 贴出 / 换了串门小纸条（标题 + 内容）：外面收掉正冒着的气泡，别叠在一起
@@ -144,6 +145,7 @@ final class VisitCompanion {
         var imageData: Data?
         /// 对方的协议版本（敲门时说的）
         let version: Int
+        var isChat = false
     }
 
     var pendingGuests: [ObjectIdentifier: PendingGuest] = [:]
@@ -258,6 +260,7 @@ final class VisitCompanion {
     }
 
     init() {
+        chat.onNotice = { [weak self] in self?.onNotice?($0) }
         network.onPeersChanged = { [weak self] _ in self?.onPeersChanged?() }
         network.onStatusChanged = { [weak self] _ in self?.onPeersChanged?() }
         network.onIncoming = { [weak self] link in self?.accept(link) }
@@ -280,6 +283,7 @@ final class VisitCompanion {
             network.start(name: name, door: door)
             // 门刚关上才请走客人：关着门敲门放进来的客人，之后改名字这些不会被请走
             if door.isShut && door != previous {
+                if !chat.isGuest { chat.end() }
                 dismissGuests()
             }
             // 门口还有猫在敲门：门开了就请进来，不合群就不开
@@ -288,9 +292,11 @@ final class VisitCompanion {
             }
             // 不合群：在外面的叫回来（被拴着就不挣，对方松绳后会送它回家）
             if door.staysHome {
+                chat.end()
                 recall()
             }
         } else {
+            chat.end()
             answerKnock(open: false, reason: .off)
             recall(force: true)
             dismissGuests()
@@ -310,7 +316,7 @@ extension VisitCompanion {
     @discardableResult
     func visit(_ peer: VisitNetwork.Peer, letter: String? = nil, style: VisitNoteStyle? = nil,
                image: NSImage? = nil) -> Bool {
-        guard trip == nil, !CatSettings.shared.visitDoorMode.staysHome else { return false }
+        guard trip == nil, !chat.isBusy, !CatSettings.shared.visitDoorMode.staysHome else { return false }
         // 只发了图没写字：替它写一句，后面「有没有带话」都按有字来走
         let imageCode = peer.acceptsLetterImages ? image.flatMap(VisitLetterImage.encode) : nil
         let written = letter.flatMap(VisitLetter.cleanNonEmpty) ?? (imageCode != nil ? VisitLetter.imageOnlyText : nil)
@@ -475,15 +481,17 @@ extension VisitCompanion {
                 request.bubble.orderOut(nil)
                 self.knockRequest = nil
             }
-            if let link { self.markLeaving(link) }
+            if let link { self.chat.remove(link); self.markLeaving(link) }
         }
         link.start()
     }
 
     private func handleAsHost(_ message: VisitMessage, from link: VisitLink) {
+        if chat.handle(message, from: link) { return }
         let key = ObjectIdentifier(link)
         switch message {
         case .knock(let profile, let version, let letter, let rawStyle, let image):
+            guard awaitingKnock[key] != nil else { return }
             awaitingKnock[key] = nil
             let cleanedLetter = letter.flatMap(VisitLetter.cleanNonEmpty)
             // 图只跟着带话走；解不开、太大的图直接丢掉，带话照常
@@ -492,7 +500,8 @@ extension VisitCompanion {
                                      noteStyle: rawStyle.flatMap(VisitNoteStyle.init(rawValue:)),
                                      imageData: cleanedLetter == nil ? nil
                                         : image.flatMap(VisitLetterImage.validatedData(fromBase64:)),
-                                     version: version ?? 1)
+                                     version: version ?? 1,
+                                     isChat: rawStyle == VisitService.chatStyle && (version ?? 1) >= VisitService.chatSince)
             if let reason = refusal(for: guest) {
                 link.send(.busy(reason: reason.rawValue), thenClose: true)
             } else if CatSettings.shared.visitDoorMode == .closed {
@@ -503,6 +512,7 @@ extension VisitCompanion {
             }
         case .enter:
             guard let pending = pendingGuests.removeValue(forKey: key) else { return }
+            if pending.isChat { chat.admit(link, profile: pending.profile); return }
             admit(pending.profile, link: link, letter: pending.letter, style: pending.noteStyle,
                   imageData: pending.imageData, version: pending.version)
         case .recall:
@@ -522,8 +532,9 @@ extension VisitCompanion {
         guard CatSettings.shared.visits else { return .off }
         if door == .antisocial || (door == .closed && guest.version < VisitService.knockSince) { return .closed }
         if let busy = busyReason?() { return busy }
+        if guest.isChat && (trip != nil || chat.isGuest) { return .full }
         if door == .closed && knockRequest != nil { return .queued }
-        if visitors.count + pendingGuests.count >= Self.maxGuests { return .full }
+        if visitors.count + pendingGuests.count + chat.guestCount >= Self.maxGuests { return .full }
         return nil
     }
 
@@ -541,6 +552,10 @@ extension VisitCompanion {
     /// 敲门气泡：叼着信来的要说清楚有信（加急的标出来、附了图也说），按钮写「开门看信」
     private static func knockBubbleContent(for guest: PendingGuest) -> VisitBubbleContent {
         let name = guest.profile.displayName
+        if guest.isChat {
+            return VisitBubbleContent(header: "「\(name)」想来唠嗑", text: "开门后可以一起围坐聊天，点自己的宠物说话。",
+                showReplyButton: true, showDismissButton: true, style: .openedLetter, replyTitle: "开门唠嗑")
+        }
         guard guest.letter != nil else {
             return VisitBubbleContent(header: "🔔 「\(name)」在敲门", text: "让它进来吗？", showReplyButton: true,
                                       showDismissButton: true, style: .openedLetter, replyTitle: "开门")
@@ -562,7 +577,7 @@ extension VisitCompanion {
         if open {
             pendingGuests[ObjectIdentifier(guest.link)] = PendingGuest(
                 link: guest.link, profile: guest.profile, since: CACurrentMediaTime(), letter: guest.letter,
-                noteStyle: guest.noteStyle, imageData: guest.imageData, version: guest.version)
+                noteStyle: guest.noteStyle, imageData: guest.imageData, version: guest.version, isChat: guest.isChat)
             guest.link.send(.welcome)
         } else {
             guest.link.send(.busy(reason: reason.rawValue), thenClose: true)
@@ -742,6 +757,7 @@ extension VisitCompanion {
 
     /// 小猫藏起来了：每帧的循环停了，客人猫画不出来也走不动。自家猫叫回来，客人当场送走（告诉对方它走了）
     func sendEveryoneHome() {
+        chat.end()
         answerKnock(open: false, reason: .hidden)
         recall(force: true)
         pendingGuests.values.forEach { $0.link.close() }
@@ -772,6 +788,7 @@ extension VisitCompanion {
 
     /// 全屏置顶开关变化时同步更新客人窗口和所有带话气泡 / 遮罩
     func applyWindowBehavior() {
+        chat.applyWindowBehavior()
         for visitor in visitors {
             visitor.window.applyWindowLevelAndBehavior()
             visitor.bubble?.applyWindowLevelAndBehavior()
@@ -902,4 +919,17 @@ extension VisitCompanion {
     static let bubbleRevealFallback: CFTimeInterval = 2.8
     /// 全屏大信纸 / 加急连弹最久停留时间（超时自动收起）
     static let overlayMaxDuration: CFTimeInterval = 30
+}
+
+
+extension VisitCompanion {
+    func startChat(at peer: VisitNetwork.Peer? = nil) {
+        guard CatSettings.shared.visits, trip == nil else { onNotice?("请先打开串门，并等小猫回家再唠嗑"); return }
+        guard busyReason?() == nil, !CatSettings.shared.visitDoorMode.staysHome else { onNotice?("现在不方便唠嗑"); return }
+        if let peer {
+            guard !chat.isBusy else { onNotice?("先离开当前唠嗑，再去朋友家吧"); chat.show(); return }
+            guard peer.version >= VisitService.chatSince else { onNotice?("对方需要更新 CoolCat 才能一起唠嗑"); return }
+            chat.join(peer, network: network)
+        } else { chat.host() }
+    }
 }

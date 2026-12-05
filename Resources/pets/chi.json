@@ -1,0 +1,27 @@
+{
+  "accent" : "#43464E",
+  "eye" : "#202226",
+  "eye2" : "#202226",
+  "id" : "chi",
+  "main" : "#92959C",
+  "name" : "小起 · Chi",
+  "secondary" : "#FCFCFA",
+  "shape" : {
+    "bodyWidth" : 0.94,
+    "curlyWhiskers" : false,
+    "earFlare" : 0,
+    "earSize" : 1.05,
+    "earStyle" : "pointed",
+    "eyeScale" : 1.25,
+    "fluffy" : false,
+    "headShape" : "round",
+    "headSize" : 1.06,
+    "headWidth" : 1.06,
+    "limbWidth" : 1,
+    "tailWidth" : 1.05,
+    "wavyCoat" : false
+  },
+  "style" : "tabby",
+  "whiteFace" : true,
+  "whiteLegs" : true
+}

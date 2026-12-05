@@ -6,6 +6,8 @@ import QuartzCore
 extension VisitCompanion {
     /// 每帧：超时检查
     func tick(now: CFTimeInterval) {
+        if chat.isBusy, busyReason?() != nil { chat.end(notice: "暂时离开唠嗑，稍后再聊") }
+        chat.tick()
         // 身上的伤到点好了
         if MyInjuries.shared.state.healIfDue(at: Date()) { onNotice?("🩹 伤好了，绷带拆掉啦") }
         if let current = trip {

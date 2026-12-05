@@ -1,0 +1,30 @@
+{
+  "accent" : "#30343C",
+  "eye" : "#F5F8ED",
+  "faceStyle" : "minimal",
+  "id" : "luo-xiaohei",
+  "innerEar" : "#A9CB8A",
+  "main" : "#14161B",
+  "name" : "罗小黑",
+  "nose" : "#435362",
+  "seatedForm" : "xiaoheiHuman",
+  "secondary" : "#14161B",
+  "shape" : {
+    "bodyWidth" : 1,
+    "curlyWhiskers" : false,
+    "earFlare" : 0.06,
+    "earSize" : 1.08,
+    "earStyle" : "pointed",
+    "eyeScale" : 1.3,
+    "fluffy" : false,
+    "headShape" : "round",
+    "headSize" : 1.16,
+    "headWidth" : 1.24,
+    "limbWidth" : 0.88,
+    "tailWidth" : 0.92,
+    "wavyCoat" : false
+  },
+  "style" : "solid",
+  "whiteFace" : false,
+  "whiteLegs" : false
+}

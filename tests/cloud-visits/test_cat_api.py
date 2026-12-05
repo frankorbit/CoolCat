@@ -68,6 +68,24 @@ class CatTests(ChatTests):
   self.assertEqual(self.post(self.clients[0],'/api/cat/poll',{}).status_code,401)
   self.assertEqual(self.clients[0].post('/api/cat/poll',json={},headers=dict(self.headers,Authorization='Bearer '+self.tokens[0],Origin='https://other.example')).status_code,403)
 
+ def test_room_chat_relay_and_membership(self):
+  self.accept();self.accept(0,2)
+  channels=[str(uuid.uuid4()),str(uuid.uuid4())]
+  for guest,ch in zip((1,2),channels):
+   self.assertEqual(self.send(guest,1,ch,{'chatPing':{}}).status_code,409)
+   self.assertEqual(self.send(guest,1,ch,{'knock':{'profile':{'name':'访客'},'version':8,'style':'chat-room-v1'}}).status_code,200)
+   self.assertEqual(self.send(0,guest+1,ch,{'welcome':{}}).status_code,200)
+   self.assertEqual(self.send(guest,1,ch,{'enter':{}}).status_code,200)
+  state={'chatState':{'_0':{'roomID':str(uuid.uuid4()),'entries':[{'text':'一起唠嗑 👋'}]}}}
+  for guest,ch in zip((1,2),channels):
+   self.assertEqual(self.send(0,guest+1,ch,state).status_code,200)
+   self.assertEqual(json.loads(self.poll(guest)['events'][-1]['message']),state)
+   for payload in ({'chatSay':{'id':str(uuid.uuid4()),'text':'你好'}},{'chatPing':{}},{'chatRejected':{'id':str(uuid.uuid4()),'reason':'慢一点'}}):
+    self.assertEqual(self.send(guest,1,ch,payload).status_code,200)
+  self.assertEqual(self.send(2,1,channels[0],{'chatSay':{'text':'冒充'}}).status_code,403)
+  self.cat(1,'friends/1',{'action':'remove'})
+  self.assertEqual(self.send(1,1,channels[0],{'chatSay':{'text':'已解除好友'}}).status_code,403)
+
  def test_visibility_directory_opt_in_and_persistence(self):
   self.assertEqual(self.poll(0)['visibility'],'private')
   self.assertEqual(self.poll(0)['directory'],[])

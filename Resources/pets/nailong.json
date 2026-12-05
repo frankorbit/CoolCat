@@ -1,0 +1,23 @@
+{
+  "id": "nailong",
+  "name": "奶龙",
+  "style": "solid",
+  "main": "#FFD34C",
+  "secondary": "#FFF0BA",
+  "accent": "#B77B36",
+  "eye": "#64AC28",
+  "faceStyle": "minimal",
+  "innerEar": "#FFD34C",
+  "nose": "#633311",
+  "shape": {
+    "earStyle": "round",
+    "earSize": 0.5,
+    "headShape": "round",
+    "headSize": 1.1,
+    "headWidth": 1.12,
+    "bodyWidth": 1.35,
+    "limbWidth": 1.15,
+    "tailWidth": 1.2,
+    "eyeScale": 1.15
+  }
+}

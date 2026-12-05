@@ -19,6 +19,9 @@ extension CatRenderer {
         var air: CGFloat
         var time: CGFloat
         var blink: Bool
+        /// Local chat idle animation; nil keeps every existing roam/render path unchanged.
+        var chatIdleTime: CGFloat? = nil
+        var chatSpeaking: CGFloat = 0
         /// 偷看：扒着哪条屏幕边、脑袋露出来多少
         var peekEdge: RoamEdge? = nil
         var peekReveal: CGFloat = 0
@@ -130,11 +133,28 @@ extension CatRenderer {
     }
 
     /// Sprite art uses the original cat's proportions; the existing roam state machine still owns motion.
-    private static func drawXiaoheiCatSprite(in ctx: CGContext, pose: WalkerPose, profile: CGFloat = 1) -> Bool {
-        guard pet?.seatedForm == .xiaoheiHuman, XiaoheiSprites.available else { return false }
+    private static func drawCharacterCatSprite(in ctx: CGContext, pose: WalkerPose, profile: CGFloat = 1) -> Bool {
+        let nailong = NailongSprites.matches(pet)
+        let mocha = MochaSprites.matches(pet)
+        let shiro = ShiroSprites.matches(pet)
+        let chi = ChiSprites.matches(pet) || nailong || mocha || shiro
+        guard chi || (pet?.seatedForm == .xiaoheiHuman && XiaoheiSprites.available) else { return false }
         let phase = Int(floor(max(0,pose.phase) / (.pi * 2) * 4)) % 4
         let index: Int
-        switch pose.pose {
+        if chi {
+            switch pose.pose {
+            case .sit, .sign: index = pose.blink ? 1 : 0
+            case .curl: index = pose.asleep || pose.curl > 0.3 ? 12 : 10
+            case .run: index = [8,9,8,9][phase]
+            case .walk, .stalk, .climb: index = [4,5,6,7][phase]
+            case .crouch, .wiggle, .land: index = 10
+            case .air: index = 11
+            case .pawShake: index = 13
+            case .knockTap: index = pose.tap > 0.15 ? 2 : 0
+            case .kick: index = kickBody(pose.kickTime).tilt > 0.05 ? (nailong ? 14 : 3) : 0
+            default: index = 4
+            }
+        } else { switch pose.pose {
         case .sit,.sign: index = 8
         case .curl: index = pose.curl > 0.3 || pose.asleep ? 9 : 10
         case .run: index = [5,6,7,6][phase]
@@ -143,11 +163,13 @@ extension CatRenderer {
         case .air: index = 11
         case .pawShake: index = 2
         case .knockTap: index = pose.tap > 0.15 ? 3 : 0
-        case .kick: index = kickBody(pose.kickTime).tilt > 0.05 ? 3 : 0
+        case .kick: index = kickBody(pose.kickTime).tilt > 0.05 ? (nailong ? 14 : 3) : 0
         default: index = 0
         }
-        let f = XiaoheiSprites.cat[index]
-        let k:CGFloat = 0.50
+        }
+        let frames = shiro ? ShiroSprites.frames : (mocha ? MochaSprites.frames : (nailong ? NailongSprites.frames : (chi ? ChiSprites.frames : XiaoheiSprites.cat)))
+        let f = frames[index]
+        let k:CGFloat = chi ? 150 / CGFloat(f.image.width) : 0.50
         let moving = [.walk,.run,.stalk,.climb].contains(pose.pose)
         let bounce:CGFloat = moving ? abs(sin(pose.phase))*1.8 : sin(pose.time*2.1)*0.45
         let shake:CGFloat = pose.pose == .bodyShake ? sin(pose.time*32)*3*sin(.pi*pose.shake) : 0
@@ -159,15 +181,22 @@ extension CatRenderer {
         ctx.translateBy(x:walkerFeet.x+shake,y:walkerFeet.y-bounce-air)
         // Keep volume during turn, rather than flattening the entire sprite to a paper-thin edge.
         let turning = pose.turnScale != nil && profile < 0.7
-        let frontFrame = turning ? XiaoheiSprites.cat[8] : f
+        let frontFrame = turning ? frames[chi ? 0 : 8] : f
         let sx:CGFloat = turning ? 0.94 + profile*0.06 : 1
         ctx.scaleBy(x:sx,y:1)
+        if let t = pose.chatIdleTime, pose.pose == .sit {
+            // Animate intact sprite art around planted feet; never distort the character's face separately.
+            let breath = sin(t * 1.7)
+            let nod = sin((1 - pose.chatSpeaking) * .pi * 3) * pose.chatSpeaking
+            ctx.scaleBy(x: 1 - breath * 0.006, y: 1 + breath * 0.018 + nod * 0.014)
+            ctx.rotate(by: sin(t * 0.55) * 0.013 + nod * 0.018)
+        }
         let rect=CGRect(x:-frontFrame.origin.x*k,y:-frontFrame.origin.y*k,
                         width:CGFloat(frontFrame.image.width)*k,height:CGFloat(frontFrame.image.height)*k)
         XiaoheiSprites.draw(frontFrame.image,in:ctx,rect:rect)
         ctx.restoreGState()
-        let sitting = index == 8 || turning
-        let head=CGPoint(x:walkerFeet.x+(sitting ? 0 : 24)+shake,y:walkerFeet.y-(sitting ? 83 : (index == 9 ? 49 : 79))-bounce-air)
+        let sitting = (chi ? index < 4 : index == 8) || turning
+        let head=CGPoint(x:walkerFeet.x+(sitting ? 0 : (nailong ? 12 : 24))+shake,y:walkerFeet.y-(nailong ? (index == 12 ? 49 : 100) : (sitting ? 83 : ((chi ? index == 12 : index == 9) ? 49 : 79)))-bounce-air)
         // Preserve user accessories, held objects and the existing social/seasonal overlays.
         if walkerLook.accessory == .bell || walkerLook.accessory == .scarf {
             let y=head.y+33
@@ -197,17 +226,24 @@ extension CatRenderer {
         if pose.pose == .sign {
             let geo=makeSignGeometry(pose:pose,feet:walkerFeet,wk:1,limb:1,breathe:0)
             drawSignStick(in:ctx,geo:geo,pal:walkerPalette(coat:walkerLook.coat,eyeTheme:walkerLook.eye),limb:1,
-                fillLimb:{ path,_,_ in ctx.setFillColor(rgb(0x090A0C).cgColor);ctx.addPath(path);ctx.fillPath() },
-                fillPaw:{ path in ctx.setFillColor(rgb(0x090A0C).cgColor);ctx.addPath(path);ctx.fillPath() })
+                fillLimb:{ path,_,_ in ctx.setFillColor((shiro ? rgb(0xFFFFFF) : rgb(0x090A0C)).cgColor);ctx.addPath(path);ctx.fillPath() },
+                fillPaw:{ path in ctx.setFillColor((shiro ? rgb(0xFFFFFF) : rgb(0x090A0C)).cgColor);ctx.addPath(path);ctx.fillPath() })
         }
         return true
     }
 
-    private static func drawXiaoheiPeekSprite(in ctx:CGContext,center:CGPoint,r:CGFloat,tilt:CGFloat) -> Bool {
-        guard pet?.seatedForm == .xiaoheiHuman,XiaoheiSprites.available else {return false}
-        // Front seated cell: just the head, preserving its wide ears and enormous oval eyes.
-        let frame=XiaoheiSprites.cat[8]
-        guard let head=frame.image.cropping(to:CGRect(x:0,y:0,width:247,height:182)) else {return false}
+    private static func drawCharacterPeekSprite(in ctx:CGContext,center:CGPoint,r:CGFloat,tilt:CGFloat) -> Bool {
+        let nailong = NailongSprites.matches(pet)
+        let mocha = MochaSprites.matches(pet)
+        let shiro = ShiroSprites.matches(pet)
+        let chi = ChiSprites.matches(pet) || nailong || mocha || shiro
+        guard chi || (pet?.seatedForm == .xiaoheiHuman && XiaoheiSprites.available) else {return false}
+        let frame = shiro ? ShiroSprites.frames[0] : (mocha ? MochaSprites.frames[0] : (nailong ? NailongSprites.frames[0] : (chi ? ChiSprites.frames[0] : XiaoheiSprites.cat[8])))
+        let side = CGFloat(frame.image.width)
+        let crop = shiro ? CGRect(x:side*0.03,y:side*0.14,width:side*0.94,height:side*0.50) : nailong ? CGRect(x:side*0.24,y:side*0.04,width:side*0.52,height:side*0.48)
+                       : chi ? CGRect(x:side*0.18,y:side*0.04,width:side*0.64,height:side*0.58)
+                       : CGRect(x:0,y:0,width:247,height:182)
+        guard let head=frame.image.cropping(to:crop) else {return false}
         ctx.saveGState();ctx.translateBy(x:center.x,y:center.y);ctx.rotate(by:tilt)
         XiaoheiSprites.draw(head,in:ctx,rect:CGRect(x:-r*1.25,y:-r*1.0,width:r*2.5,height:r*1.84))
         ctx.restoreGState();return true
@@ -367,7 +403,7 @@ extension CatRenderer {
 
     private static func drawMovingWalker(in ctx: CGContext, pose: WalkerPose, pal: WalkerPalette,
                                          profile: CGFloat = 1, headYaw: CGFloat = 1) {
-        if drawXiaoheiCatSprite(in:ctx,pose:pose,profile:profile) {return}
+        if drawCharacterCatSprite(in:ctx,pose:pose,profile:profile) {return}
         let pTurn = max(0, min(1, profile))
         let front = 1 - pTurn
         let feet = walkerFeet
@@ -1588,7 +1624,7 @@ extension CatRenderer {
     /// 正脸大头：耳朵、花纹、圆眼高光、粉鼻子、ω 嘴、腮红、胡须
     private static func drawFrontHead(in ctx: CGContext, center: CGPoint, r: CGFloat, tilt: CGFloat,
                                       look: CGPoint, blink: Bool, pal: WalkerPalette, santaHat: Bool = false) {
-        if drawXiaoheiPeekSprite(in:ctx,center:center,r:r,tilt:tilt) {return}
+        if drawCharacterPeekSprite(in:ctx,center:center,r:r,tilt:tilt) {return}
         let earSize = CGFloat(pet?.shape.earSize ?? 1)
         let flare = CGFloat(pet?.shape.earFlare ?? 0)
         let folded = pet?.shape.earStyle == .folded
@@ -1829,9 +1865,9 @@ extension CatRenderer {
     /// 侧身优雅坐姿：流畅水滴形猫背与圆屁股、优雅上扬 S 形尾巴、双前爪并排撑地（举牌时仅留远侧支撑腿）
     private static func drawSittingWalker(in ctx: CGContext, pose: WalkerPose, pal: WalkerPalette,
                                           headYaw: CGFloat = 1) {
-        if drawXiaoheiCatSprite(in:ctx,pose:pose,profile:headYaw) {return}
+        if drawCharacterCatSprite(in:ctx,pose:pose,profile:headYaw) {return}
         let feet = walkerFeet
-        let breathe = sin(pose.time * 2.1) * 0.7
+        let breathe = pose.chatIdleTime.map { sin($0 * 1.7) * 1.8 } ?? (sin(pose.time * 2.1) * 0.7)
         let wk = CGFloat(pet?.shape.bodyWidth ?? 1).squareRoot()
         let limb = CGFloat(pet?.shape.limbWidth ?? 1).squareRoot()
 
@@ -1886,7 +1922,7 @@ extension CatRenderer {
         let nearLegPaths = hasNearLeg ? [nearLeg.limb, nearLeg.paw] : []
 
         // 1. 优雅 S 形翘尾：从圆屁股后方优雅向左上扬起
-        let sway = sin(pose.time * 2.0) * 5.0
+        let sway = pose.chatIdleTime.map { sin($0 * 1.25) * 10 } ?? (sin(pose.time * 2.0) * 5.0)
         let tailRoot = CGPoint(x: feet.x - 28 * wk, y: feet.y - 12)
         let tailTip = CGPoint(x: feet.x - 51 * wk + sway * 0.45, y: feet.y - 45 + sway * 0.3)
         let tailC1 = CGPoint(x: tailRoot.x - 16, y: tailRoot.y + 8)
@@ -2038,8 +2074,9 @@ extension CatRenderer {
         let danceTilt = pose.pose == .sit ? (pose.musicBeat.map { sin($0) * 0.14 } ?? 0) : 0
         let petTilt = pose.petting > 0.05 ? sin(pose.time * 7) * 0.08 * pose.petting : 0
         let happySquint = pose.petting > 0.1 || (pose.feedAge.map { $0 >= 0.85 && $0 < 3.45 } ?? false)
-        let tilt = sin(pose.time * 0.7) * 0.055 + danceTilt + petTilt + chewTilt
-        let headY = feet.y - 80 + breathe + chewBob - danceBob
+        let chatNod = sin((1 - pose.chatSpeaking) * .pi * 3) * pose.chatSpeaking
+        let tilt = (pose.chatIdleTime.map { sin($0 * 0.55) * 0.08 } ?? (sin(pose.time * 0.7) * 0.055)) + danceTilt + petTilt + chewTilt + chatNod * 0.07
+        let headY = feet.y - 80 + breathe + chewBob - danceBob + chatNod * 2
         let headR = walkerHeadRadius()
         let chinY = headY + walkerChinDrop(r: headR)
         let neckBack = CGPoint(x: feet.x - 15 * wk, y: chinY - 2.5)
@@ -2055,7 +2092,7 @@ extension CatRenderer {
         ctx.translateBy(x: feet.x + 2, y: headY)
         ctx.rotate(by: tilt)
         drawWalkerHead(in: ctx, center: .zero, pose: pose, pal: pal, lookDown: pose.feedAge != nil,
-                       squint: happySquint, yaw: headYaw, chewOpen: chewOpen, fuse: [bodyPath], fuseCTM: bodyCTM)
+                       squint: happySquint, yaw: pose.chatIdleTime.map { 0.90 + sin($0 * 0.38) * 0.10 } ?? headYaw, chewOpen: chewOpen, fuse: [bodyPath], fuseCTM: bodyCTM)
         ctx.restoreGState()
     }
 
@@ -2072,7 +2109,7 @@ extension CatRenderer {
     /// curl 从 0（刚趴下、抬着头、尾巴拖在身后）过渡到 1（头埋下来枕在前爪上、背拱起来、尾巴绕到身前盖住爪子），
     /// 睡着时身子随呼吸一起一伏。头始终和身子连成一块，不描接缝
     private static func drawCurledWalker(in ctx: CGContext, pose: WalkerPose, pal: WalkerPalette) {
-        if drawXiaoheiCatSprite(in:ctx,pose:pose) {return}
+        if drawCharacterCatSprite(in:ctx,pose:pose) {return}
         let feet = walkerFeet
         let x0 = feet.x, g = feet.y
         let c = max(0, min(1, pose.curl))
@@ -2669,4 +2706,141 @@ enum XiaoheiSprites {
         if handReach > 8 && !p.leftPawOnMouse { return 3 }
         return p.headYaw.value < -0.4 ? 5 : 0
     }
+}
+
+// Chi's atlas is bundled with the built-in PetSpec. Older receivers still render its tabby fallback.
+// Decoding and cropping happen once, never in the animation loop.
+enum ChiSprites {
+    static func matches(_ spec: PetSpec?) -> Bool { spec?.id == "chi" && available }
+    static var available: Bool { frames.count == 16 }
+    static let frames: [XiaoheiSprites.Frame] = {
+        var roots = [URL]()
+        if let root = Bundle.main.resourceURL { roots.append(root.appendingPathComponent("characters")) }
+        roots.append(URL(fileURLWithPath:CommandLine.arguments[0]).standardizedFileURL.deletingLastPathComponent().appendingPathComponent("Resources/characters"))
+        for root in roots {
+            guard let ns = NSImage(contentsOf:root.appendingPathComponent("chi-atlas.png")),
+                  let source = ns.cgImage(forProposedRect:nil,context:nil,hints:nil),
+                  let atlas = decodeKeyedAtlas(source), atlas.width == atlas.height else { continue }
+            return (0..<16).compactMap { i in
+                let left = i % 4 * atlas.width / 4, top = i / 4 * atlas.height / 4
+                let right = (i % 4 + 1) * atlas.width / 4, bottom = (i / 4 + 1) * atlas.height / 4
+                guard let image = atlas.cropping(to:CGRect(x:left,y:top,width:right-left,height:bottom-top)) else { return nil }
+                let baseline: CGFloat = [0.94,0.94,0.94,0.94,0.91,0.91,0.91,0.91,0.82,0.87,0.84,0.72,0.90,0.94,0.93,0.94][i]
+                return XiaoheiSprites.Frame(image:image,origin:CGPoint(x:CGFloat(image.width)*0.5,y:CGFloat(image.height)*baseline))
+            }
+        }
+        return []
+    }()
+    // The source atlas uses a solid green color key. Decode it once into RGBA for normal compositing.
+    private static func decodeKeyedAtlas(_ source: CGImage) -> CGImage? {
+        let width = source.width, height = source.height
+        guard let ctx = CGContext(data:nil,width:width,height:height,bitsPerComponent:8,bytesPerRow:width*4,
+            space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue),
+            let data = ctx.data?.assumingMemoryBound(to:UInt8.self) else { return nil }
+        ctx.draw(source,in:CGRect(x:0,y:0,width:width,height:height))
+        for offset in stride(from:0,to:width*height*4,by:4) {
+            let r = Int(data[offset]), g = Int(data[offset+1]), b = Int(data[offset+2])
+            if g > r+30 && g > b+30 {
+                data[offset] = 0; data[offset+1] = 0; data[offset+2] = 0; data[offset+3] = 0
+            }
+        }
+        return ctx.makeImage()
+    }
+    static func seatedFrame(_ physics: CatPhysics) -> Int {
+        if physics.effectiveEyeClosure > 0.7 { return 1 }
+        if physics.leftPawTyping || physics.rightPawTyping { return [0,2,0,3][Int(physics.time*10) % 4] }
+        return 0
+    }
+}
+
+// Nailong keeps his dinosaur form seated and roaming. Magenta-key decoding happens once.
+// The stable PetSpec id travels with visitor profiles; older versions use the JSON fallback.
+enum NailongSprites {
+    static func matches(_ spec: PetSpec?) -> Bool { spec?.id == "nailong" && available }
+    static var available: Bool { frames.count == 16 }
+    static let baselines: [CGFloat] = [0.95,0.95,0.95,0.95,0.93,0.93,0.93,0.93,0.91,0.89,0.92,0.85,0.89,0.90,0.90,0.90]
+    static let frames: [XiaoheiSprites.Frame] = {
+        var roots = [URL]()
+        if let root = Bundle.main.resourceURL { roots.append(root.appendingPathComponent("characters")) }
+        roots.append(URL(fileURLWithPath:CommandLine.arguments[0]).standardizedFileURL.deletingLastPathComponent().appendingPathComponent("Resources/characters"))
+        for root in roots {
+            guard let ns = NSImage(contentsOf:root.appendingPathComponent("nailong-atlas.png")),
+                  let source = ns.cgImage(forProposedRect:nil,context:nil,hints:nil),
+                  source.width == source.height, source.width >= 4,
+                  let atlas = decodeAtlas(source) else { continue }
+            return (0..<16).compactMap { i in
+                let x=i%4*atlas.width/4, y=i/4*atlas.height/4
+                let w=(i%4+1)*atlas.width/4-x, h=(i/4+1)*atlas.height/4-y
+                guard let image=atlas.cropping(to:CGRect(x:x,y:y,width:w,height:h)) else { return nil }
+                return XiaoheiSprites.Frame(image:image,origin:CGPoint(x:CGFloat(w)*0.5,y:CGFloat(h)*baselines[i]))
+            }
+        }
+        return []
+    }()
+    private static func decodeAtlas(_ source: CGImage) -> CGImage? {
+        let w=source.width, h=source.height
+        guard let ctx=CGContext(data:nil,width:w,height:h,bitsPerComponent:8,bytesPerRow:w*4,
+            space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue),
+            let data=ctx.data?.assumingMemoryBound(to:UInt8.self) else { return nil }
+        ctx.draw(source,in:CGRect(x:0,y:0,width:w,height:h))
+        for i in stride(from:0,to:w*h*4,by:4) {
+            let r=Int(data[i]), g=Int(data[i+1]), b=Int(data[i+2])
+            if r > g+40 && b > g+30 {
+                data[i]=0; data[i+1]=0; data[i+2]=0; data[i+3]=0
+            }
+        }
+        return ctx.makeImage()
+    }
+}
+
+// An independent Siamese character; the original procedural Siamese is unchanged.
+// Native PNG alpha is preserved, and decoded cells are cached outside the animation loop.
+enum MochaSprites {
+    static func matches(_ spec: PetSpec?) -> Bool { spec?.id == "siamese-mocha" && available }
+    static var available: Bool { frames.count == 16 }
+    // Printed by scripts/build-mocha-atlas.py; keep in step with windows/src/core/CharacterSprites.hpp.
+    static let baselines: [CGFloat] = [0.98,0.98,0.98,0.98,0.92,0.92,0.92,0.92,0.80,0.80,0.83,0.90,0.81,0.98,0.96,0.98]
+    static let frames: [XiaoheiSprites.Frame] = {
+        var roots = [URL]()
+        if let root = Bundle.main.resourceURL { roots.append(root.appendingPathComponent("characters")) }
+        roots.append(URL(fileURLWithPath:CommandLine.arguments[0]).standardizedFileURL.deletingLastPathComponent().appendingPathComponent("Resources/characters"))
+        for root in roots {
+            guard let ns = NSImage(contentsOf:root.appendingPathComponent("siamese-mocha-atlas.png")),
+                  let atlas = ns.cgImage(forProposedRect:nil,context:nil,hints:nil),
+                  atlas.width == atlas.height, atlas.width >= 4 else { continue }
+            let frames = (0..<16).compactMap { i -> XiaoheiSprites.Frame? in
+                let x=i%4*atlas.width/4, y=i/4*atlas.height/4
+                let w=(i%4+1)*atlas.width/4-x, h=(i/4+1)*atlas.height/4-y
+                guard let image=atlas.cropping(to:CGRect(x:x,y:y,width:w,height:h)) else { return nil }
+                return XiaoheiSprites.Frame(image:image,origin:CGPoint(x:CGFloat(w)*0.5,y:CGFloat(h)*baselines[i]))
+            }
+            if frames.count == 16 { return frames }
+        }
+        return []
+    }()
+}
+
+// Shiro uses its own atlas and preserves the existing white cat.
+enum ShiroSprites {
+    static func matches(_ spec: PetSpec?) -> Bool { spec?.id == "shiro" && available }
+    static var available: Bool { frames.count == 16 }
+    static let baselines: [CGFloat] = [0.93,0.93,0.93,0.93,0.88,0.88,0.88,0.88,0.80,0.83,0.85,0.77,0.90,0.93,0.93,0.93]
+    static let frames: [XiaoheiSprites.Frame] = {
+        var roots = [URL]()
+        if let root = Bundle.main.resourceURL { roots.append(root.appendingPathComponent("characters")) }
+        roots.append(URL(fileURLWithPath:CommandLine.arguments[0]).standardizedFileURL.deletingLastPathComponent().appendingPathComponent("Resources/characters"))
+        for root in roots {
+            guard let ns = NSImage(contentsOf:root.appendingPathComponent("shiro-atlas.png")),
+                  let atlas = ns.cgImage(forProposedRect:nil,context:nil,hints:nil),
+                  atlas.width == atlas.height, atlas.width >= 4 else { continue }
+            let frames = (0..<16).compactMap { i -> XiaoheiSprites.Frame? in
+                let x=i%4*atlas.width/4, y=i/4*atlas.height/4
+                let w=(i%4+1)*atlas.width/4-x, h=(i/4+1)*atlas.height/4-y
+                guard let image=atlas.cropping(to:CGRect(x:x,y:y,width:w,height:h)) else { return nil }
+                return XiaoheiSprites.Frame(image:image,origin:CGPoint(x:CGFloat(w)*0.5,y:CGFloat(h)*baselines[i]))
+            }
+            if frames.count == 16 { return frames }
+        }
+        return []
+    }()
 }

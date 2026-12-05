@@ -1,2 +1,4 @@
 // Embed the same DPI/compatibility manifest in MinGW builds as in MSVC builds.
 1 24 "app.manifest"
+
+#include "characters.rc"

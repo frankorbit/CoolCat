@@ -43,6 +43,21 @@ public:
         return {box.Width, box.Height};
     }
 
+    // Draw into the active layer with the same CTM, clipping, DPI and alpha as vector art.
+    void drawBitmap(Gdiplus::Bitmap& bitmap, Rect rect) {
+        const auto saved = g_->Save();
+        useTransform(ctm());
+        g_->SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+        Gdiplus::ImageAttributes attributes;
+        attributes.SetWrapMode(Gdiplus::WrapModeTileFlipXY);
+        const float opacity=alpha();
+        Gdiplus::ColorMatrix matrix={{{1,0,0,0,0},{0,1,0,0,0},{0,0,1,0,0},{0,0,0,opacity,0},{0,0,0,0,1}}};
+        attributes.SetColorMatrix(&matrix);
+        g_->DrawImage(&bitmap,Gdiplus::RectF(rect.x,rect.y,rect.width,rect.height),0,0,
+            float(bitmap.GetWidth()),float(bitmap.GetHeight()),Gdiplus::UnitPixel,&attributes);
+        g_->Restore(saved);
+    }
+
 protected:
     void backendSave() override { states_.push_back(g_->Save()); }
 

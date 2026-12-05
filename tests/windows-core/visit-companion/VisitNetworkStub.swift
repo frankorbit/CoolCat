@@ -12,6 +12,10 @@ func describe(_ message: VisitMessage) -> String {
     case let .knock(profile, version, letter, style, image):
         return "knock name=\(profile.displayName) v=\(version.map { "\($0)" } ?? "nil") letter=\(opt(letter))"
             + " style=\(opt(style)) image=\(image.map { "\($0.utf8.count)" } ?? "nil")"
+    case .chatState: return "chatState"
+    case .chatSay: return "chatSay"
+    case .chatRejected: return "chatRejected"
+    case .chatPing: return "chatPing"
     case .welcome: return "welcome"
     case .answering: return "answering"
     case .busy(let reason): return "busy reason=\(opt(reason))"

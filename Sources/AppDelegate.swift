@@ -785,7 +785,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // 文件在另一块屏幕上、小猫正在这块屏幕上溜达：先叫它回座位，再从座位跳过去
         // 同事的猫来串门：自家猫放下手头的事去陪它玩一会儿，你在打字就玩够一会儿回座位，过一阵又惦记着去玩
         let frightened = visits.hostIsFrightened(at: now)
-        let canPlay = !frightened && settings.visits && !physics.isInMeeting && !physics.agentNeedsYou && !fileKick.isBusy
+        let canPlay = !visits.chat.isBusy && !frightened && settings.visits && !physics.isInMeeting && !physics.agentNeedsYou && !fileKick.isBusy
             && focus.timer.phase != .focusing && !visits.isOut && physics.feedAge == nil
         // 专注模式：不自己跳下座位陪客人玩（点了「打一架」照样冲过去）
         let playing = visits.updatePlaydate(now: now, canPlay: canPlay, autoPlay: canPlay && !settings.focusMode,
@@ -923,6 +923,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             physics.showVisitNotice(note != nil ? "💌 「\(profile.displayName)」来带话啦" : "👋 「\(profile.displayName)」来串门啦")
         }
         updateDesk(dt: dt, screen: screen, isHomeScreen: screen == homeScreen)
+        if visits.chat.isActive { roamWindow?.orderOut(nil); return }
         // 在同事那边串门时，这边不画
         guard !roam.isHome, !roam.isAwayVisiting else {
             if roamWindow?.isVisible == true { roamWindow?.orderOut(nil) }
@@ -1042,6 +1043,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 fflush(stdout)
             }
             self?.overlayWindow.catView.physics.clearVisitNotice()
+        }
+        visits.chat.onChange = { [weak self] in
+            guard let self else { return }
+            self.overlayWindow.catView.isHidden = self.visits.chat.isActive
+            if self.visits.chat.isActive { self.roamWindow?.orderOut(nil) }
         }
         visits.onRequestReply = { [weak self] info in self?.presentVisitReply(for: info) }
         visits.onVisitorLanded = { [weak self] pos, surfID in
@@ -1201,6 +1207,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 doorItem.state = CatSettings.shared.visitDoorMode == door ? .on : .off
             }
             submenu.addItem(.separator())
+            if visits.chat.isBusy {
+                _ = add("💬 回到唠嗑", #selector(showChatFromMenu))
+                _ = add("离开唠嗑", #selector(leaveChatFromMenu))
+            } else if !visits.isOut && !CatSettings.shared.visitDoorMode.staysHome {
+                _ = add("💬 在我家唠嗑", #selector(hostChatFromMenu))
+            }
             if !visits.isOut, CatProfile.mine.petSpec?.hasRoyalPresence == true {
                 let roar = add("🐯 王之霸气（生气）", #selector(royalRoarFromMenu))
                 roar.isEnabled = visits.canUseRoyalPresence(.host, now: CACurrentMediaTime())
@@ -1228,6 +1240,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         let go = peer.canKnock ? "🚪 去「\(peer.name)」家敲门" : "去「\(peer.name)」家串门"
                         _ = add(go + visits.memory.badge(for: peer.id, at: Date()),
                                 #selector(visitFromMenu(_:)), object: peer.id)
+                        _ = add(peer.version >= VisitService.chatSince ? "　💬 去「\(peer.name)」家唠嗑" : "　💬 对方更新后可一起唠嗑",
+                                peer.version >= VisitService.chatSince && !visits.chat.isBusy ? #selector(chatFromMenu(_:)) : nil, object: peer.id)
                         _ = add(peer.acceptsLetters ? "　💌 给「\(peer.name)」带话…" : "　💌 「\(peer.name)」的版本太旧，收不了带话",
                                 peer.acceptsLetters ? #selector(noteFromMenu(_:)) : nil, object: peer.id)
                     }
@@ -1302,7 +1316,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func royalRoarFromMenu() { visits.activateRoyalPresence(.host) }
 
-    @objc private func recallFromMenu() { visits.recall(byUser: true) }
+    @objc private func hostChatFromMenu() { visits.startChat() }
+    @objc private func showChatFromMenu() { visits.chat.show() }
+    @objc private func leaveChatFromMenu() { visits.chat.end() }
+    @objc private func chatFromMenu(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String, let peer = visits.peers.first(where: { $0.id == id }) else { return }
+        visits.startChat(at: peer)
+    }
+    @objc private func recallFromMenu() {
+        if visits.chat.isBusy { visits.chat.end() } else { visits.recall(byUser: true) }
+    }
 
     @objc private func visitFromMenu(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String, let peer = visits.peers.first(where: { $0.id == id }) else {
@@ -2146,13 +2169,20 @@ extension AppDelegate: SettingsHost {
     var visitPeers: [VisitPeerSummary] {
         visits.peers.map {
             VisitPeerSummary(id: $0.id, name: $0.name, acceptsLetters: $0.acceptsLetters, door: $0.door,
-                             canKnock: $0.canKnock)
+                             canKnock: $0.canKnock, acceptsChat: $0.version >= VisitService.chatSince)
         }
     }
 
     func visit(peerID: String) {
         guard let peer = visits.peers.first(where: { $0.id == peerID && $0.canVisit }) else { return }
         visits.visit(peer)
+    }
+
+    func chat(peerID: String?) {
+        if let peerID {
+            guard let peer = visits.peers.first(where: { $0.id == peerID && $0.canVisit }) else { return }
+            visits.startChat(at: peer)
+        } else { visits.startChat() }
     }
 
     func sendNote(peerID: String) {

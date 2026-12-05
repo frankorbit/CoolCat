@@ -327,3 +327,5 @@ static void drawLetter(Canvas& ctx, const Rect& rect, const Color& outline);
 // 位图画布 + drawTrinket 实现同样的变换（先上下翻、按 pointsPerUnit × pixelScale 缩放、原点挪到中心）
 /// 位图对应的大小（屏幕点，含四周留白）
 static Size trinketImageSize(Trinket kind, float pointsPerUnit);
+
+static bool drawCharacterSprite(Canvas& ctx, const WalkerPose& pose, float profile = 1);

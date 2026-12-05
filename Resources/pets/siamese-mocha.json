@@ -1,0 +1,29 @@
+{
+  "accent": "#38271F",
+  "eye": "#418DD1",
+  "eye2": "#418DD1",
+  "id": "siamese-mocha",
+  "main": "#563B31",
+  "name": "摩卡 · 暹罗",
+  "secondary": "#F3DFC3",
+  "shape": {
+    "bodyWidth": 1.0,
+    "curlyWhiskers": false,
+    "earFlare": 0,
+    "earSize": 1.04,
+    "earStyle": "pointed",
+    "eyeScale": 1.2,
+    "fluffy": false,
+    "headShape": "round",
+    "headSize": 1.08,
+    "headWidth": 1.1,
+    "limbWidth": 1,
+    "tailWidth": 1.05,
+    "wavyCoat": false
+  },
+  "style": "colorpoint",
+  "whiteFace": false,
+  "whiteLegs": false,
+  "innerEar": "#BA8775",
+  "nose": "#493026"
+}

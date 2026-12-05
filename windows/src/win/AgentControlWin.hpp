@@ -19,6 +19,7 @@
 #include "../core/BuiltInPets.hpp"
 #include "ClaudeRelayWin.hpp"
 #include "GdiplusCanvas.hpp"
+#include "CharacterSpritesWin.hpp"
 #include "RegistryDefaults.hpp"
 
 namespace coolcat {
@@ -96,6 +97,7 @@ struct AgentControlWin {
         Gdiplus::GdiplusStartupInput input;
         ULONG_PTR token = 0;
         if (Gdiplus::GdiplusStartup(&token, &input, nullptr) != Gdiplus::Ok) return std::string("无法启动 GDI+");
+        CharacterSpritesWin::install();
         std::optional<std::string> error;
         {
             using R = CustomPetPreviewRenderer;
@@ -128,6 +130,7 @@ struct AgentControlWin {
                 }
             }
         }
+        CharacterSprites::reset();
         Gdiplus::GdiplusShutdown(token);
         return error;
     }

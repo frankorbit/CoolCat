@@ -2,6 +2,34 @@ import Foundation
 import AppKit
 import SwiftUI
 
+// Explicit local-only UI test: no discovery, login, or real peer connection.
+if CommandLine.arguments.contains("--chat-demo") {
+    _ = NSApplication.shared
+    NSApp.setActivationPolicy(.accessory)
+    NSApp.finishLaunching()
+    let chat = VisitChat()
+    chat.host()
+    let names = ["阿橘", "团子"]
+    var demoLinks: [VisitLink] = []
+    for (index, name) in names.enumerated() {
+        let link = VisitLink(relay: { _, _ in })
+        link.start(); demoLinks.append(link)
+        let card = CatProfile(name: name, breed: "小猫", coat: index == 0 ? CatCoatTheme.orangeWhite.rawValue : CatCoatTheme.shorthair.rawValue,
+                              eye: EyeColorTheme.neonChartreuse.rawValue, petID: nil, accessory: CatAccessory.none.rawValue)
+        chat.admit(link, profile: card)
+    }
+    let timer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { _ in
+        for link in demoLinks { _ = chat.handle(.chatPing, from: link) }
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+        _ = chat.handle(.chatSay(id: UUID(), text: "来啦，点自己的宠物说句话～"), from: demoLinks[0])
+    }
+    chat.onChange = { if !chat.isActive { NSApp.stop(nil) } }
+    NSApp.run()
+    timer.invalidate()
+    exit(0)
+}
+
 // Claude Code / Codex / Antigravity hook 中继：必须最先处理，读完 stdin 立即退出，不启动任何 UI
 if CommandLine.arguments.contains(ClaudeHookRelay.argument) {
     ClaudeHookRelay.run(agent: .claude)
@@ -1298,6 +1326,7 @@ private final class PreviewSettingsHost: SettingsHost {
     var visitProblem: String? { nil }
     func visit(peerID: String) {}
     func sendNote(peerID: String) {}
+    func chat(peerID: String?) {}
 }
 
 /// README 用的设置截图：在屏幕上开真实窗口（侧栏毛玻璃、选中态都正确），用 screencapture 按窗口截取

@@ -208,10 +208,12 @@ def install_cat_api(app, database, error, payload, limited, public_user):
             if not isinstance(message,str) or len(message.encode())>512*1024:return error('互动内容过大',413)
             try:parsed=json.loads(message)
             except (ValueError,TypeError):return error('互动内容格式不正确')
-            allowed={'knock','welcome','answering','busy','enter','recall','read','happened','fought','bye'}
+            allowed={'knock','welcome','answering','busy','enter','recall','read','happened','fought','bye','chatState','chatSay','chatRejected','chatPing'}
             if not isinstance(parsed,dict) or len(parsed)!=1 or not set(parsed)<=allowed or not isinstance(next(iter(parsed.values())),dict):return error('互动类型不支持')
         elif not closing:return error('缺少互动内容')
-        if limited('cat-send:'+str(uid),240,60):return error('互动过于频繁',429)
+        # A host fans one room message out to up to four guests. Keep legacy limits unchanged.
+        chat_message = parsed is not None and bool(set(parsed) & {'chatState','chatSay','chatRejected','chatPing'})
+        if limited(('cat-chat:' if chat_message else 'cat-send:')+str(uid),1200 if chat_message else 240,60):return error('互动过于频繁',429)
         with database() as db:
             db.execute('BEGIN IMMEDIATE')
             current=db.execute('SELECT * FROM cat_devices WHERE token=? AND expires>?',(key,time.time())).fetchone()

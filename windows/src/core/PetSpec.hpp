@@ -115,6 +115,7 @@ struct PetSpec {
     std::optional<bool> whiteFace;
     /// 白腿：伸出去的前腿整条用副色（白），不画深色腿
     std::optional<bool> whiteLegs;
+    std::optional<std::string> faceStyle, seatedForm, innerEar, nose;
 
     Color mainColor() const;
     Color secondaryColor() const;
@@ -240,7 +241,8 @@ inline bool operator==(const PetSpec& a, const PetSpec& b) {
     return a.id == b.id && a.name == b.name && a.style == b.style && a.main == b.main &&
            a.secondary == b.secondary && a.accent == b.accent && a.eye == b.eye && a.eye2 == b.eye2 &&
            a.shape == b.shape && a.tricolor == b.tricolor && a.whiteFace == b.whiteFace &&
-           a.whiteLegs == b.whiteLegs;
+           a.whiteLegs == b.whiteLegs && a.faceStyle == b.faceStyle && a.seatedForm == b.seatedForm &&
+           a.innerEar == b.innerEar && a.nose == b.nose;
 }
 inline bool operator!=(const PetSpec& a, const PetSpec& b) { return !(a == b); }
 
@@ -508,6 +510,10 @@ inline Json PetSpec::encode() const {
     if (tricolor) out.set("tricolor", *tricolor);
     if (whiteFace) out.set("whiteFace", *whiteFace);
     if (whiteLegs) out.set("whiteLegs", *whiteLegs);
+    if (faceStyle) out.set("faceStyle", *faceStyle);
+    if (seatedForm) out.set("seatedForm", *seatedForm);
+    if (innerEar) out.set("innerEar", *innerEar);
+    if (nose) out.set("nose", *nose);
     return out;
 }
 
@@ -541,6 +547,10 @@ inline std::optional<PetSpec> PetSpec::decode(const Json& json) {
     spec.tricolor = codable::optionalBool(json, "tricolor", ok);
     spec.whiteFace = codable::optionalBool(json, "whiteFace", ok);
     spec.whiteLegs = codable::optionalBool(json, "whiteLegs", ok);
+    spec.faceStyle = codable::optionalString(json, "faceStyle", ok);
+    spec.seatedForm = codable::optionalString(json, "seatedForm", ok);
+    spec.innerEar = codable::optionalString(json, "innerEar", ok);
+    spec.nose = codable::optionalString(json, "nose", ok);
     if (!ok) return std::nullopt;
     return spec;
 }
