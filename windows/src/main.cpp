@@ -93,7 +93,7 @@ inline double nowSeconds() { return mediaTime(); }
 
 namespace {
 
-constexpr const wchar_t* APP_VERSION = L"1.2.2";
+constexpr const wchar_t* APP_VERSION = L"1.2.3";
 constexpr const wchar_t* VERSION_PROP = L"CoolCatVersion"; // set on the tray owner window so newer builds can take over older ones
 constexpr const wchar_t* TRAY_OWNER_CLASS = L"CoolCatTrayOwnerClass";
 constexpr const wchar_t* OVERLAY_CLASS = L"CoolCatOverlayWindowClass";
