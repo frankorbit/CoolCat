@@ -36,6 +36,10 @@ void VisitCompanionT<P>::tick(double now) {
                     recall(false, true);
                 }
                 break;
+            // 飞爪拎到一半没了下文（每帧的循环停了）：不拎了，告诉对方
+            case TripState::snatched:
+                if (waited > ClawRig::descend + ClawRig::grip + ClawRig::lift + 6) recall(false, true);
+                break;
         }
     }
     // 有猫在敲门，一直没点开不开：告诉对方没人应门
@@ -86,7 +90,8 @@ void VisitCompanionT<P>::stepVisitors(
         const std::vector<RoamEvent> events = stepVisitor(index, dt, host, home, time, coop);
         const Visitor& visitor = visitors[index];
         for (const RoamEvent& event : events) {
-            if (event.kind == RoamEvent::Kind::greeted && onGreet) {
+            // 飞爪抓来的不算来串门，不冒「来串门啦」
+            if (event.kind == RoamEvent::Kind::greeted && onGreet && !visitor.clawed) {
                 onGreet(visitor.profile, visitor.letter);
                 break;
             }
@@ -174,6 +179,10 @@ void VisitCompanionT<P>::stepHomeReply(float dt, const RoamDirector& roam, const
     const bool followsCat = anchor.edgeAlpha >= 0.95f;
     stepKnockRequest(dt, followsCat ? anchor : seat,
                      followsCat && homeReply ? homeReply->bubble : std::shared_ptr<Bubble>(), pt);
+    stepArenaInvite(dt, followsCat ? anchor : seat,
+                    knockRequest ? knockRequest->bubble
+                                 : (followsCat && homeReply ? homeReply->bubble : std::shared_ptr<Bubble>()),
+                    pt);
     stepTripNote(dt, roam.isHome ? noteSeat : anchor, noteSeat, roam.isHome,
                  homeReply.has_value() || knockRequest.has_value());
     if (!homeReply) return;
@@ -366,7 +375,7 @@ std::vector<RoamEvent> VisitCompanionT<P>::stepVisitor(size_t index, float dt, c
         decor.base = current.leash ? std::optional<Pt>(current.leash->stake) : std::nullopt;
     }
     decor.tagSuffix = tag;
-    decor.clickable = !current.leaving && !fought;
+    decor.clickable = !current.leaving && !fought && !current.roam.isCarried();
     decor.santaHat = coop.santaHat;
     decor.pawSnow = current.pawSnow;
     const auto kick = current.roam.kickPose();

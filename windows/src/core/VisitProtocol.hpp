@@ -12,6 +12,7 @@
 #include <optional>
 #include <string>
 #include <vector>
+#include "CombatPower.hpp"
 #include "Geometry.hpp"
 #include "Json.hpp"
 #include "PetSpec.hpp"
@@ -59,6 +60,10 @@ struct CatProfile {
     std::optional<PetSpec> petSpec = std::nullopt;
     /// 身上还没好的伤（FightInjury 原始值，第 4 版起）：打输了的猫去串门，对方那边也看得到它鼻青脸肿
     std::optional<std::vector<std::string>> injuries = std::nullopt;
+    /// 战斗力（1…100，第 8 版起）：旧版本没写，当 10
+    std::optional<int> power = std::nullopt;
+    /// 体力（0…100，第 8 版起）：旧版本没写，当满的
+    std::optional<int> stamina = std::nullopt;
 
     /// 名字最长几个字：顶在头上的小牌子放得下
     static constexpr int maxNameLength = 12;
@@ -74,7 +79,7 @@ struct CatProfile {
     /// 去掉换行、制表符这些控制字符和首尾空白，太长的截断
     static std::string cleanName(const std::string& raw) { return visitdetail::cleanOneLine(raw, maxNameLength); }
 
-    /// Codable 编码：键顺序 name, breed, coat, eye, petID, accessory, petSpec, injuries，nil 的不写
+    /// Codable 编码：键顺序 name, breed, coat, eye, petID, accessory, petSpec, injuries, power, stamina，nil 的不写
     Json encode() const {
         Json out = Json::object();
         out.set("name", name);
@@ -85,6 +90,8 @@ struct CatProfile {
         out.set("accessory", accessory);
         if (petSpec) out.set("petSpec", petSpec->encode());
         if (injuries) out.set("injuries", codable::stringArray(*injuries));
+        if (power) out.set("power", *power);
+        if (stamina) out.set("stamina", *stamina);
         return out;
     }
 
@@ -107,6 +114,13 @@ struct CatProfile {
         // 局域网里别人发来的：最多认几条，认不出的伤由用的地方丢掉
         p.injuries = codable::optionalStringArray(json, "injuries", ok);
         if (p.injuries && p.injuries->size() > 8) p.injuries->resize(8);
+        // 战斗力、体力解不开（小数、字符串）就当没写，不连累整张名片
+        if (const Json* value = json.find("power")) {
+            if (auto number = value->asInt()) p.power = CombatPower::clamp(*number);
+        }
+        if (const Json* value = json.find("stamina")) {
+            if (auto number = value->asInt()) p.stamina = Stamina::clamp(*number);
+        }
         if (!ok) return std::nullopt;
         return p;
     }
@@ -114,9 +128,20 @@ struct CatProfile {
 
 inline bool operator==(const CatProfile& a, const CatProfile& b) {
     return a.name == b.name && a.breed == b.breed && a.coat == b.coat && a.eye == b.eye && a.petID == b.petID &&
-           a.accessory == b.accessory && a.petSpec == b.petSpec && a.injuries == b.injuries;
+           a.accessory == b.accessory && a.petSpec == b.petSpec && a.injuries == b.injuries && a.power == b.power &&
+           a.stamina == b.stamina;
 }
 inline bool operator!=(const CatProfile& a, const CatProfile& b) { return !(a == b); }
+
+namespace CombatPower {
+/// 名片上的战斗力（旧版本没写的当初始值）
+inline int of(const CatProfile& profile) { return clamp(profile.power.value_or(initial)); }
+}  // namespace CombatPower
+
+namespace Stamina {
+/// 名片上的体力（旧版本没写的当满的）
+inline int of(const CatProfile& profile) { return clamp(profile.stamina.value_or(maximum)); }
+}  // namespace Stamina
 
 // MARK: - Messages
 
@@ -137,7 +162,9 @@ inline bool operator!=(const CatProfile& a, const CatProfile& b) { return !(a ==
 ///
 /// C++：有关联值的枚举 → kind + 各 case 的字段（只有当前 case 的字段有意义），用同名静态函数构造
 struct VisitMessage {
-    enum class Kind { knock, welcome, answering, busy, enter, recall, read, happened, fought, bye };
+    enum class Kind {
+        knock, welcome, answering, busy, enter, recall, read, happened, fought, bye, grab, grabbed, challenge, duel
+    };
 
     Kind kind = Kind::welcome;
 
@@ -162,6 +189,13 @@ struct VisitMessage {
     std::optional<std::vector<std::string>> injuries;
     // bye
     std::optional<std::string> reply;
+    // grab（profile 是抓的一方的名片）/ grabbed（profile 是被抓猫的名片，version 是它的协议版本）
+    /// from：抓的一方这次启动的编号
+    std::optional<std::string> from;
+    // challenge（profile 是发起方的名片，from 是它这次启动的编号）/ duel（profile 是被挑战方的名片）
+    /// 这一场的种子、谁赢（injuries 是输的那只落下的伤）
+    int64_t seed = 0;
+    bool challengerWins = false;
 
     static VisitMessage knock(CatProfile profile, std::optional<int> version = std::nullopt,
                               std::optional<std::string> letter = std::nullopt,
@@ -207,6 +241,39 @@ struct VisitMessage {
         m.reply = std::move(reply);
         return m;
     }
+    /// 机械飞爪来抓猫（只发给登记里写着 claw=1 的同事）
+    static VisitMessage grab(CatProfile profile, std::optional<std::string> from = std::nullopt) {
+        VisitMessage m = of(Kind::grab);
+        m.profile = std::move(profile);
+        m.from = std::move(from);
+        return m;
+    }
+    /// 被抓的猫已经拎出屏幕：带上它的名片和协议版本，之后按客人走
+    static VisitMessage grabbed(CatProfile profile, std::optional<int> version = std::nullopt) {
+        VisitMessage m = of(Kind::grabbed);
+        m.profile = std::move(profile);
+        m.version = version;
+        return m;
+    }
+
+    /// 下战书（第 8 版起，只发给认得约架的同事）：发起方的名片（带战斗力）、这次启动的编号
+    static VisitMessage challenge(CatProfile profile, std::optional<std::string> from = std::nullopt) {
+        VisitMessage m = of(Kind::challenge);
+        m.profile = std::move(profile);
+        m.from = std::move(from);
+        return m;
+    }
+    /// 被挑战方点了应战：它的名片、这一场的种子、谁赢、输的那只落下哪些伤。
+    /// 结果由被挑战方掷（它输了不扣分，没理由作弊），两边照同一个种子演同一场；不应战回 busy
+    static VisitMessage duel(CatProfile profile, int64_t seed, bool challengerWins,
+                             std::optional<std::vector<std::string>> injuries = std::nullopt) {
+        VisitMessage m = of(Kind::duel);
+        m.profile = std::move(profile);
+        m.seed = seed;
+        m.challengerWins = challengerWins;
+        m.injuries = std::move(injuries);
+        return m;
+    }
 
     /// 一行消息最长多少字节：要装得下带图的敲门消息（VisitLetterImage.maxEncodedLength 加上名片）
     static constexpr size_t maxLineLength = 512 * 1024;
@@ -224,6 +291,10 @@ struct VisitMessage {
             case Kind::happened: return "happened";
             case Kind::fought: return "fought";
             case Kind::bye: return "bye";
+            case Kind::grab: return "grab";
+            case Kind::grabbed: return "grabbed";
+            case Kind::challenge: return "challenge";
+            case Kind::duel: return "duel";
         }
         return "welcome";
     }
@@ -253,6 +324,24 @@ struct VisitMessage {
             case Kind::bye:
                 if (reply) body.set("reply", *reply);
                 break;
+            case Kind::grab:
+                body.set("profile", profile.encode());
+                if (from) body.set("from", *from);
+                break;
+            case Kind::grabbed:
+                body.set("profile", profile.encode());
+                if (version) body.set("version", *version);
+                break;
+            case Kind::challenge:
+                body.set("profile", profile.encode());
+                if (from) body.set("from", *from);
+                break;
+            case Kind::duel:
+                body.set("profile", profile.encode());
+                body.set("seed", seed);
+                body.set("challengerWins", challengerWins);
+                if (injuries) body.set("injuries", codable::stringArray(*injuries));
+                break;
             case Kind::welcome:
             case Kind::answering:
             case Kind::enter:
@@ -274,7 +363,8 @@ struct VisitMessage {
         if (!body.isObject()) return std::nullopt;
         std::optional<Kind> kind;
         for (Kind k : {Kind::knock, Kind::welcome, Kind::answering, Kind::busy, Kind::enter, Kind::recall, Kind::read,
-                       Kind::happened, Kind::fought, Kind::bye}) {
+                       Kind::happened, Kind::fought, Kind::bye, Kind::grab, Kind::grabbed, Kind::challenge,
+                       Kind::duel}) {
             if (key == caseName(k)) kind = k;
         }
         if (!kind) return std::nullopt;
@@ -310,6 +400,42 @@ struct VisitMessage {
                 break;
             }
             case Kind::bye: m.reply = codable::optionalString(body, "reply", ok); break;
+            case Kind::grab:
+            case Kind::grabbed: {
+                const Json* profileJson = body.find("profile");
+                if (!profileJson) return std::nullopt;
+                auto profile = CatProfile::decode(*profileJson);
+                if (!profile) return std::nullopt;
+                m.profile = std::move(*profile);
+                if (*kind == Kind::grab) {
+                    m.from = codable::optionalString(body, "from", ok);
+                } else {
+                    m.version = codable::optionalInt(body, "version", ok);
+                }
+                break;
+            }
+            case Kind::challenge:
+            case Kind::duel: {
+                const Json* profileJson = body.find("profile");
+                if (!profileJson) return std::nullopt;
+                auto profile = CatProfile::decode(*profileJson);
+                if (!profile) return std::nullopt;
+                m.profile = std::move(*profile);
+                if (*kind == Kind::challenge) {
+                    m.from = codable::optionalString(body, "from", ok);
+                    break;
+                }
+                // duel：种子、谁赢必填
+                const Json* seedJson = body.find("seed");
+                const Json* winsJson = body.find("challengerWins");
+                auto seedValue = seedJson ? seedJson->asInt64() : std::nullopt;
+                auto winsValue = winsJson ? winsJson->asBool() : std::nullopt;
+                if (!seedValue || !winsValue) return std::nullopt;
+                m.seed = *seedValue;
+                m.challengerWins = *winsValue;
+                m.injuries = codable::optionalStringArray(body, "injuries", ok);
+                break;
+            }
             case Kind::welcome:
             case Kind::answering:
             case Kind::enter:
@@ -375,6 +501,12 @@ inline bool operator==(const VisitMessage& a, const VisitMessage& b) {
         case Kind::happened: return a.event == b.event && a.seconds == b.seconds;
         case Kind::fought: return a.won == b.won && a.injuries == b.injuries;
         case Kind::bye: return a.reply == b.reply;
+        case Kind::grab: return a.profile == b.profile && a.from == b.from;
+        case Kind::grabbed: return a.profile == b.profile && a.version == b.version;
+        case Kind::challenge: return a.profile == b.profile && a.from == b.from;
+        case Kind::duel:
+            return a.profile == b.profile && a.seed == b.seed && a.challengerWins == b.challengerWins &&
+                   a.injuries == b.injuries;
         case Kind::welcome:
         case Kind::answering:
         case Kind::enter:
@@ -495,6 +627,10 @@ enum class VisitBusyReason {
     noAnswer,
     /// 门口已经有别的猫在敲门了（第 5 版起）
     queued,
+    /// 自家猫不在家（出门串门、正被别的飞爪抓着），飞爪抓了个空
+    away,
+    /// 太累了（体力见底），接不了战书
+    tired,
 };
 
 inline const char* rawValue(VisitBusyReason v) {
@@ -507,6 +643,8 @@ inline const char* rawValue(VisitBusyReason v) {
         case VisitBusyReason::declined: return "declined";
         case VisitBusyReason::noAnswer: return "noAnswer";
         case VisitBusyReason::queued: return "queued";
+        case VisitBusyReason::away: return "away";
+        case VisitBusyReason::tired: return "tired";
     }
     return "meeting";
 }
@@ -514,7 +652,8 @@ inline const char* rawValue(VisitBusyReason v) {
 inline const std::vector<VisitBusyReason>& VisitBusyReasonAllCases() {
     static const std::vector<VisitBusyReason> all = {
         VisitBusyReason::meeting, VisitBusyReason::full,     VisitBusyReason::hidden,   VisitBusyReason::off,
-        VisitBusyReason::closed,  VisitBusyReason::declined, VisitBusyReason::noAnswer, VisitBusyReason::queued};
+        VisitBusyReason::closed,  VisitBusyReason::declined, VisitBusyReason::noAnswer, VisitBusyReason::queued,
+        VisitBusyReason::away,    VisitBusyReason::tired};
     return all;
 }
 
@@ -536,6 +675,8 @@ inline std::string notice(VisitBusyReason reason, const std::string& host) {
         case VisitBusyReason::declined: return "🚪 「" + host + "」没给开门，下次再去";
         case VisitBusyReason::noAnswer: return "🔔 「" + host + "」家没人应门，下次再去";
         case VisitBusyReason::queued: return "🔔 「" + host + "」家门口已经有猫在敲门了，下次再去";
+        case VisitBusyReason::away: return "「" + host + "」的猫不在家，下次再去";
+        case VisitBusyReason::tired: return "😮‍💨 「" + host + "」的猫累趴了，歇够了再来";
     }
     return "";
 }
@@ -554,8 +695,9 @@ struct VisitService {
     /// 串门协议的版本（敲门时带上，Bonjour 登记里也写着）：
     /// 1 = 串门；2 = 送信（knock 带 letter、主人家回 read）；3 = 互动（主人家发 happened）；
     /// 4 = 打架（主人家发 fought，名片里带着还没好的伤）；5 = 敲门（关着门时主人家先回 answering，主人点开门才 welcome）；
-    /// 6 = 留给局域网小游戏（另一个分支）；7 = 带话附图（knock 带 image）
-    static constexpr int protocolVersion = 7;
+    /// 6 = 留给局域网小游戏（另一个分支）；7 = 带话附图（knock 带 image）；
+    /// 8 = 战斗力（名片带 power）和约架（challenge / duel）
+    static constexpr int protocolVersion = 8;
     /// 收得了信的最低版本
     static constexpr int lettersSince = 2;
     /// 收得了 happened（知道自家猫被揍、被拴）的最低版本：更旧的客人不发，也不能拴（它那边到点会把猫叫回去）
@@ -566,6 +708,8 @@ struct VisitService {
     static constexpr int knockSince = 5;
     /// 收得了带话附图的最低版本：更旧的主人家单行消息上限只有 64 KB，图发过去整条敲门都会丢
     static constexpr int letterImagesSince = 7;
+    /// 接得了战书（challenge）的最低版本
+    static constexpr int arenaSince = 8;
     static constexpr const char* versionKey = "v";
     /// 局域网里互相发现用的 Bonjour 服务类型（Windows：DnsServiceRegister / DnsServiceBrowse 用同一个）
     static constexpr const char* type = "_coolcat._tcp";
@@ -577,6 +721,12 @@ struct VisitService {
     static constexpr const char* antisocialKey = "antisocial";
     /// 这份登记是什么时候写的（毫秒）：同一只猫报了好几份（多网卡、旧的还没过期）时认最新的；旧版本不写，当 0
     static constexpr const char* revisionKey = "rev";
+    /// 认得机械飞爪（收得了 grab）：和协议版本号分开写，免得和别的分支占用的版本号撞上
+    static constexpr const char* clawKey = "claw";
+    /// 认得约架（收得了 challenge）
+    static constexpr const char* arenaKey = "arena";
+    /// 现在的战斗力（同事菜单里算胜率用）
+    static constexpr const char* powerKey = "pw";
     /// 门的模式变了以后过这么久各再登记一遍：组播会丢包，同事错过了第一次的通告就会一直认缓存里的旧门
     static constexpr double reannounceDelays[] = {3, 15};
 };

@@ -103,6 +103,7 @@ std::string actName(const std::optional<RoamDirector::Activity>& activity) {
         case K::land: return "land(" + f(a.t) + "," + f(a.duration) + "," + (a.skidding ? "1" : "0") + ")";
         case K::sit: return "sit(" + f(a.remaining) + ")";
         case K::fall: return "fall(" + f(a.vy) + ")";
+        case K::carried: return "carried";
     }
     return "?";
 }
@@ -211,6 +212,12 @@ private:
                 if (s >= 4000) world.keyIdle = static_cast<double>(s - 4000) * static_cast<double>(dt);
                 if (s == 4000) world.userActive = true;
                 if (s >= 12000 && s < 12100) world.mustStayHome = true;
+                // 机械飞爪：拎起来晃一会儿松开掉下去；再拎一次拎出屏幕（算串门去了），过一阵从左边回来
+                if (s >= 6000 && s < 6150) director_.hang(Pt{1000 + static_cast<float>(s - 6000), 700});
+                if (s == 6150) director_.dropFromClaw();
+                if (s >= 9500 && s < 9600) director_.hang(Pt{500, 800 + static_cast<float>(s - 9500) * 3});
+                if (s == 9600) director_.carriedAway(RoamEdge::left);
+                if (s >= 9600 && s < 10500) world.visitExit = RoamEdge::left;
                 break;
             case 2:
                 // 光标逗猫：慢慢晃，偶尔甩一下，偶尔离开屏幕

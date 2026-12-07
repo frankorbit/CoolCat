@@ -3,6 +3,8 @@
 //   · Network / Link：VisitNetwork / VisitLink（VisitNetwork.hpp：回调只从 pump() 里出来，App 每一圈主循环调一次）
 //   · Bubble / NoteOverlay / UrgentOverlay / RoamWin / Decor：VisitBubbleWindow / VisitNoteOverlay / VisitUrgentOverlay /
 //     VisitorRoamWindow / VisitorDecor（各自文件开头有用法）
+//   · ClawWin：这里的 ClawWindow（机械飞爪，点击穿透的分层窗口）
+//   · ArenaWin：ArenaWindow.hpp（八角笼，点击穿透的分层窗口）
 //   · FightCloud：这里的 FightCloudWindow（Swift 的 FightCloudWindow + FightOverlayView：点击穿透的分层窗口，
 //     画对峙的闪电、扭打的烟尘、打完散开的尘团）
 //   · 图片：VisitLetterImage（WIC 编码 / 校验 / 解码）、VisitImageViewer（放大看、另存）
@@ -27,11 +29,13 @@
 #include "../core/FightBrawlArt.hpp"
 #include "../core/FightBrawlFX.hpp"
 #include "../core/FightBrawlParts.hpp"
+#include "../core/FightFlourish.hpp"
 #include "VisitBubbleWindow.hpp"
 #include "VisitLetterImage.hpp"
 #include "VisitNoteOverlay.hpp"
 #include "VisitUrgentOverlay.hpp"
 #include "VisitorRoamWindow.hpp"
+#include "ArenaWindow.hpp"
 #include "VisitCompanion.hpp"
 
 namespace coolcat {
@@ -144,18 +148,32 @@ public:
             stage.radius = radiusPt;
             stage.fighters = fighters_;
             switch (scene.kind) {
-                case FightCloudScene::Kind::tension:
-                    FightArt::drawTension(ctx, scene.time, local(scene.from), local(scene.target));
+                case FightCloudScene::Kind::tension: {
+                    const Pt from = local(scene.from), toward = local(scene.target);
+                    FightArt::drawTension(ctx, scene.time, from, toward);
+                    FightFlourish::drawVersus(ctx, scene.time,
+                                              Pt{(from.x + toward.x) / 2, (from.y + toward.y) / 2 - radiusPt * 0.5f},
+                                              radiusPt * 0.55f);
                     break;
-                case FightCloudScene::Kind::brawl:
+                }
+                case FightCloudScene::Kind::brawl: {
                     // 新的一架开打：换一套节奏
                     if (scene.time < lastBrawlTime_) brawl_ = newBrawl();
                     lastBrawlTime_ = scene.time;
+                    // 重击那一下整团一震
+                    const Pt shake = FightFlourish::shake(brawl_, scene.time, radiusPt);
+                    ctx.saveGState();
+                    ctx.translateBy(shake.x, shake.y);
                     FightArt::drawBrawl(ctx, brawl_, scene.time, stage);
+                    FightFlourish::drawBrawlExtras(ctx, brawl_, scene.time, stage.center, radiusPt);
+                    ctx.restoreGState();
                     break;
-                case FightCloudScene::Kind::settling:
+                }
+                case FightCloudScene::Kind::aftermath:
                     lastBrawlTime_ = std::numeric_limits<float>::max();
-                    FightArt::drawSettling(ctx, scene.progress, stage);
+                    if (scene.time < settleTime) FightArt::drawSettling(ctx, scene.time / settleTime, stage);
+                    FightFlourish::drawKnockout(ctx, scene.time, local(scene.target), local(scene.from),
+                                                radiusPt * 0.7f);
                     break;
             }
         });
@@ -164,6 +182,9 @@ public:
 
     void orderOut() { surface_->hide(); }
     bool isVisible() const { return surface_->isVisible(); }
+
+    /// 烟尘散开要多久
+    static constexpr float settleTime = 0.6f;
 
 private:
     static BrawlFX newBrawl() {
@@ -180,6 +201,58 @@ private:
     float lastBrawlTime_ = std::numeric_limits<float>::max();
 };
 
+// MARK: - Claw Window
+
+/// 机械飞爪（Swift 的 ClawWindow）：顶着小螺旋桨的机器人，肚子下面两根钢爪。点击穿透的分层窗口，
+/// 盖在猫的窗口上面（爪子要包住后颈）
+class ClawWindow {
+public:
+    ClawWindow() : surface_(std::make_unique<VisitLayeredSurface>(true)) { applyWindowLevelAndBehavior(); }
+
+    ClawWindow(const ClawWindow&) = delete;
+    ClawWindow& operator=(const ClawWindow&) = delete;
+
+    /// 和客人猫窗口同一套规则：「盖住全屏应用」开着时每帧重新提到最上层
+    void applyWindowLevelAndBehavior() { raiseEveryFrame_ = CatSettings::shared().fullScreenOverlay; }
+
+    /// 摆到这一帧：frame.tip 是爪尖（Mac 坐标、像素，y 朝上），unit = 侧身小猫画布单位对应的像素
+    void show(const ClawRig::Frame& frame, float unit, float time) {
+        const float scale = std::max(0.01f, unit);
+        // CGRect.integral
+        const float x0 = std::floor(frame.tip.x - ClawArt::tipX * scale);
+        const float y0 = std::floor(frame.tip.y - ClawArt::tipY * scale);
+        const float x1 = std::ceil(frame.tip.x + (ClawArt::canvasWidth - ClawArt::tipX) * scale);
+        const float y1 = std::ceil(frame.tip.y + (ClawArt::canvasHeight - ClawArt::tipY) * scale);
+        const Rect rect{x0, y0, x1 - x0, y1 - y0};
+        // 取整后爪尖在画布里的位置（y 朝上）
+        const Pt tip{(frame.tip.x - x0) / scale, (frame.tip.y - y0) / scale};
+        const float height = rect.height / scale;
+        ClawArt::State state;
+        state.open = frame.open;
+        state.sway = frame.sway;
+        state.time = time;
+        surface_->render(visit_win::toWindowsRect(rect), scale, [&](Canvas& ctx) {
+            // 视图 y 朝下；ClawArt 按 y 朝上画：上下翻一下，再把爪尖对准
+            ctx.translateBy(0, height);
+            ctx.scaleBy(1, -1);
+            ctx.translateBy(tip.x - ClawArt::tipX, tip.y - ClawArt::tipY);
+            ClawArt::draw(ctx, state);
+        });
+        if (!surface_->isVisible()) {
+            surface_->orderFront();
+        } else if (raiseEveryFrame_) {
+            surface_->raise();
+        }
+    }
+
+    void orderOut() { surface_->hide(); }
+    bool isVisible() const { return surface_->isVisible(); }
+
+private:
+    std::unique_ptr<VisitLayeredSurface> surface_;
+    bool raiseEveryFrame_ = true;
+};
+
 // MARK: - Platform
 
 struct WinVisitPlatform {
@@ -191,6 +264,8 @@ struct WinVisitPlatform {
     using RoamWin = VisitorRoamWindow;
     using Decor = VisitorDecor;
     using FightCloud = FightCloudWindow;
+    using ClawWin = ClawWindow;
+    using ArenaWin = ArenaWindow;
 
     static double mediaTime() { return coolcat::mediaTime(); }
 

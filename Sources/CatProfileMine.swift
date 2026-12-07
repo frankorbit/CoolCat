@@ -30,6 +30,8 @@ extension CatProfile {
                           coat: settings.coatTheme.rawValue, eye: settings.eyeTheme.rawValue, petID: pet?.id,
                           accessory: settings.accessory.rawValue,
                           petSpec: pet,
-                          injuries: injuriesOnCard)
+                          injuries: injuriesOnCard,
+                          power: MyCombatPower.shared.value,
+                          stamina: MyStamina.shared.value)
     }
 }

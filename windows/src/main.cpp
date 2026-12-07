@@ -169,6 +169,8 @@ struct AppState {
     std::unique_ptr<FocusCompanion> focus;
     /// 踢飞文件：图标是 GDI+ 位图，GdiplusShutdown 之前放掉
     std::unique_ptr<FileKickCompanion> fileKick;
+    /// 机械飞爪的暗号（按住 Ctrl+Shift 连按 5 下 O）
+    ClawUnlockGesture clawUnlock;
     /// 右键 /「发送到」送来的文件攒一小会儿再一起踢（queueKickFiles）
     std::vector<std::string> kickBatch;
     double kickBatchDue = 0;
@@ -1144,6 +1146,8 @@ void setupVisitDebugFlags(AppState& app) {
         return *std::next(it);
     };
     VisitCompanion* visits = app.visits.get();
+    // `--claw-demo`：启动 2 秒后放飞爪抓一只演示猫「阿橘」回来揍（不走网络）
+    if (has(L"--claw-demo")) scheduleVisitDebug(app, 2, [visits] { visits->demoClaw(); return true; });
     // `--visit-demo`：启动 2 秒后假装来了一只同事的猫（不走网络）
     if (has(L"--visit-demo")) scheduleVisitDebug(app, 2, [visits] { visits->demoVisitor(); return true; });
     // `--prank-demo feed,bully,leash,hit`：没有客人就来一只演示客人猫，每隔 6 秒对第一只客人猫做一件事
@@ -1234,6 +1238,13 @@ void setupVisits(AppState& app) {
         // 小猫藏起来了：每帧的循环停了，客人猫画不出来
         if (!app.isVisible) return VisitBusyReason::hidden;
         return app.physics->isInMeeting() ? std::optional<VisitBusyReason>(VisitBusyReason::meeting) : std::nullopt;
+    };
+    // 飞爪来抓自家猫：手头有正事（agent 等你、番茄钟、踢文件、在喂鱼）时抓不走
+    visits.snatchBlocker = [&app]() -> std::optional<VisitBusyReason> {
+        const bool focusing = app.focus && app.focus->timer().phase() == FocusTimer::Phase::focusing;
+        const bool kicking = app.fileKick && app.fileKick->isBusy();
+        if (app.physics->agentNeedsYou() || kicking || focusing || app.physics->feedAge) return VisitBusyReason::away;
+        return std::nullopt;
     };
     app.roamShell.connectVisits(visits);
     applyVisitSettings(app);
@@ -1644,6 +1655,51 @@ std::string clockText(Date date) {
 
 /// 菜单「🏠 串门」：开门 / 关门 / 不合群、去哪位同事家、给同事带话、叫小猫回来、逗在场的客人猫、小本本、最近带话、
 /// 名字（macOS 的 visitMenuItem）；串门的其余选项在「设置 → 互动」
+/// 暗号（按住 Ctrl+Shift 连按 5 下 O）：打开 / 藏起机械飞爪（macOS 的 checkClawUnlock）
+void checkClawUnlock(AppState& app, PhysicalKey key) {
+    std::unordered_set<PhysicalKey> held = InputEngine::shared().activeKeys();
+    held.insert(key);
+    if (!app.clawUnlock.keyDown(key, held, nowSeconds())) return;
+    CatSettings& settings = CatSettings::shared();
+    settings.setClawUnlocked(!settings.clawUnlocked);
+    app.physics->showVisitNotice(settings.clawUnlocked ? "🦾 机械飞爪已解锁：在「🏠 串门」里点同事就能抓"
+                                                       : "🦾 机械飞爪藏起来了");
+}
+
+/// 「🦾 机械飞爪」：把同事的猫抓过来揍一顿（对方版本旧就抓个分身）；没用暗号解锁时不出现
+void addClawItem(AppState& app, VisitMenuBuilder& builder, HMENU sub, const VisitCompanion::Peer& peer) {
+    if (!CatSettings::shared().clawUnlocked) return;
+    std::string title = peer.clawAware ? "　🦾 机械飞爪：把「" + peer.name + "」抓过来揍一顿"
+                                       : "　🦾 机械飞爪：抓「" + peer.name + "」的分身来揍（对方版本旧）";
+    const std::optional<std::string> blocker = app.visits->clawBlocker(peer);
+    if (blocker) {
+        title += "（" + *blocker + "）";
+        builder.add(sub, title, false);
+        return;
+    }
+    const VisitCompanion::Peer target = peer;
+    builder.add(sub, title, true, [&app, target] { app.visits->grab(target); });
+}
+
+/// 「🥊 下战书」：约对方进八角笼打一架（两边屏幕同时直播）；胜率、赢输涨跌写在标题里
+void addChallengeItem(AppState& app, VisitMenuBuilder& builder, HMENU sub, const VisitCompanion::Peer& peer) {
+    const int mine = MyCombatPower::shared().value();
+    const int theirs = peer.power.value_or(CombatPower::initial);
+    const double chance = app.visits->challengeOdds(peer);
+    const int odds = static_cast<int>(std::lround(chance * 100));
+    const std::string win = CombatPower::describe(CombatPower::delta(CombatPower::Bout::challenger, true, chance));
+    const std::string lose = CombatPower::describe(CombatPower::delta(CombatPower::Bout::challenger, false, chance));
+    if (const std::optional<std::string> blocker = app.visits->challengeBlocker(peer, coolcat::now())) {
+        builder.add(sub, "　🥊 向「" + peer.name + "」下战书（" + *blocker + "）", false);
+        return;
+    }
+    const std::string title = "　🥊 向「" + peer.name + "」下战书（⚔️ 你 " + std::to_string(mine) + " vs 它 " +
+                              std::to_string(theirs) + " · 胜率 " + std::to_string(odds) + "% · 赢 " + win +
+                              " / 输 " + lose + "）";
+    const VisitCompanion::Peer target = peer;
+    builder.add(sub, title, true, [&app, target] { app.visits->challenge(target); });
+}
+
 void appendVisitMenu(AppState& app, HMENU menu, VisitMenuBuilder& builder) {
     VisitCompanion& visits = *app.visits;
     const CatSettings& settings = CatSettings::shared();
@@ -1659,6 +1715,19 @@ void appendVisitMenu(AppState& app, HMENU menu, VisitMenuBuilder& builder) {
                         settings.visitDoorMode == door);
         }
         builder.separator(sub);
+        // 战斗力、体力：约架前心里有个数
+        const int stamina = MyStamina::shared().value();
+        builder.add(sub,
+                    "⚔️ 战斗力 " + std::to_string(MyCombatPower::shared().value()) + "/" +
+                        std::to_string(CombatPower::maximum) + " · ⚡ 体力 " + std::to_string(stamina) + "/" +
+                        std::to_string(Stamina::maximum) +
+                        (Stamina::isTired(stamina) ? "（累趴了，歇会儿或喂条小鱼干）" : ""),
+                    false);
+        if (visits.arenaBout) {
+            builder.add(sub, "🥊 正在八角笼里和「" + visits.arenaBout->match.opponent.displayName() + "」打…", false);
+        } else if (visits.arenaChallenge) {
+            builder.add(sub, "🥊 战书已送到「" + visits.arenaChallenge->peerName + "」，等它应战…", false);
+        }
         if (const std::optional<double> left = visits.leashedLeft()) {
             builder.add(sub, "🪢 小猫在同事家被拴住了，还有 " + VisitorLeash::countdown(*left), false);
         } else if (const auto knock = visits.knocking()) {
@@ -1683,6 +1752,10 @@ void appendVisitMenu(AppState& app, HMENU menu, VisitMenuBuilder& builder) {
                 if (!peer.canVisit()) {
                     builder.add(sub, std::string(icon(peer.door)) + " 「" + peer.name + "」" + peerStatus(peer.door),
                                 false);
+                    if (peer.door != VisitDoorMode::antisocial) {
+                        addClawItem(app, builder, sub, peer);
+                        addChallengeItem(app, builder, sub, peer);
+                    }
                     continue;
                 }
                 // 记仇 😾 / 吃过鱼 🐟×n：小猫自己挑去谁家时会照这个
@@ -1696,6 +1769,8 @@ void appendVisitMenu(AppState& app, HMENU menu, VisitMenuBuilder& builder) {
                 } else {
                     builder.add(sub, "　💌 「" + peer.name + "」的版本太旧，收不了带话", false);
                 }
+                addClawItem(app, builder, sub, peer);
+                addChallengeItem(app, builder, sub, peer);
             }
         }
     }
@@ -2676,6 +2751,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     // Raw Input 在 UI 线程上处理，回调就在 UI 线程上
     app.input->onKeyDown = [&](PhysicalKey k) {
         app.physics->triggerKeyDown(k);
+        checkClawUnlock(app, k);
         // 踢之前按 Esc：不踢了，文件放回原处
         if (k == PhysicalKey::escape && app.fileKick) app.fileKick->cancel();
         // 只认在终端 / IDE 里、且没按修饰键的按键：在微信里按回车、Ctrl+1 切标签、Win+Shift+S 截图都不算回应 Claude

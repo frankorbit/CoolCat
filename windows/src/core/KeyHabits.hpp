@@ -134,4 +134,43 @@ public:
     }
 };
 
+/// 机械飞爪的暗号（Sources/KeyHabits.swift 的 ClawUnlockGesture）：按住 ⌘⇧ 连按 5 下 O，每两下间隔不超过 1 秒。
+/// Windows（windowsShortcuts()）上 ⌘ 换成 Ctrl：Win+Shift 的组合多被系统占着。
+/// 中途按了别的键、松开修饰键再按、多按了别的修饰键，都从头数；修饰键本身按下不打断
+struct ClawUnlockGesture {
+    static constexpr int presses = 5;
+    /// 两下 O 之间最长隔多久
+    static constexpr double maxGap = 1.0;
+
+    /// `held` 为按下这个键时仍按住的所有键（含它自己）。凑满 5 下返回 true（并清零，再来 5 下又是一次）
+    bool keyDown(PhysicalKey key, const std::unordered_set<PhysicalKey>& held, double now) {
+        const auto has = [&](PhysicalKey k) { return held.count(k) > 0; };
+        const bool cmd = has(PhysicalKey::leftCommand) || has(PhysicalKey::rightCommand);
+        const bool ctrl = has(PhysicalKey::leftControl) || has(PhysicalKey::rightControl);
+        const bool option = has(PhysicalKey::leftOption) || has(PhysicalKey::rightOption);
+        const bool shift = has(PhysicalKey::leftShift) || has(PhysicalKey::rightShift);
+        const bool windows = KeyHabitDetector::windowsShortcuts();
+        const bool command = windows ? ctrl : cmd;
+        const bool extra = option || (windows ? cmd : ctrl);
+        const bool isModifier = key == PhysicalKey::leftShift || key == PhysicalKey::rightShift
+            || (windows ? (key == PhysicalKey::leftControl || key == PhysicalKey::rightControl)
+                        : (key == PhysicalKey::leftCommand || key == PhysicalKey::rightCommand));
+        if (isModifier) return false;
+        if (key != PhysicalKey::o || !command || !shift || extra) {
+            count = 0;
+            return false;
+        }
+        count = now - lastPress <= maxGap ? count + 1 : 1;
+        lastPress = now;
+        if (count < presses) return false;
+        count = 0;
+        lastPress = -std::numeric_limits<double>::infinity();
+        return true;
+    }
+
+private:
+    int count = 0;
+    double lastPress = -std::numeric_limits<double>::infinity();
+};
+
 }  // namespace coolcat

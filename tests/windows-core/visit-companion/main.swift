@@ -23,6 +23,7 @@ func tripStateName(_ state: VisitCompanion.TripState) -> String {
     case .knocking: return "knocking"
     case .going: return "going"
     case .away: return "away"
+    case .snatched: return "snatched"
     }
 }
 
@@ -525,11 +526,181 @@ func run() {
     state(c, "off")
 }
 
+// MARK: - 机械飞爪
+
+let clawScene = ClawScene(unit: 1, top: 900, launchSpot: CGPoint(x: 300, y: 400), dropSpot: CGPoint(x: 700, y: 300),
+                          time: 0)
+var snatchBlockNow: VisitBusyReason?
+
+func preyText(_ p: CatProfile?) -> String {
+    guard let p else { return "nil" }
+    return "\(p.displayName)/\(p.breed)/\(opt(p.petID))/\(p.coat)/\(p.injuries == nil ? "-" : "hurt")"
+}
+
+func clawState(_ k: VisitCompanion, _ tag: String) {
+    line("== " + tag)
+    if let p = k.clawGrab {
+        line("claw stage=\(p.stage) peer=\(p.peerName) prey=\(preyText(p.prey))"
+             + " standIn=\(p.standIn.map { "\($0)" } ?? "nil") v=\(p.version) missed=\(flag(p.missed))"
+             + " reason=\(opt(p.missReason)) escaped=\(flag(p.escaped)) hasVisitor=\(flag(p.visitorID != nil))")
+    } else {
+        line("claw none")
+    }
+    line("rig=\(k.clawRig.map { "\($0.mission)" } ?? "nil") link=\(k.clawLink?.label ?? "nil")"
+         + " incoming=\(k.incoming.count) visitors=\(k.visitors.count) fightRequest=\(flag(k.fightRequest != nil))"
+         + " fight=\(flag(k.fight != nil))")
+    for v in k.visitors {
+        line("visitor \(preyText(v.profile)) clawed=\(flag(v.clawed)) carried=\(flag(v.roam.isCarried))"
+             + " leaving=\(flag(v.leaving)) v=\(v.version) link=\(flag(v.link != nil))"
+             + " pos=\(f1(v.roam.pos.x)),\(f1(v.roam.pos.y))")
+    }
+    if let trip = k.trip {
+        line("trip \(tripStateName(trip.state)) host=\(trip.hostName) grabbed=\(flag(trip.grabbed))"
+             + " exit=\(flag(k.exitEdge != nil))")
+    } else {
+        line("trip none")
+    }
+}
+
+/// 每 0.1 秒推一帧飞爪
+func clawFrames(_ k: VisitCompanion, _ seconds: Double) {
+    for _ in 0..<Int((seconds / 0.1).rounded()) {
+        fakeNow += 0.1
+        k.stepClaw(now: fakeNow, scene: clawScene)
+    }
+    line("-- t=" + f1(fakeNow))
+}
+
+func runClaw() {
+    let settings = CatSettings.shared
+    settings.visits = true
+    settings.visitDoorMode = .open
+    let k = VisitCompanion()
+    k.onNotice = { line("notice " + $0) }
+    k.onTripNote = { line("tripnote " + $0) }
+    k.busyReason = { busyNow }
+    k.snatchBlocker = { snatchBlockNow }
+    k.setEnabled(true, name: "小黑", door: .open)
+    let endpoint = NWEndpointStub.endpoint
+    k.network.peers = [
+        VisitNetwork.Peer(id: "E5", name: "飞爪猫", endpoint: endpoint, version: 7, door: .open, clawAware: true),
+        VisitNetwork.Peer(id: "F6", name: "老古董", endpoint: endpoint, version: 7, door: .open),
+        VisitNetwork.Peer(id: "G7", name: "挤猫", endpoint: endpoint, version: 6, door: .open),
+        VisitNetwork.Peer(id: "H8", name: "不合群", endpoint: endpoint, version: 7, door: .antisocial, clawAware: true)
+    ]
+    let real = k.network.peers[0]
+    let old = k.network.peers[1]
+    let known = k.network.peers[2]
+
+    line("# K1 grab the real cat")
+    line("blocker=" + opt(k.clawBlocker(for: k.network.peers[3])) + " " + opt(k.clawBlocker(for: real)))
+    k.grab(real)
+    let realLink = k.clawLink
+    line("blocker=" + opt(k.clawBlocker(for: old)) + " visit=" + flag(k.visit(old)))
+    clawState(k, "launching")
+    clawFrames(k, 1.6)
+    clawState(k, "fishing")
+    k.clawLink?.deliver(.grabbed(profile: guestProfile("飞爪猫"), version: 7))
+    clawFrames(k, 0.6)
+    clawState(k, "caught, still fishing")
+    clawFrames(k, 0.7)
+    clawState(k, "delivering")
+    clawFrames(k, 1.2)
+    clawState(k, "released")
+    clawFrames(k, 1.0)
+    clawState(k, "delivered")
+    line("# K2 caught cat's link drops")
+    realLink?.remoteClose()
+    clawState(k, "link dropped")
+    k.sendEveryoneHome()
+    flushLinks()
+
+    line("# K3 old version stand-in")
+    k.grab(old)
+    clawFrames(k, 1.6)
+    clawState(k, "fishing")
+    clawFrames(k, 1.3)
+    clawState(k, "delivering")
+    clawFrames(k, 2.3)
+    clawState(k, "delivered")
+    k.sendEveryoneHome()
+    flushLinks()
+
+    line("# K4 stand-in from lookbook")
+    k.grab(known)
+    clawFrames(k, 2.9)
+    clawState(k, "delivering")
+    k.cancelClaw()
+    clawState(k, "cancelled")
+    k.sendEveryoneHome()
+    flushLinks()
+
+    line("# K5 busy reply")
+    k.grab(real)
+    clawFrames(k, 1.6)
+    k.clawLink?.deliver(.busy(reason: "meeting"))
+    clawState(k, "busy")
+    clawFrames(k, 0.1)
+    clawState(k, "missing")
+    clawFrames(k, 2.4)
+    clawState(k, "missed")
+
+    line("# K6 escaped")
+    k.grab(real)
+    clawFrames(k, 1.6)
+    k.clawLink?.remoteClose()
+    clawFrames(k, 0.1)
+    clawState(k, "escaped")
+    clawFrames(k, 2.4)
+
+    line("# K7 no answer")
+    k.grab(real)
+    clawFrames(k, 11)
+    clawState(k, "no answer")
+    clawFrames(k, 2.4)
+    flushLinks()
+
+    line("# K8 being grabbed")
+    let inA = incoming(k, "inA")
+    inA.deliver(.grab(profile: guestProfile("抓猫人"), from: "Z9"))
+    clawState(k, "snatched")
+    line("visit=" + flag(k.visit(old)))
+    let inB = incoming(k, "inB")
+    inB.deliver(.grab(profile: guestProfile("又一个"), from: "Y8"))
+    flushLinks()
+    k.snatchLifted(edge: .left)
+    clawState(k, "lifted")
+    inA.deliver(.fought(won: false, injuries: nil))
+    inA.deliver(.bye(reply: nil))
+    clawState(k, "home")
+
+    line("# K9 refusals and timeout")
+    busyNow = .meeting
+    incoming(k, "inC").deliver(.grab(profile: guestProfile("开会时"), from: nil))
+    busyNow = nil
+    snatchBlockNow = .away
+    incoming(k, "inD").deliver(.grab(profile: guestProfile("忙的时候"), from: nil))
+    snatchBlockNow = nil
+    flushLinks()
+    let inE = incoming(k, "inE")
+    inE.deliver(.grab(profile: guestProfile("拎一半"), from: "X7"))
+    advance(5)
+    k.tick(now: fakeNow)
+    clawState(k, "waiting")
+    advance(4)
+    k.tick(now: fakeNow)
+    flushLinks()
+    clawState(k, "gave up")
+    k.setEnabled(false, name: "小黑", door: .open)
+    flushLinks()
+}
+
 /// Peer 要一个 NWEndpoint（假网络不连）
 enum NWEndpointStub {
     static let endpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: 1)
 }
 
 run()
+runClaw()
 // 测试改了偏好设置（门的模式、名字……）：跑完清掉这个测试程序自己的偏好域
 UserDefaults.standard.removePersistentDomain(forName: ProcessInfo.processInfo.processName)

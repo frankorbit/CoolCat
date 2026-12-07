@@ -35,6 +35,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <functional>
@@ -1185,6 +1186,12 @@ public:
         int version = 1;
         /// 对方的门：开着直接去；关门要先敲门（对方够新才等得了敲门）；不合群不能去
         VisitDoorMode door = VisitDoorMode::open;
+        /// 登记里写着 claw=1：认得机械飞爪，抓的是本尊；没写的（旧版本）只能抓个分身
+        bool clawAware = false;
+        /// 登记里写着 arena=1：认得约架（八角笼）
+        bool arenaAware = false;
+        /// 登记里写着的战斗力（pw=；旧版本没写）
+        std::optional<int> power;
 
         bool canKnock() const { return door == VisitDoorMode::closed && version >= VisitService::knockSince; }
         bool canVisit() const { return door == VisitDoorMode::open || canKnock(); }
@@ -1193,10 +1200,14 @@ public:
         bool acceptsLetters() const { return version >= VisitService::lettersSince; }
         /// 带话能附图
         bool acceptsLetterImages() const { return version >= VisitService::letterImagesSince; }
+        /// 接得了战书：只认登记里的 arena=1。
+        /// 协议版本号可能和别的分支撞上，所以不看版本号
+        bool acceptsChallenges() const { return arenaAware; }
 
         friend bool operator==(const Peer& a, const Peer& b) {
             return a.id == b.id && a.name == b.name && a.endpoint == b.endpoint && a.version == b.version &&
-                   a.door == b.door;
+                   a.door == b.door && a.clawAware == b.clawAware && a.arenaAware == b.arenaAware &&
+                   a.power == b.power;
         }
         friend bool operator!=(const Peer& a, const Peer& b) { return !(a == b); }
     };
@@ -1287,6 +1298,13 @@ public:
             for (const double delay : VisitService::reannounceDelays) reannounceAt_.push_back(now + delay);
         }
         maintainRegistration(now);
+    }
+
+    /// 战斗力变了：重新登记一下（同事菜单里显示的战斗力、胜率跟着变）
+    void refreshAdvertisement() {
+        if (!listening_) return;
+        reregisterRequested_ = true;
+        maintainRegistration(visitnet::clockNow());
     }
 
     /// 连到一位同事（去串门）
@@ -1562,6 +1580,9 @@ private:
             {VisitService::closedKey, isShut(advertisedDoor_) ? "1" : "0"},
             {VisitService::antisocialKey, advertisedDoor_ == VisitDoorMode::antisocial ? "1" : "0"},
             {VisitService::revisionKey, std::to_string(static_cast<long long>(coolcat::now() * 1000))},
+            {VisitService::clawKey, "1"},
+            {VisitService::arenaKey, "1"},
+            {VisitService::powerKey, std::to_string(MyCombatPower::shared().value())},
         };
         for (const auto& entry : entries) {
             op->keys.push_back(visitnet::widen(entry.first));
@@ -1881,6 +1902,16 @@ private:
             peer.endpoint.addresses = service.addresses;
             peer.version = version;
             peer.door = door;
+            peer.clawAware = txtValue(service, VisitService::clawKey) == std::optional<std::string>("1");
+            peer.arenaAware = txtValue(service, VisitService::arenaKey) == std::optional<std::string>("1");
+            if (auto raw = txtValue(service, VisitService::powerKey)) {
+                char* end = nullptr;
+                const long parsed = std::strtol(raw->c_str(), &end, 10);
+                if (end && *end == '\0' && !raw->empty()) {
+                    peer.power = static_cast<int>(std::clamp(parsed, static_cast<long>(CombatPower::minimum),
+                                                             static_cast<long>(CombatPower::maximum)));
+                }
+            }
             found.push_back(std::move(peer));
         }
         std::stable_sort(found.begin(), found.end(), [](const Peer& a, const Peer& b) { return a.name < b.name; });

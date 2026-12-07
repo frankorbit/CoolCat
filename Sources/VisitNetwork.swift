@@ -100,6 +100,12 @@ final class VisitNetwork {
         var version: Int = 1
         /// 对方的门：开着直接去；关门要先敲门（对方够新才等得了敲门）；不合群不能去
         var door: VisitDoorMode = .open
+        /// 登记里写着 claw=1：认得机械飞爪，抓的是本尊；没写的（旧版本）只能抓个分身
+        var clawAware = false
+        /// 登记里写着 arena=1：认得约架（八角笼）
+        var arenaAware = false
+        /// 登记里写着的战斗力（pw=；旧版本没写，nil）
+        var power: Int?
 
         var canKnock: Bool { door == .closed && version >= VisitService.knockSince }
         var canVisit: Bool { door == .open || canKnock }
@@ -108,6 +114,9 @@ final class VisitNetwork {
         var acceptsLetters: Bool { version >= VisitService.lettersSince }
         /// 带话能附图
         var acceptsLetterImages: Bool { version >= VisitService.letterImagesSince }
+        /// 接得了战书：只认登记里的 arena=1。
+        /// 协议版本号可能和别的分支撞上，所以不看版本号
+        var acceptsChallenges: Bool { arenaAware }
     }
 
     /// 同事列表变了（主线程）
@@ -231,6 +240,12 @@ final class VisitNetwork {
         if doorChanged { scheduleReannounce() }
     }
 
+    /// 战斗力变了：重新登记一下（同事菜单里显示的战斗力、胜率跟着变）
+    func refreshAdvertisement() {
+        guard let listener else { return }
+        listener.service = makeService(name: advertisedName, door: advertisedDoor)
+    }
+
     /// 门变了：过几秒再各登记一遍（只是 rev 变了），每次都会重新组播通告，错过第一次的同事也能改过来
     private func scheduleReannounce() {
         cancelReannounce()
@@ -264,6 +279,9 @@ final class VisitNetwork {
         txt[VisitService.closedKey] = door.isShut ? "1" : "0"
         txt[VisitService.antisocialKey] = door == .antisocial ? "1" : "0"
         txt[VisitService.revisionKey] = String(Int64(Date().timeIntervalSince1970 * 1000))
+        txt[VisitService.clawKey] = "1"
+        txt[VisitService.arenaKey] = "1"
+        txt[VisitService.powerKey] = String(MyCombatPower.shared.value)
         return NWListener.Service(name: "CoolCat-\(myID)", type: VisitService.type, domain: nil, txtRecord: txt)
     }
 
@@ -288,7 +306,9 @@ final class VisitNetwork {
             let door: VisitDoorMode = txt[VisitService.antisocialKey] == "1" ? .antisocial
                 : (txt[VisitService.closedKey] == "1" ? .closed : .open)
             found.append(Peer(id: id, name: name.isEmpty ? "同事的猫" : name, endpoint: result.endpoint,
-                              version: version, door: door))
+                              version: version, door: door, clawAware: txt[VisitService.clawKey] == "1",
+                              arenaAware: txt[VisitService.arenaKey] == "1",
+                              power: txt[VisitService.powerKey].flatMap { Int($0) }.map(CombatPower.clamp)))
         }
         found.sort { $0.name < $1.name }
         guard found != peers else { return }

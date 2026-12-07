@@ -8,6 +8,7 @@
 #include <optional>
 #include <string>
 #include <vector>
+#include "../../../windows/src/core/BuiltInPets.hpp"
 #include "../../../windows/src/win/VisitCompanion.hpp"
 
 using namespace coolcat;
@@ -48,6 +49,14 @@ std::string describe(const VisitMessage& m) {
             return "fought won=" + flag(m.won) + " injuries=" + list;
         }
         case VisitMessage::Kind::bye: return "bye reply=" + opt(m.reply);
+        case VisitMessage::Kind::grab: return "grab from=" + opt(m.from);
+        case VisitMessage::Kind::grabbed:
+            return "grabbed name=" + m.profile.displayName() + " v=" + (m.version ? std::to_string(*m.version) : "nil");
+        case VisitMessage::Kind::challenge:
+            return "challenge name=" + m.profile.displayName() + " from=" + opt(m.from);
+        case VisitMessage::Kind::duel:
+            return "duel name=" + m.profile.displayName() + " seed=" + std::to_string(m.seed) +
+                   " challengerWins=" + flag(m.challengerWins);
     }
     return "?";
 }
@@ -121,6 +130,11 @@ struct FakeNetwork {
         std::string name;
         int version = 1;
         VisitDoorMode door = VisitDoorMode::open;
+        bool clawAware = false;
+        bool arenaAware = false;
+        std::optional<int> power = std::nullopt;
+        int64_t cloudUserID = 0;
+        bool acceptsChallenges() const { return arenaAware; }
         bool canKnock() const { return door == VisitDoorMode::closed && version >= VisitService::knockSince; }
         bool canVisit() const { return door == VisitDoorMode::open || canKnock(); }
         bool acceptsLetters() const { return version >= VisitService::lettersSince; }
@@ -132,11 +146,14 @@ struct FakeNetwork {
     std::vector<Peer> peerList;
     std::optional<std::string> problemText;
     int connections = 0;
+    /// 和 Swift 桩的 myID 一样
+    std::string myID = "TEST";
 
     const std::vector<Peer>& peers() const { return peerList; }
     const std::optional<std::string>& problem() const { return problemText; }
     void start(const std::string& name, VisitDoorMode door) { line("net start " + name + " " + rawValue(door)); }
     void stop() { line("net stop"); }
+    void refreshAdvertisement() { line("net refresh"); }
     std::shared_ptr<FakeLink> connect(const Peer& peer) {
         auto link = std::make_shared<FakeLink>("to" + std::to_string(++connections) + "-" + peer.name);
         allLinks.push_back(link);
@@ -208,6 +225,21 @@ struct FakeRoamWin {
     void applyWindowLevelAndBehavior() {}
 };
 
+struct FakeClawWin {
+    bool visible = false;
+    void show(const ClawRig::Frame&, float, float) { visible = true; }
+    void orderOut() { visible = false; }
+    bool isVisible() const { return visible; }
+    void applyWindowLevelAndBehavior() {}
+};
+
+struct FakeArenaWin {
+    bool visible = false;
+    void show(const ArenaMatch&, double, const Rect&, float, bool onScreen) { visible = onScreen; }
+    void orderOut() { visible = false; }
+    Pt myFeetOnScreen(const ArenaMatch&, double) const { return {}; }
+};
+
 struct FakeFightCloud {
     void setFighters(std::pair<FightArt::Fighter, FightArt::Fighter>) {}
     void render(const FightCloudScene&, Pt, float) {}
@@ -223,6 +255,8 @@ struct TestPlatform {
     using RoamWin = FakeRoamWin;
     using Decor = FakeDecor;
     using FightCloud = FakeFightCloud;
+    using ClawWin = FakeClawWin;
+    using ArenaWin = FakeArenaWin;
     static double mediaTime() { return fakeNow; }
     static std::optional<std::string> encodeLetterImage(const CanvasImage&) { return std::nullopt; }
     static std::optional<std::vector<uint8_t>> validatedLetterImage(const std::string&) { return std::nullopt; }
@@ -250,6 +284,7 @@ std::string tripStateName(Companion::TripState state) {
         case Companion::TripState::knocking: return "knocking";
         case Companion::TripState::going: return "going";
         case Companion::TripState::away: return "away";
+        case Companion::TripState::snatched: return "snatched";
     }
     return "?";
 }
@@ -414,7 +449,217 @@ const FakeRoamWin* windowOf(Companion& c, size_t index) { return c.visitors[inde
 
 }  // namespace
 
+// MARK: - 机械飞爪
+
+ClawScene makeClawScene() {
+    ClawScene scene;
+    scene.unit = 1;
+    scene.top = 900;
+    scene.launchSpot = Pt{300, 400};
+    scene.dropSpot = Pt{700, 300};
+    scene.time = 0;
+    return scene;
+}
+const ClawScene clawScene = makeClawScene();
+std::optional<VisitBusyReason> snatchBlockNow;
+
+std::string preyText(const std::optional<CatProfile>& p) {
+    if (!p) return "nil";
+    return p->displayName() + "/" + p->breed + "/" + opt(p->petID) + "/" + p->coat + "/" + (p->injuries ? "hurt" : "-");
+}
+
+std::string stageName(ClawGrabPlan::Stage stage) {
+    switch (stage) {
+        case ClawGrabPlan::Stage::launching: return "launching";
+        case ClawGrabPlan::Stage::fishing: return "fishing";
+        case ClawGrabPlan::Stage::delivering: return "delivering";
+        case ClawGrabPlan::Stage::missing: return "missing";
+    }
+    return "?";
+}
+
+std::string standInName(ClawGrabPlan::StandIn standIn) {
+    switch (standIn) {
+        case ClawGrabPlan::StandIn::oldVersion: return "oldVersion";
+        case ClawGrabPlan::StandIn::unreachable: return "unreachable";
+        case ClawGrabPlan::StandIn::demo: return "demo";
+    }
+    return "?";
+}
+
+std::string missionName(ClawRig::Mission mission) {
+    switch (mission) {
+        case ClawRig::Mission::snatch: return "snatch";
+        case ClawRig::Mission::launch: return "launch";
+        case ClawRig::Mission::deliver: return "deliver";
+        case ClawRig::Mission::miss: return "miss";
+    }
+    return "?";
+}
+
+void clawState(Companion& k, const std::string& tag) {
+    line("== " + tag);
+    if (k.clawGrab) {
+        const ClawGrabPlan& p = *k.clawGrab;
+        line("claw stage=" + stageName(p.stage) + " peer=" + p.peerName + " prey=" + preyText(p.prey) +
+             " standIn=" + (p.standIn ? standInName(*p.standIn) : "nil") + " v=" + std::to_string(p.version) +
+             " missed=" + flag(p.missed) + " reason=" + opt(p.missReason) + " escaped=" + flag(p.escaped) +
+             " hasVisitor=" + flag(p.visitorID.has_value()));
+    } else {
+        line("claw none");
+    }
+    line("rig=" + (k.clawRig ? missionName(k.clawRig->mission) : "nil") +
+         " link=" + (k.clawLink ? k.clawLink->label : "nil") + " incoming=" + std::to_string(k.incoming.size()) +
+         " visitors=" + std::to_string(k.visitors.size()) + " fightRequest=" + flag(k.fightRequest.has_value()) +
+         " fight=" + flag(k.fight.has_value()));
+    for (const auto& v : k.visitors) {
+        line("visitor " + preyText(v.profile) + " clawed=" + flag(v.clawed) + " carried=" + flag(v.roam.isCarried()) +
+             " leaving=" + flag(v.leaving) + " v=" + std::to_string(v.version) + " link=" + flag(v.link != nullptr) +
+             " pos=" + f1(v.roam.pos.x) + "," + f1(v.roam.pos.y));
+    }
+    if (k.trip()) {
+        const auto& trip = *k.trip();
+        line("trip " + tripStateName(trip.state) + " host=" + trip.hostName + " grabbed=" + flag(trip.grabbed) +
+             " exit=" + flag(k.exitEdge().has_value()));
+    } else {
+        line("trip none");
+    }
+}
+
+/// 每 0.1 秒推一帧飞爪
+void clawFrames(Companion& k, double seconds) {
+    const int steps = static_cast<int>(std::lround(seconds / 0.1));
+    for (int i = 0; i < steps; ++i) {
+        fakeNow += 0.1;
+        k.stepClaw(fakeNow, clawScene);
+    }
+    line("-- t=" + f1(fakeNow));
+}
+
+void runClaw() {
+    CatSettings& settings = CatSettings::shared();
+    settings.setVisits(true);
+    settings.setVisitDoorMode(VisitDoorMode::open);
+    Companion k;
+    k.onNotice = [](const std::string& text) { line("notice " + text); };
+    k.onTripNote = [](const std::string& text) { line("tripnote " + text); };
+    k.busyReason = [] { return busyNow; };
+    k.snatchBlocker = [] { return snatchBlockNow; };
+    k.setEnabled(true, "小黑", VisitDoorMode::open);
+    k.network.peerList = {Peer{"E5", "飞爪猫", 7, VisitDoorMode::open, true},
+                          Peer{"F6", "老古董", 7, VisitDoorMode::open, false},
+                          Peer{"G7", "挤猫", 6, VisitDoorMode::open, false},
+                          Peer{"H8", "不合群", 7, VisitDoorMode::antisocial, true}};
+    const Peer real = k.network.peerList[0];
+    const Peer old = k.network.peerList[1];
+    const Peer known = k.network.peerList[2];
+
+    line("# K1 grab the real cat");
+    line("blocker=" + opt(k.clawBlocker(k.network.peerList[3])) + " " + opt(k.clawBlocker(real)));
+    k.grab(real);
+    const auto realLink = k.clawLink;
+    line("blocker=" + opt(k.clawBlocker(old)) + " visit=" + flag(k.visit(old)));
+    clawState(k, "launching");
+    clawFrames(k, 1.6);
+    clawState(k, "fishing");
+    if (k.clawLink) k.clawLink->deliver(VisitMessage::grabbed(guestProfile("飞爪猫"), 7));
+    clawFrames(k, 0.6);
+    clawState(k, "caught, still fishing");
+    clawFrames(k, 0.7);
+    clawState(k, "delivering");
+    clawFrames(k, 1.2);
+    clawState(k, "released");
+    clawFrames(k, 1.0);
+    clawState(k, "delivered");
+    line("# K2 caught cat's link drops");
+    if (realLink) realLink->remoteClose();
+    clawState(k, "link dropped");
+    k.sendEveryoneHome();
+    flush();
+
+    line("# K3 old version stand-in");
+    k.grab(old);
+    clawFrames(k, 1.6);
+    clawState(k, "fishing");
+    clawFrames(k, 1.3);
+    clawState(k, "delivering");
+    clawFrames(k, 2.3);
+    clawState(k, "delivered");
+    k.sendEveryoneHome();
+    flush();
+
+    line("# K4 stand-in from lookbook");
+    k.grab(known);
+    clawFrames(k, 2.9);
+    clawState(k, "delivering");
+    k.cancelClaw();
+    clawState(k, "cancelled");
+    k.sendEveryoneHome();
+    flush();
+
+    line("# K5 busy reply");
+    k.grab(real);
+    clawFrames(k, 1.6);
+    if (k.clawLink) k.clawLink->deliver(VisitMessage::busy(std::string("meeting")));
+    clawState(k, "busy");
+    clawFrames(k, 0.1);
+    clawState(k, "missing");
+    clawFrames(k, 2.4);
+    clawState(k, "missed");
+
+    line("# K6 escaped");
+    k.grab(real);
+    clawFrames(k, 1.6);
+    if (k.clawLink) k.clawLink->remoteClose();
+    clawFrames(k, 0.1);
+    clawState(k, "escaped");
+    clawFrames(k, 2.4);
+
+    line("# K7 no answer");
+    k.grab(real);
+    clawFrames(k, 11);
+    clawState(k, "no answer");
+    clawFrames(k, 2.4);
+    flush();
+
+    line("# K8 being grabbed");
+    auto inA = incoming(k, "inA");
+    inA->deliver(VisitMessage::grab(guestProfile("抓猫人"), std::string("Z9")));
+    clawState(k, "snatched");
+    line("visit=" + flag(k.visit(old)));
+    auto inB = incoming(k, "inB");
+    inB->deliver(VisitMessage::grab(guestProfile("又一个"), std::string("Y8")));
+    flush();
+    k.snatchLifted(RoamEdge::left);
+    clawState(k, "lifted");
+    inA->deliver(VisitMessage::fought(false, std::nullopt));
+    inA->deliver(VisitMessage::bye(std::nullopt));
+    clawState(k, "home");
+
+    line("# K9 refusals and timeout");
+    busyNow = VisitBusyReason::meeting;
+    incoming(k, "inC")->deliver(VisitMessage::grab(guestProfile("开会时"), std::nullopt));
+    busyNow = std::nullopt;
+    snatchBlockNow = VisitBusyReason::away;
+    incoming(k, "inD")->deliver(VisitMessage::grab(guestProfile("忙的时候"), std::nullopt));
+    snatchBlockNow = std::nullopt;
+    flush();
+    auto inE = incoming(k, "inE");
+    inE->deliver(VisitMessage::grab(guestProfile("拎一半"), std::string("X7")));
+    advance(5);
+    k.tick(fakeNow);
+    clawState(k, "waiting");
+    advance(4);
+    k.tick(fakeNow);
+    flush();
+    clawState(k, "gave up");
+    k.setEnabled(false, "小黑", VisitDoorMode::open);
+    flush();
+}
+
 int main() {
+    // 内置猫和 Swift 那边一样（飞爪抓旧版本同事时按名字挑一只内置猫画分身）
+    PetLibrary::shared().setBuiltInTexts(builtInPetJSON());
     CatSettings& settings = CatSettings::shared();
     settings.setCatName("小黑");
     settings.setVisits(true);
@@ -784,5 +1029,6 @@ int main() {
     c.setEnabled(false, "小黑", VisitDoorMode::open);
     flush();
     state(c, "off");
+    runClaw();
     return 0;
 }

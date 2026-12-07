@@ -33,3 +33,4 @@ $CAT ctl pet save /tmp/<id>.json --target builtin
 
 - 构建 macOS App：`./build.sh`（自动将 `Resources/pets/*.json` 复制到 `CoolCat.app/Contents/Resources/pets/`）
 - 串门回归校验：`scripts/check-visit-spacing.sh`
+- 机械飞爪（飞爪动作、被拎着的漫游、分身图鉴、grab 协议）校验：`scripts/check-claw.sh [输出飞爪预览图的目录]`

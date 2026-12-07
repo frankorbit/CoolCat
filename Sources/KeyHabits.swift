@@ -83,3 +83,33 @@ struct KeyHabitDetector {
         return .recordBurstStarted
     }
 }
+
+/// 机械飞爪的暗号：按住 ⌘⇧ 连按 5 下 O（每两下间隔不超过 1 秒）。
+/// 中途按了别的键、松开修饰键再按、多按了 ⌥ / ⌃，都从头数；⌘⇧ 本身按下不打断
+struct ClawUnlockGesture {
+    static let presses = 5
+    /// 两下 O 之间最长隔多久
+    static let maxGap: CFTimeInterval = 1.0
+
+    private var count = 0
+    private var lastPress: CFTimeInterval = -.infinity
+
+    /// `held` 为按下这个键时仍按住的所有键（含它自己）。凑满 5 下返回 true（并清零，再来 5 下又是一次）
+    mutating func keyDown(_ key: PhysicalKey, held: Set<PhysicalKey>, now: CFTimeInterval) -> Bool {
+        let command = held.contains(.leftCommand) || held.contains(.rightCommand)
+        let shift = held.contains(.leftShift) || held.contains(.rightShift)
+        let extra = held.contains(.leftOption) || held.contains(.rightOption)
+            || held.contains(.leftControl) || held.contains(.rightControl)
+        if [.leftCommand, .rightCommand, .leftShift, .rightShift].contains(key) { return false }
+        guard key == .o, command, shift, !extra else {
+            count = 0
+            return false
+        }
+        count = now - lastPress <= Self.maxGap ? count + 1 : 1
+        lastPress = now
+        guard count >= Self.presses else { return false }
+        count = 0
+        lastPress = -.infinity
+        return true
+    }
+}

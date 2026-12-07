@@ -20,9 +20,13 @@ void VisitCompanionT<P>::updateFight(const RoamWorld& host, const VisitHostCat& 
         const int index = indexOf([&](const Visitor& v) { return v.id == id; });
         const std::string name = index >= 0 ? visitors[static_cast<size_t>(index)].profile.displayName() : "客人";
         postNotice("🥊 没打起来，「" + name + "」溜得太快了");
+        // 飞爪抓来的没打成：也放它回去
+        if (index >= 0 && visitors[static_cast<size_t>(index)].clawed) visitors[static_cast<size_t>(index)].leaving = true;
     }
     // 开会时（可能在共享屏幕）不打；自家猫得在这块屏幕上、站在地上
     if ((busyReason && busyReason().has_value()) || !home.cat) return;
+    // 在八角笼里打、或者战书还在路上：不再另外打一架
+    if (arenaBout || arenaChallenge) return;
     const VisitHostCatPosition cat = *home.cat;
     const float range = VisitFight::range * host.scale;
     const float minGap = VisitFight::minGap * host.scale;
@@ -33,6 +37,16 @@ void VisitCompanionT<P>::updateFight(const RoamWorld& host, const VisitHostCat& 
             continue;
         }
         const bool requested = fightRequest && fightRequest->id == visitor.id;
+        // 太累了（哪边都算）：凑在一起也打不起来；点了「打一架」的作罢，说一声（飞爪抓来的放它回去）
+        if (MyStamina::shared().isTired() || Stamina::isTired(Stamina::of(visitor.profile))) {
+            if (requested) {
+                fightRequest.reset();
+                postNotice(MyStamina::shared().isTired() ? tiredNotice()
+                                                         : "😮‍💨 「" + visitor.profile.displayName() + "」累趴了，打不动");
+                if (visitor.clawed) visitors[index].leaving = true;
+            }
+            continue;
+        }
         if (!requested) {
             // 没点「打一架」：两只一起玩的时候才可能打起来，每次来只掷一次
             if (!home.playmate || fightRolled.count(visitor.id)) continue;
@@ -59,7 +73,11 @@ void VisitCompanionT<P>::startFight(size_t index, Pt hostFeet, double now) {
     const Visitor& visitor = visitors[index];
     fightRequest.reset();
     fightRolled.insert(visitor.id);
-    const bool hostWins = forcedFightOutcome.value_or(randomBool());
+    // 胜率按两边战斗力算；飞爪抓来的：自家猫有主场优势
+    const double chance =
+        CombatPower::winChance(MyCombatPower::shared().value(), CombatPower::of(visitor.profile), visitor.clawed,
+                               MyStamina::shared().value(), Stamina::of(visitor.profile));
+    const bool hostWins = forcedFightOutcome.value_or(randomDouble(0, 1) < chance);
     VisitFight next;
     next.visitorID = visitor.id;
     next.start = now;
@@ -97,8 +115,8 @@ void VisitCompanionT<P>::advanceFight(const RoamWorld& host, double now) {
             settleFight(current, index);
             break;
         case VisitFight::Phase::over:
-            // 客人猫打输了：哭着跑回家；打赢了接着玩
-            if (current.hostWins) visitors[index].leaving = true;
+            // 客人猫打输了：哭着跑回家；打赢了接着玩。飞爪抓来的：打完不管输赢都放它回去
+            if (current.hostWins || visitors[index].clawed) visitors[index].leaving = true;
             endFight();
             break;
     }
@@ -110,12 +128,21 @@ void VisitCompanionT<P>::settleFight(const VisitFight& result, size_t index) {
     const std::string name = visitors[index].profile.displayName();
     const std::string hurt = FightInjuryDescribe(result.injuries);
     notebook.fought(result.hostWins, name);
+    // 真的同事的猫才算（演示猫、飞爪抓来的分身没有对手，不涨不跌也不累）；飞爪抓来的本尊是友谊赛：只累不涨跌
+    std::string power;
+    if (visitors[index].link) {
+        const CombatPower::Bout bout = visitors[index].clawed ? CombatPower::Bout::friendly : CombatPower::Bout::casual;
+        const PowerChange change = MyCombatPower::shared().record(bout, result.hostWins);
+        power = powerChange(change, MyStamina::shared().spend(bout, result.hostWins, now()));
+        // 登记里的战斗力跟着变（同事菜单里的胜率）
+        network.refreshAdvertisement();
+    }
     if (result.hostWins) {
         visitors[index].injuries.insert(result.injuries.begin(), result.injuries.end());
-        postNotice("🏆 你家猫打赢了！「" + name + "」" + hurt);
+        postNotice("🏆 你家猫打赢了！「" + name + "」" + hurt + power);
     } else {
         MyInjuries::shared().state.add(result.injuries, now());
-        postNotice("🤕 你家猫打输了：" + hurt);
+        postNotice("🤕 你家猫打输了：" + hurt + power);
     }
     if (visitors[index].version < VisitService::fightsSince) return;
     std::optional<std::vector<std::string>> injuries;
@@ -148,6 +175,7 @@ std::optional<VisitorLook> VisitCompanionT<P>::fightLook(const Visitor& visitor,
 /// 自家猫打架这一下画成什么样（nil = 没在打）：外壳照这个画，打着的时候漫游停下
 template <class P>
 std::optional<VisitorLook> VisitCompanionT<P>::hostFightLook(double now) const {
+    if (auto look = arenaHostLook()) return look;
     if (!fight) return std::nullopt;
     return VisitCompanionT::look(*fight, now, true);
 }
@@ -214,13 +242,16 @@ void VisitCompanionT<P>::updateFightOverlay(const VisitFight& current, float uni
         case VisitFight::Phase::brawl:
             fightCloud->render(FightCloudScene::brawl(elapsed - brawlStart), center, radius);
             break;
-        case VisitFight::Phase::aftermath:
-            if (elapsed - brawlEnd < 0.6f) {
-                fightCloud->render(FightCloudScene::settling((elapsed - brawlEnd) / 0.6f), center, radius);
-                break;
-            }
-            fightCloud->orderOut();
+        case VisitFight::Phase::aftermath: {
+            // 两只猫脑袋大概在哪：脚底往上、往前（烟尘散开、输的盖「K.O.!」、赢的撒彩纸）
+            const float lift = 72 * unit;
+            const Pt hostHead{current.hostFeet.x + current.hostFacing() * 24 * unit, current.hostFeet.y + lift};
+            const Pt guestHead{current.guestFeet.x + current.guestFacing() * 24 * unit, current.guestFeet.y + lift};
+            fightCloud->render(FightCloudScene::aftermath(elapsed - brawlEnd, current.hostWins ? hostHead : guestHead,
+                                                          current.hostWins ? guestHead : hostHead),
+                               center, radius);
             break;
+        }
         case VisitFight::Phase::over:
             fightCloud->orderOut();
             break;
@@ -236,6 +267,18 @@ void VisitCompanionT<P>::requestFight(const std::string& visitorID) {
     if (index < 0 || fight) return;
     if (isOut()) {
         postNotice("🥊 你家猫出门串门去了，没法打");
+        return;
+    }
+    if (arenaBout) {
+        postNotice("🥊 你家猫正在八角笼里打，顾不上");
+        return;
+    }
+    if (MyStamina::shared().isTired()) {
+        postNotice(tiredNotice());
+        return;
+    }
+    if (Stamina::isTired(Stamina::of(visitors[static_cast<size_t>(index)].profile))) {
+        postNotice("😮‍💨 「" + visitors[static_cast<size_t>(index)].profile.displayName() + "」累趴了，打不动");
         return;
     }
     fightRequest = FightRequest{visitorID, P::mediaTime()};
@@ -348,10 +391,17 @@ void VisitCompanionT<P>::guestFought(bool won, const std::vector<std::string>& r
     current.fightResult = won;
     setTrip(current);
     notebook.fought(won, std::nullopt);
+    // 被飞爪抓去打的：自家猫没得选，友谊赛不涨不跌、也不扣体力
+    std::string power;
+    if (!current.grabbed) {
+        power = powerChange(MyCombatPower::shared().record(CombatPower::Bout::casual, won),
+                            MyStamina::shared().spend(CombatPower::Bout::casual, won, now()));
+        network.refreshAdvertisement();
+    }
     if (won) {
         // 之前吃过亏、纸条正贴着：纸条上会写打赢了，不再冒一样的气泡
         if (!logTrip([](VisitTripLog& log) { log.recordFight(true, {}); })) {
-            postNotice("🏆 你家猫在「" + current.hostName + "」家打架打赢了！");
+            postNotice("🏆 你家猫在「" + current.hostName + "」家打架打赢了！" + power);
         }
         return;
     }
@@ -367,7 +417,21 @@ void VisitCompanionT<P>::guestFought(bool won, const std::vector<std::string>& r
     // 纸条上写着输了、伤在哪：不再冒一样的气泡
     if (logTrip([&](VisitTripLog& log) { log.recordFight(false, injuries); })) return;
     const std::string hurt = injuries.empty() ? "" : "，" + FightInjuryDescribe(injuries);
-    postNotice("🤕 你家猫在「" + current.hostName + "」家打架打输了" + hurt);
+    postNotice("🤕 你家猫在「" + current.hostName + "」家打架打输了" + hurt + power);
+}
+
+/// 自家猫太累了：告诉你怎么回体力
+template <class P>
+std::string VisitCompanionT<P>::tiredNotice() {
+    return "😮‍💨 你家猫累趴了（⚡ " + std::to_string(MyStamina::shared().value()) +
+           "），喂条小鱼干或者让它在座位上歇会儿";
+}
+
+/// 战斗力、体力变化写在提示末尾：「（⚔️ 23 → 24 · ⚡ 80 → 70）」
+template <class P>
+std::string VisitCompanionT<P>::powerChange(PowerChange change, PowerChange stamina) {
+    return "（⚔️ " + std::to_string(change.before) + " → " + std::to_string(change.after) + " · ⚡ " +
+           std::to_string(stamina.before) + " → " + std::to_string(stamina.after) + "）";
 }
 
 /// 打完架回家的提示

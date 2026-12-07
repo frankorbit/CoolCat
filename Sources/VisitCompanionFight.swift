@@ -16,9 +16,15 @@ extension VisitCompanion {
             fightRequest = nil
             let name = visitors.first { $0.id == request.id }?.profile.displayName ?? "客人"
             onNotice?("🥊 没打起来，「\(name)」溜得太快了")
+            // 飞爪抓来的没打成：也放它回去
+            if let index = visitors.firstIndex(where: { $0.id == request.id && $0.clawed }) {
+                visitors[index].leaving = true
+            }
         }
         // 开会时（可能在共享屏幕）不打；自家猫得在这块屏幕上、站在地上
         guard busyReason?() == nil, let cat = home.cat else { return }
+        // 在八角笼里打、或者战书还在路上：不再另外打一架
+        guard arenaBout == nil, arenaChallenge == nil else { return }
         let range = VisitFight.range * host.scale, minGap = VisitFight.minGap * host.scale
         for index in visitors.indices {
             let visitor = visitors[index]
@@ -27,6 +33,16 @@ extension VisitCompanion {
                 continue
             }
             let requested = fightRequest?.id == visitor.id
+            // 太累了（哪边都算）：凑在一起也打不起来；点了「打一架」的作罢，说一声（飞爪抓来的放它回去）
+            if MyStamina.shared.isTired || Stamina.isTired(Stamina.of(visitor.profile)) {
+                if requested {
+                    fightRequest = nil
+                    onNotice?(MyStamina.shared.isTired ? Self.tiredNotice
+                        : "😮‍💨 「\(visitor.profile.displayName)」累趴了，打不动")
+                    if visitor.clawed { visitors[index].leaving = true }
+                }
+                continue
+            }
             if !requested {
                 // 没点「打一架」：两只一起玩的时候才可能打起来，每次来只掷一次
                 guard home.playmate != nil, !fightRolled.contains(visitor.id) else { continue }
@@ -50,7 +66,11 @@ extension VisitCompanion {
         let visitor = visitors[index]
         fightRequest = nil
         fightRolled.insert(visitor.id)
-        let hostWins = forcedFightOutcome ?? Bool.random()
+        // 胜率按两边战斗力算；飞爪抓来的：自家猫有主场优势
+        let chance = CombatPower.winChance(mine: MyCombatPower.shared.value, theirs: CombatPower.of(visitor.profile),
+                                           homeEdge: visitor.clawed, myStamina: MyStamina.shared.value,
+                                           theirStamina: Stamina.of(visitor.profile))
+        let hostWins = forcedFightOutcome ?? (Double.random(in: 0..<1) < chance)
         fight = VisitFight(visitorID: visitor.id, start: now, hostWins: hostWins,
                            injuries: VisitFight.pickInjuries { Double.random(in: 0..<1) },
                            hostFeet: hostFeet, guestFeet: visitor.roam.pos)
@@ -78,7 +98,8 @@ extension VisitCompanion {
             settleFight(current, visitorIndex: index)
         case .over:
             // 客人猫打输了：哭着跑回家；打赢了接着玩
-            if current.hostWins { visitors[index].leaving = true }
+            // 飞爪抓来的：打完不管输赢都放它回去
+            if current.hostWins || visitors[index].clawed { visitors[index].leaving = true }
             endFight()
         }
     }
@@ -88,12 +109,19 @@ extension VisitCompanion {
         let name = visitors[index].profile.displayName
         let hurt = FightInjury.describe(fight.injuries)
         notebook.fought(won: fight.hostWins, guest: name)
+        // 真的同事的猫才算（演示猫、飞爪抓来的分身没有对手，不涨不跌也不累）；飞爪抓来的本尊是友谊赛：只累不涨跌
+        let bout: CombatPower.Bout = visitors[index].clawed ? .friendly : .casual
+        let power = visitors[index].link == nil ? "" : Self.powerChange(
+            MyCombatPower.shared.record(bout, won: fight.hostWins),
+            stamina: MyStamina.shared.spend(bout, won: fight.hostWins))
+        // 登记里的战斗力跟着变（同事菜单里的胜率）
+        if !power.isEmpty { network.refreshAdvertisement() }
         if fight.hostWins {
             visitors[index].injuries.formUnion(fight.injuries)
-            onNotice?("🏆 你家猫打赢了！「\(name)」\(hurt)")
+            onNotice?("🏆 你家猫打赢了！「\(name)」\(hurt)\(power)")
         } else {
             MyInjuries.shared.state.add(fight.injuries, at: Date())
-            onNotice?("🤕 你家猫打输了：\(hurt)")
+            onNotice?("🤕 你家猫打输了：\(hurt)\(power)")
         }
         guard visitors[index].version >= VisitService.fightsSince else { return }
         visitors[index].link?.send(.fought(won: !fight.hostWins,
@@ -117,7 +145,8 @@ extension VisitCompanion {
     }
 
     /// 自家猫打架这一下画成什么样（nil = 没在打）：AppDelegate 照这个画，打着的时候漫游停下
-    func hostFightLook(now: CFTimeInterval) -> VisitorLook? {
+    func hostFightLook(now: CFTimeInterval, facing: CGFloat = 1) -> VisitorLook? {
+        if let look = arenaHostLook(facing: facing) { return look }
         guard let fight else { return nil }
         return Self.look(in: fight, now: now, isHost: true)
     }
@@ -170,9 +199,15 @@ extension VisitCompanion {
                            around: center, radius: radius)
         case .brawl:
             overlay.render(.brawl(time: elapsed - brawlStart), around: center, radius: radius)
-        case .aftermath where elapsed - brawlEnd < 0.6:
-            overlay.render(.settling(progress: (elapsed - brawlEnd) / 0.6), around: center, radius: radius)
-        case .aftermath, .over:
+        case .aftermath:
+            // 两只猫脑袋大概在哪：脚底往上、往前
+            let lift = 72 * unit
+            let hostHead = CGPoint(x: fight.hostFeet.x + fight.hostFacing * 24 * unit, y: fight.hostFeet.y + lift)
+            let guestHead = CGPoint(x: fight.guestFeet.x + fight.guestFacing * 24 * unit, y: fight.guestFeet.y + lift)
+            overlay.render(.aftermath(time: elapsed - brawlEnd, winnerHead: fight.hostWins ? hostHead : guestHead,
+                                      loserHead: fight.hostWins ? guestHead : hostHead),
+                           around: center, radius: radius)
+        case .over:
             overlay.orderOut(nil)
         }
     }
@@ -184,6 +219,18 @@ extension VisitCompanion {
         guard let visitor = visitors.first(where: { $0.id == visitorID }), fight == nil else { return }
         guard !isOut else {
             onNotice?("🥊 你家猫出门串门去了，没法打")
+            return
+        }
+        guard arenaBout == nil else {
+            onNotice?("🥊 你家猫正在八角笼里打，顾不上")
+            return
+        }
+        guard !MyStamina.shared.isTired else {
+            onNotice?(Self.tiredNotice)
+            return
+        }
+        guard !Stamina.isTired(Stamina.of(visitor.profile)) else {
+            onNotice?("😮‍💨 「\(visitor.profile.displayName)」累趴了，打不动")
             return
         }
         fightRequest = (visitorID, CACurrentMediaTime())
@@ -264,10 +311,14 @@ extension VisitCompanion {
         current.fightResult = won
         trip = current
         notebook.fought(won: won, guest: nil)
+        // 被飞爪抓去打的：自家猫没得选，友谊赛不涨不跌、也不扣体力
+        let power = current.grabbed ? "" : Self.powerChange(MyCombatPower.shared.record(.casual, won: won),
+                                                            stamina: MyStamina.shared.spend(.casual, won: won))
+        if !current.grabbed { network.refreshAdvertisement() }
         if won {
             // 之前吃过亏、纸条正贴着：纸条上会写打赢了，不再冒一样的气泡
             if !logTrip({ $0.recordFight(won: true, injuries: []) }) {
-                onNotice?("🏆 你家猫在「\(current.hostName)」家打架打赢了！")
+                onNotice?("🏆 你家猫在「\(current.hostName)」家打架打赢了！\(power)")
             }
             return
         }
@@ -277,7 +328,17 @@ extension VisitCompanion {
         // 纸条上写着输了、伤在哪：不再冒一样的气泡
         if logTrip({ $0.recordFight(won: false, injuries: injuries) }) { return }
         let hurt = injuries.isEmpty ? "" : "，\(FightInjury.describe(injuries))"
-        onNotice?("🤕 你家猫在「\(current.hostName)」家打架打输了\(hurt)")
+        onNotice?("🤕 你家猫在「\(current.hostName)」家打架打输了\(hurt)\(power)")
+    }
+
+    /// 自家猫太累了：告诉你怎么回体力
+    static var tiredNotice: String {
+        "😮‍💨 你家猫累趴了（⚡ \(MyStamina.shared.value)），喂条小鱼干或者让它在座位上歇会儿"
+    }
+
+    /// 战斗力、体力变化写在提示末尾：「（⚔️ 23 → 24 · ⚡ 80 → 70）」
+    static func powerChange(_ change: (before: Int, after: Int), stamina: (before: Int, after: Int)) -> String {
+        "（⚔️ \(change.before) → \(change.after) · ⚡ \(stamina.before) → \(stamina.after)）"
     }
 
     /// 打完架回家的提示
@@ -297,8 +358,8 @@ final class FightCloudWindow: NSPanel {
         case tension(from: CGPoint, target: CGPoint, time: CGFloat)
         /// 扭打：烟尘动画演到第几秒
         case brawl(time: CGFloat)
-        /// 打完：烟尘散开到哪了（0...1）
-        case settling(progress: CGFloat)
+        /// 打完：分出胜负多久了；两只猫脑袋在哪（屏幕坐标）：烟尘散开、输的盖「K.O.!」、赢的撒彩纸
+        case aftermath(time: CGFloat, winnerHead: CGPoint, loserHead: CGPoint)
     }
 
     private let overlayView = FightOverlayView()
@@ -346,6 +407,8 @@ private final class FightOverlayView: NSView {
     /// 这一架的节奏（每次打都换一套）
     private var brawl = BrawlFX(seed: UInt64.random(in: 0...UInt64.max), duration: CGFloat(VisitFight.brawlTime))
     private var lastBrawlTime: CGFloat = .greatestFiniteMagnitude
+    /// 烟尘散开要多久
+    static let settleTime: CGFloat = 0.6
 
     override var isFlipped: Bool { true }
     override var isOpaque: Bool { false }
@@ -363,17 +426,28 @@ private final class FightOverlayView: NSView {
         let stage = FightArt.BrawlStage(center: center, radius: radius, fighters: fighters)
         switch scene {
         case let .tension(start, target, time):
-            FightArt.drawTension(time: time, from: local(start), to: local(target), in: ctx)
+            let from = local(start), toward = local(target)
+            FightArt.drawTension(time: time, from: from, to: toward, in: ctx)
+            let middle = CGPoint(x: (from.x + toward.x) / 2, y: (from.y + toward.y) / 2 - radius * 0.5)
+            FightFlourish.drawVersus(time: time, at: middle, size: radius * 0.55, in: ctx)
         case .brawl(let time):
             // 新的一架开打：换一套节奏
             if time < lastBrawlTime {
                 brawl = BrawlFX(seed: UInt64.random(in: 0...UInt64.max), duration: CGFloat(VisitFight.brawlTime))
             }
             lastBrawlTime = time
+            // 重击那一下整团一震
+            let shake = FightFlourish.shake(brawl, time: time, radius: radius)
+            ctx.saveGState()
+            ctx.translateBy(x: shake.x, y: shake.y)
             FightArt.drawBrawl(brawl, time: time, stage: stage, in: ctx)
-        case .settling(let progress):
+            FightFlourish.drawBrawlExtras(brawl, time: time, center: center, radius: radius, in: ctx)
+            ctx.restoreGState()
+        case let .aftermath(time, winnerHead, loserHead):
             lastBrawlTime = .greatestFiniteMagnitude
-            FightArt.drawSettling(progress: progress, stage: stage, in: ctx)
+            if time < Self.settleTime { FightArt.drawSettling(progress: time / Self.settleTime, stage: stage, in: ctx) }
+            FightFlourish.drawKnockout(time: time, loserHead: local(loserHead), winnerHead: local(winnerHead),
+                                       size: radius * 0.7, in: ctx)
         }
     }
 }

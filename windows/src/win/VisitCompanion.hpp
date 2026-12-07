@@ -35,6 +35,7 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
+#include "../core/ArenaMatch.hpp"
 #include "../core/CatPhysics.hpp"
 #include "../core/CatProfileMine.hpp"
 #include "../core/CatRenderer.hpp"
@@ -44,6 +45,7 @@
 #include "../core/RoamScan.hpp"
 #include "../core/Snowpack.hpp"
 #include "../core/VisitBubbleArt.hpp"
+#include "../core/VisitClaw.hpp"
 #include "../core/VisitFight.hpp"
 #include "../core/VisitInteraction.hpp"
 #include "../core/VisitNotebook.hpp"
@@ -126,18 +128,20 @@ struct FightCloudScene {
         tension,
         /// 扭打：烟尘动画演到第几秒
         brawl,
-        /// 打完：烟尘散开到哪了（0...1）
-        settling
+        /// 打完：分出胜负多久了；from 是赢家脑袋、target 是输家脑袋（屏幕坐标）：
+        /// 烟尘散开、输的盖「K.O.!」、赢的撒彩纸
+        aftermath
     };
     Kind kind = Kind::brawl;
     Pt from;
     Pt target;
     float time = 0;
-    float progress = 0;
 
-    static FightCloudScene tension(Pt from, Pt target, float time) { return {Kind::tension, from, target, time, 0}; }
-    static FightCloudScene brawl(float time) { return {Kind::brawl, {}, {}, time, 0}; }
-    static FightCloudScene settling(float progress) { return {Kind::settling, {}, {}, 0, progress}; }
+    static FightCloudScene tension(Pt from, Pt target, float time) { return {Kind::tension, from, target, time}; }
+    static FightCloudScene brawl(float time) { return {Kind::brawl, {}, {}, time}; }
+    static FightCloudScene aftermath(float time, Pt winnerHead, Pt loserHead) {
+        return {Kind::aftermath, winnerHead, loserHead, time};
+    }
 };
 
 // MARK: - Note
@@ -170,7 +174,9 @@ struct VisitTripNoteT {
 ///   using Link（onMessage / onClose / start / send(message, thenClose) / close / cancelConnection）
 ///   using Bubble（VisitBubbleWindow 的 update / setOpenProgress / orderOut / isVisible / isHovered / place / frame /
 ///         onReply / onDismiss / onImageClick / applyWindowLevelAndBehavior）
-///   using NoteOverlay、UrgentOverlay、RoamWin（VisitorRoamWindow）、Decor（VisitorDecor）、FightCloud
+///   using NoteOverlay、UrgentOverlay、RoamWin（VisitorRoamWindow）、Decor（VisitorDecor）、FightCloud、
+///         ClawWin（机械飞爪：show(frame, unit, time) / orderOut / isVisible / applyWindowLevelAndBehavior）
+///   Network 还要有 myID（这次启动的编号，飞爪抓猫时告诉对方是谁抓的）；Peer 要有 clawAware
 ///   static mediaTime() / encodeLetterImage / validatedLetterImage / letterImage / showImage / mouseLocation /
 ///          screenContaining / popUpMenu
 template <class P>
@@ -188,6 +194,8 @@ public:
     using RoamWin = typename P::RoamWin;
     using Decor = typename P::Decor;
     using FightCloud = typename P::FightCloud;
+    using ClawWin = typename P::ClawWin;
+    using ArenaWin = typename P::ArenaWin;
     using VisitTripNote = VisitTripNoteT<Bubble>;
 
     /// 正在家里的一只客人猫（方便菜单与回话弹窗读取）
@@ -220,7 +228,13 @@ public:
     std::function<std::optional<VisitBusyReason>()> busyReason;
 
     /// 出门：敲门中、往屏幕边走、在同事那边
-    enum class TripState { knocking, going, away };
+    enum class TripState {
+        knocking,
+        going,
+        away,
+        /// 被对方的机械飞爪揪住、正往屏幕顶外拎（拎出去了就是 away）
+        snatched,
+    };
 
     struct Trip {
         TripState state = TripState::knocking;
@@ -251,6 +265,8 @@ public:
         bool unleashed = false;
         /// 这趟遇到的事（攒成小纸条）
         VisitTripLog log;
+        /// 这趟不是自己去的：被对方的机械飞爪抓过去的
+        bool grabbed = false;
 
         bool isLeashed(double now) const { return leashedUntil ? now < *leashedUntil : false; }
     };
@@ -333,6 +349,8 @@ public:
         std::optional<VisitorLeash> leash;
         /// 身上的伤：来的时候就带着的（名片上写着），加上在这儿打输了落下的
         std::unordered_set<FightInjury> injuries;
+        /// 被机械飞爪抓来的（落地就开打，打完放它回去）
+        bool clawed = false;
     };
 
     struct HomeReply {
@@ -380,6 +398,47 @@ public:
     std::map<LinkKey, LinkPtr> incoming;
     /// 连进来还没敲门的连接是什么时候连上的：太久不敲门就关掉
     std::map<LinkKey, double> awaitingKnock;
+    /// 机械飞爪（抓的一方）：正在进行的那一趟、去抓本尊的连接、正在演的飞爪动作、画飞爪的窗口
+    std::optional<ClawGrabPlan> clawGrab;
+    LinkPtr clawLink;
+    std::optional<ClawRig> clawRig;
+    std::shared_ptr<ClawWin> clawWindow;
+    /// 机械飞爪（被抓的一方）：揪自家猫的那只飞爪（main.cpp 每帧推着它、把自家猫挂在爪子上）
+    std::optional<ClawRig> snatchRig;
+    std::shared_ptr<ClawWin> snatchWindow;
+    /// 被飞爪抓之外还有什么事让自家猫走不开（agent 等你、番茄钟、踢文件……）：nullopt = 抓得走
+    std::function<std::optional<VisitBusyReason>()> snatchBlocker;
+    /// 记住同事的猫长什么样：飞爪抓旧版本同事时照着画分身
+    VisitLookbook lookbook = VisitLookbook::load();
+
+    /// 我下给同事的战书：连着对方，等它点应战
+    struct ArenaChallenge {
+        std::string peerName;
+        LinkPtr link;
+        double since = 0;
+        /// 送出去的名片：对方按这上面的战斗力、体力掷骰子，回来算涨跌也照它算（等回信这会儿体力还在回）
+        CatProfile card;
+    };
+    /// 同事下给我的战书：自家猫头顶冒个气泡问你应不应战
+    struct ArenaInvite {
+        CatProfile profile;
+        LinkPtr link;
+        std::shared_ptr<Bubble> bubble;
+        double age = 0;
+    };
+    /// 正在演的一场八角笼
+    struct ArenaBout {
+        ArenaMatch match;
+        double start = 0;
+        std::shared_ptr<ArenaWin> window;
+        /// 自家猫体力的涨跌（散场气泡里写）
+        PowerChange stamina;
+    };
+    std::optional<ArenaChallenge> arenaChallenge;
+    std::optional<ArenaInvite> arenaInvite;
+    std::optional<ArenaBout> arenaBout;
+    /// 和谁打完了、到什么时候才能再约（菜单里认人用的名字 → 时间）
+    std::map<std::string, Date> arenaCooldowns;
 
     VisitCompanionT() {
         network.onPeersChanged = [this](const std::vector<Peer>&) {
@@ -403,6 +462,18 @@ public:
             trip_->link->onMessage = nullptr;
             trip_->link->onClose = nullptr;
         }
+        if (clawLink) {
+            clawLink->onMessage = nullptr;
+            clawLink->onClose = nullptr;
+        }
+        if (arenaChallenge && arenaChallenge->link) {
+            arenaChallenge->link->onMessage = nullptr;
+            arenaChallenge->link->onClose = nullptr;
+        }
+        if (arenaInvite && arenaInvite->link) {
+            arenaInvite->link->onMessage = nullptr;
+            arenaInvite->link->onClose = nullptr;
+        }
         for (auto& entry : incoming) {
             entry.second->onMessage = nullptr;
             entry.second->onClose = nullptr;
@@ -418,6 +489,7 @@ public:
     }
     /// 自家猫往哪条屏幕边走出去（给漫游世界的 visitExit）；nil = 不串门 / 回来了
     const std::optional<RoamEdge>& exitEdge() const { return exitEdge_; }
+    void setExitEdge(std::optional<RoamEdge> edge) { exitEdge_ = edge; }
     bool isOut() const { return trip_.has_value(); }
 
     std::optional<KnockingStatus> knocking() const {
@@ -459,10 +531,14 @@ public:
             }
             // 不合群：在外面的叫回来（被拴着就不挣，对方松绳后会送它回家）
             if (staysHome(door)) {
+                cancelClaw();
+                cancelArenaRequests();
                 recall();
             }
         } else {
             answerKnock(false, VisitBusyReason::off);
+            cancelClaw();
+            cancelArenaRequests();
             recall(false, true);
             dismissGuests();
             for (auto& entry : copyIncoming()) entry->close();
@@ -478,7 +554,11 @@ public:
     bool visit(const Peer& peer, const std::optional<std::string>& letter = std::nullopt,
                std::optional<VisitNoteStyle> style = std::nullopt,
                const std::optional<CanvasImage>& image = std::nullopt) {
-        if (trip_ || staysHome(CatSettings::shared().visitDoorMode)) return false;
+        // 飞爪还在外面抓猫：自家猫得在家等着开打
+        // 在八角笼里打、战书还在路上（对方随时应战）：也不出门
+        if (trip_ || clawGrab || arenaBout || arenaChallenge || staysHome(CatSettings::shared().visitDoorMode)) {
+            return false;
+        }
         // 只发了图没写字：替它写一句，后面「有没有带话」都按有字来走
         const std::optional<std::string> imageCode =
             peer.acceptsLetterImages() && image ? P::encodeLetterImage(*image) : std::nullopt;
@@ -676,6 +756,12 @@ public:
     /// 小猫藏起来了：每帧的循环停了，客人猫画不出来也走不动。自家猫叫回来，客人当场送走（告诉对方它走了）
     void sendEveryoneHome() {
         answerKnock(false, VisitBusyReason::hidden);
+        cancelClaw();
+        // 战书作废；正在演的那一场收起来（输赢早记上了）
+        cancelArenaRequests();
+        endArena();
+        // 每帧的循环要停了：拎到一半的飞爪先收起来（猫等下次显示时由 updateSnatch 放下来）
+        if (snatchWindow) snatchWindow->orderOut();
         recall(false, true);
         closePendingGuests();
         const std::vector<Visitor> gone = visitors;
@@ -707,6 +793,9 @@ public:
         }
         if (homeReply) homeReply->bubble->applyWindowLevelAndBehavior();
         if (knockRequest) knockRequest->bubble->applyWindowLevelAndBehavior();
+        if (arenaInvite) arenaInvite->bubble->applyWindowLevelAndBehavior();
+        if (clawWindow) clawWindow->applyWindowLevelAndBehavior();
+        if (snatchWindow) snatchWindow->applyWindowLevelAndBehavior();
     }
 
     /// 给在场且没在离开的客人猫也喂一条小鱼干（不额外扣主猫今天的 6 条上限）
@@ -811,6 +900,35 @@ public:
     void recallUrgently();
     std::optional<double> leashedLeft() const;
 
+    // MARK: Claw（VisitCompanionClaw.hpp）
+
+    std::optional<std::string> clawBlocker(const Peer& peer) const;
+    void grab(const Peer& peer);
+    void demoClaw();
+    CatProfile standIn(const std::string& name) const;
+    void cancelClaw();
+    void stepClaw(double now, const ClawScene& scene);
+    void beingGrabbed(const CatProfile& profile, const std::optional<std::string>& peerID, const LinkPtr& link);
+    void snatchLifted(RoamEdge edge);
+
+    // MARK: Arena（VisitCompanionArena.hpp）
+
+    /// 战书等对方点多久（对方 30 秒没点算没理，这边多等 10 秒）
+    static constexpr double challengeTimeout = 30 + 10;
+    /// 和同一位同事打完一场，多久以后才能再约（秒）
+    static constexpr double arenaCooldown = 10 * 60;
+
+    bool isInArena() const { return arenaBout.has_value(); }
+    std::optional<std::string> challengeBlocker(const Peer& peer, Date at) const;
+    double challengeOdds(const Peer& peer) const;
+    void challenge(const Peer& peer);
+    void receivedChallenge(const CatProfile& profile, const LinkPtr& link);
+    void answerChallenge(bool accept, VisitBusyReason reason = VisitBusyReason::declined);
+    ArenaCatControl stepArena(double at, const Rect& visible, float unit);
+    void endArena();
+    void cancelArenaRequests();
+    std::optional<VisitorLook> arenaHostLook() const;
+
     // MARK: Fight（VisitCompanionFight.hpp）
 
     void updateFight(const RoamWorld& host, const VisitHostCat& home, double now);
@@ -825,6 +943,10 @@ public:
     std::optional<RoamPlaymate> playmateForHost(Pt cat);
     void guestFought(bool won, const std::vector<std::string>& raw);
     std::string fightHomecoming(bool won, const std::string& host) const;
+    /// 自家猫太累了：告诉你怎么回体力
+    static std::string tiredNotice();
+    /// 战斗力、体力变化写在提示末尾
+    static std::string powerChange(PowerChange change, PowerChange stamina);
 
     // MARK: Frame（VisitCompanionFrame.hpp）
 
@@ -1007,6 +1129,8 @@ private:
                     text = fightHomecoming(*current.fightResult, current.hostName);
                 } else if (current.lastEvent) {
                     text = VisitEventHomecoming(*current.lastEvent, current.hostName);
+                } else if (current.grabbed) {
+                    text = "🏠 从「" + current.hostName + "」家逃回来啦（被飞爪抓去的）";
                 } else {
                     text = "🏠 从「" + current.hostName + "」家串门回来啦";
                 }
@@ -1036,9 +1160,16 @@ private:
             link->cancelConnection();
             return;
         }
+        awaitingKnock[link.get()] = P::mediaTime();
+        adoptAsHost(link);
+        link->start();
+    }
+
+public:
+    /// 把一条连接交给主人家这一侧收消息（连进来的；或者飞爪抓来本尊后，自己连过去的那条也接着当主人家用）
+    void adoptAsHost(const LinkPtr& link) {
         const LinkKey key = link.get();
         incoming[key] = link;
-        awaitingKnock[key] = P::mediaTime();
         std::weak_ptr<Link> weak = link;
         link->onMessage = [this, weak](const VisitMessage& message) {
             if (LinkPtr strong = weak.lock()) handleAsHost(message, strong);
@@ -1057,9 +1188,9 @@ private:
             }
             markLeaving(key);
         };
-        link->start();
     }
 
+private:
     void handleAsHost(const VisitMessage& message, const LinkPtr& link) {
         const LinkKey key = link.get();
         switch (message.kind) {
@@ -1099,6 +1230,14 @@ private:
                 // 拴着的猫叫不回去（第 3 版的客人自己也不会发）；断了连接照样放它走
                 pendingGuests.erase(key);
                 markLeaving(key, true);
+                break;
+            case VisitMessage::Kind::grab:
+                awaitingKnock.erase(key);
+                beingGrabbed(message.profile, message.from, link);
+                break;
+            case VisitMessage::Kind::challenge:
+                awaitingKnock.erase(key);
+                receivedChallenge(message.profile, link);
                 break;
             default:
                 break;
@@ -1149,11 +1288,12 @@ private:
                              "开门看信");
     }
 
-    /// 客人猫进门：从左边或右边屏幕外跳进来
-    void admit(const CatProfile& profile, LinkPtr link, const std::optional<std::string>& letter = std::nullopt,
-               std::optional<VisitNoteStyle> style = std::nullopt,
-               const std::optional<std::vector<uint8_t>>& imageData = std::nullopt,
-               int version = VisitService::protocolVersion) {
+public:
+    /// 客人猫进门：从左边或右边屏幕外跳进来。recordVisit = false：飞爪抓来的分身（没真来过），不记来访
+    std::string admit(const CatProfile& profile, LinkPtr link, const std::optional<std::string>& letter = std::nullopt,
+                      std::optional<VisitNoteStyle> style = std::nullopt,
+                      const std::optional<std::vector<uint8_t>>& imageData = std::nullopt,
+                      int version = VisitService::protocolVersion, bool recordVisit = true) {
         RoamDirector roam;
         roam.goOutNow();
         auto window = std::make_shared<RoamWin>();
@@ -1185,7 +1325,11 @@ private:
                 visitor.letterImageData = imageData;
             }
         }
-        notebook.guestArrived(profile, now());
+        if (recordVisit) {
+            notebook.guestArrived(profile, now());
+            lookbook.remember(profile, profile.displayName(), now());
+            lookbook.save();
+        }
         if (cleanedLetter) {
             mailbox.receive(profile.displayName(), *cleanedLetter, now(), visitor.letterImageData);
             if (effectiveStyle == VisitNoteStyle::envelope) {
@@ -1197,9 +1341,12 @@ private:
                 visitor.bubble = bubble;
             }
         }
+        const std::string id = visitor.id;
         visitors.push_back(visitor);
+        return id;
     }
 
+private:
     /// 这位客人家里有事、或者断了：请它回去
     void markLeaving(LinkKey link, bool unlessLeashed = false) {
         for (Visitor& visitor : visitors) {
@@ -1268,6 +1415,26 @@ private:
     void updateVisitorOverlay(Visitor& current, float dt);
     static float edgeFadeAlpha(float x, float minX, float maxX, float unit);
 
+    // Arena
+    void handleChallengeReply(const VisitMessage& message);
+    void dropChallengeLink();
+    std::optional<VisitBusyReason> challengeRefusal() const;
+    static VisitBubbleContent challengeBubbleContent(const CatProfile& profile);
+    void stepArenaInvite(float dt, const HomeBubbleAnchor& anchor, const std::shared_ptr<Bubble>& above, float pt);
+    void startArena(const ArenaMatch& match, PowerChange stamina, const std::string& cooldownKey);
+    static std::vector<FightInjury> arenaInjuries(const std::optional<std::vector<std::string>>& raw);
+
+    // Claw
+    void handleClawReply(const VisitMessage& message);
+    void clawLinkClosed(bool didConnect);
+    void dropClawLink();
+    ClawGrabPlan stepFishing(ClawGrabPlan plan, double now, const ClawScene& scene);
+    void stepDelivering(const ClawGrabPlan& plan, double now, const ClawScene& scene);
+    ClawGrabPlan startDelivery(ClawGrabPlan plan, const CatProfile& prey, double now, const ClawScene& scene);
+    static std::string missNotice(const ClawGrabPlan& plan);
+    void showClaw(const ClawRig::Frame& frame, const ClawScene& scene);
+    std::optional<VisitBusyReason> snatchRefusal() const;
+
     // Trip Report
     void showTripNote(const std::string& header, const std::vector<std::string>& lines, bool home, double duration);
 };
@@ -1275,6 +1442,8 @@ private:
 }  // namespace coolcat
 
 #include "VisitCompanionActions.hpp"
+#include "VisitCompanionArena.hpp"
+#include "VisitCompanionClaw.hpp"
 #include "VisitCompanionFight.hpp"
 #include "VisitCompanionFrame.hpp"
 #include "VisitCompanionTripReport.hpp"

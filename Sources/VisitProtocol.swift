@@ -22,6 +22,10 @@ struct CatProfile: Codable, Equatable {
     var petSpec: PetSpec? = nil
     /// 身上还没好的伤（FightInjury 原始值，第 4 版起）：打输了的猫去串门，对方那边也看得到它鼻青脸肿
     var injuries: [String]?
+    /// 战斗力 1…100（第 8 版起；旧版本没写，当 10）
+    var power: Int?
+    /// 体力 0…100（第 8 版起；旧版本没写，当满的）
+    var stamina: Int?
 
     /// 名字最长几个字：顶在头上的小牌子放得下
     static let maxNameLength = 12
@@ -35,7 +39,8 @@ struct CatProfile: Codable, Equatable {
     }
 
     init(name: String, breed: String, coat: String, eye: String, petID: String?, accessory: String,
-         petSpec: PetSpec? = nil, injuries: [String]? = nil) {
+         petSpec: PetSpec? = nil, injuries: [String]? = nil, power: Int? = nil,
+         stamina: Int? = nil) {
         self.name = name
         self.breed = breed
         self.coat = coat
@@ -44,10 +49,12 @@ struct CatProfile: Codable, Equatable {
         self.accessory = accessory
         self.petSpec = petSpec
         self.injuries = injuries
+        self.power = power
+        self.stamina = stamina
     }
 
     private enum CodingKeys: String, CodingKey {
-        case name, breed, coat, eye, petID, accessory, petSpec, injuries
+        case name, breed, coat, eye, petID, accessory, petSpec, injuries, power, stamina
     }
 
     /// 名片是别的版本的 CoolCat 发来的：缺了的字段用默认值，多出来的字段不管。
@@ -63,6 +70,9 @@ struct CatProfile: Codable, Equatable {
         petSpec = try values.decodeIfPresent(PetSpec.self, forKey: .petSpec)
         // 局域网里别人发来的：最多认几条，认不出的伤由用的地方丢掉
         injuries = try values.decodeIfPresent([String].self, forKey: .injuries).map { Array($0.prefix(8)) }
+        // 解不开（比如写成了小数、字符串）就当没写，不连累整张名片
+        power = (try? values.decodeIfPresent(Int.self, forKey: .power)).flatMap { $0 }.map(CombatPower.clamp)
+        stamina = (try? values.decodeIfPresent(Int.self, forKey: .stamina)).flatMap { $0 }.map(Stamina.clamp)
     }
 
     /// 去掉换行、制表符这些控制字符和首尾空白，太长的截断
@@ -88,6 +98,13 @@ struct CatProfile: Codable, Equatable {
 ///     两只猫打了一架 → fought（告诉客人：你家猫打赢了 / 打输了落下哪些伤，伤跟着猫回家）
 ///     客人猫离开主人家屏幕 → bye（它走了，可选带上主人家回话 reply）→ 客人家的猫从屏幕边走回来
 ///
+/// 机械飞爪（反过来：主人家主动连过去，把对方的猫抓过来）：
+///
+///     抓的一方 → grab（我的名片、我这次启动的编号）
+///     被抓的一方 → busy（抓不了：开会、猫不在家、不合群……）/ 飞爪把猫拎出屏幕顶后 grabbed（被抓猫的名片、协议版本）
+///     之后这条连接上两边的角色对调：抓的一方当主人家，被抓的一方当客人（fought / happened / bye / recall 照旧）
+///     只发给 Bonjour 登记里写着 claw=1 的同事；旧版本没写，抓来的是照着记下的样子画的分身，对方那边不受影响
+///
 /// 兼容规则：只加不删。新加的关联值一律可选（旧版本发来的消息里没有它，解出来是 nil；旧版本收到多出来的字段直接忽略），
 /// 新加的消息类型旧版本解不开会丢掉，所以新流程要在对方的版本号够了时才用
 enum VisitMessage: Codable, Equatable {
@@ -110,6 +127,15 @@ enum VisitMessage: Codable, Equatable {
     /// 两只猫打了一架（第 4 版起，主人家只发给第 4 版以上的客人）：客人猫赢没赢、输了落下哪些伤（FightInjury 原始值）
     case fought(won: Bool, injuries: [String]? = nil)
     case bye(reply: String? = nil)
+    /// 机械飞爪来抓猫（只发给登记里写着 claw=1 的同事）：from 是抓的一方这次启动的编号
+    case grab(profile: CatProfile, from: String? = nil)
+    /// 被抓的猫已经拎出屏幕：带上它的名片和协议版本，之后按客人走
+    case grabbed(profile: CatProfile, version: Int? = nil)
+    /// 下战书（第 8 版起，只发给认得约架的同事）：发起方的名片（带战斗力）、这次启动的编号
+    case challenge(profile: CatProfile, from: String? = nil)
+    /// 被挑战方点了应战：它的名片（带战斗力）、这一场的种子、谁赢、输的那只落下哪些伤（FightInjury 原始值）。
+    /// 结果由被挑战方掷（它输了不扣分，没理由作弊），两边照同一个种子演同一场；不应战回 busy
+    case duel(profile: CatProfile, seed: Int, challengerWins: Bool, injuries: [String]? = nil)
 
     /// 一行消息最长多少字节：要装得下带图的敲门消息（VisitLetterImage.maxEncodedLength 加上名片）
     static let maxLineLength = 512 * 1024
@@ -218,6 +244,10 @@ enum VisitBusyReason: String {
     case noAnswer
     /// 门口已经有别的猫在敲门了（第 5 版起）
     case queued
+    /// 自家猫不在家（出门串门、正被别的飞爪抓着），飞爪抓了个空
+    case away
+    /// 太累了（体力见底），接不了战书
+    case tired
 
     /// 客人这边冒的气泡
     func notice(host: String) -> String {
@@ -230,6 +260,8 @@ enum VisitBusyReason: String {
         case .declined: return "🚪 「\(host)」没给开门，下次再去"
         case .noAnswer: return "🔔 「\(host)」家没人应门，下次再去"
         case .queued: return "🔔 「\(host)」家门口已经有猫在敲门了，下次再去"
+        case .away: return "「\(host)」的猫不在家，下次再去"
+        case .tired: return "😮‍💨 「\(host)」的猫累趴了，歇够了再来"
         }
     }
 
@@ -244,8 +276,9 @@ enum VisitService {
     /// 串门协议的版本（敲门时带上，Bonjour 登记里也写着）：
     /// 1 = 串门；2 = 送信（knock 带 letter、主人家回 read）；3 = 互动（主人家发 happened）；
     /// 4 = 打架（主人家发 fought，名片里带着还没好的伤）；5 = 敲门（关着门时主人家先回 answering，主人点开门才 welcome）；
-    /// 6 = 留给局域网小游戏（另一个分支）；7 = 带话附图（knock 带 image）
-    static let protocolVersion = 7
+    /// 6 = 留给局域网小游戏（另一个分支）；7 = 带话附图（knock 带 image）；
+    /// 8 = 战斗力（名片带 power）和约架（challenge / duel）
+    static let protocolVersion = 8
     /// 收得了信的最低版本
     static let lettersSince = 2
     /// 收得了 happened（知道自家猫被揍、被拴）的最低版本：更旧的客人不发，也不能拴（它那边到点会把猫叫回去）
@@ -256,6 +289,8 @@ enum VisitService {
     static let knockSince = 5
     /// 收得了带话附图的最低版本：更旧的主人家单行消息上限只有 64 KB，图发过去整条敲门都会丢
     static let letterImagesSince = 7
+    /// 接得了战书（challenge）的最低版本
+    static let arenaSince = 8
     static let versionKey = "v"
     /// 局域网里互相发现用的 Bonjour 服务类型（Info.plist 的 NSBonjourServices 里也要写）
     static let type = "_coolcat._tcp"
@@ -267,6 +302,12 @@ enum VisitService {
     static let antisocialKey = "antisocial"
     /// 这份登记是什么时候写的（毫秒）：同一只猫报了好几份（多网卡、旧的还没过期）时认最新的；旧版本不写，当 0
     static let revisionKey = "rev"
+    /// 认得机械飞爪（收得了 grab）：和协议版本号分开写，免得和别的分支占用的版本号撞上
+    static let clawKey = "claw"
+    /// 认得约架（收得了 challenge）
+    static let arenaKey = "arena"
+    /// 现在的战斗力（同事菜单里算胜率用）
+    static let powerKey = "pw"
     /// 门的模式变了以后过这么久各再登记一遍：组播会丢包，同事错过了第一次通告就会一直认缓存里的旧门
     static let reannounceDelays: [TimeInterval] = [3, 15]
 }

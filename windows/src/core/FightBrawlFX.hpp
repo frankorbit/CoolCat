@@ -27,6 +27,16 @@ public:
         return static_cast<float>(static_cast<double>(mixed >> 11) / static_cast<double>(1ull << 53));
     }
 
+    /// 和 next() 推进同样的状态，但按 Swift 的 CGFloat（Double）精度返回：八角笼剧本要和 Mac 一拳不差
+    double nextDouble() {
+        state = state + 0x9E3779B97F4A7C15ull;
+        uint64_t mixed = state;
+        mixed = (mixed ^ (mixed >> 30)) * 0xBF58476D1CE4E5B9ull;
+        mixed = (mixed ^ (mixed >> 27)) * 0x94D049BB133111EBull;
+        mixed ^= mixed >> 31;
+        return static_cast<double>(mixed >> 11) / static_cast<double>(1ull << 53);
+    }
+
     /// 不用存状态的随机数：同样的几个数进来，同样的数出去（边缘「沸腾」、火星方向用）
     /// Swift 里是可变参数 hash(_ values: Int...)：调用写成 SplitMix::hash({a, b, c})
     static float hash(std::initializer_list<int> values) {

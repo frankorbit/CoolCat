@@ -53,6 +53,8 @@ std::string describe(const VisitMessage& m) {
     case VisitMessage::Kind::happened: text += "（" + m.event + "）"; break;
     case VisitMessage::Kind::fought: text += m.won ? "（客人赢了）" : "（客人输了）"; break;
     case VisitMessage::Kind::bye: if (m.reply) text += "（回话：" + *m.reply + "）"; break;
+    case VisitMessage::Kind::grab: text += "（" + m.profile.displayName() + " 放飞爪来抓猫）"; break;
+    case VisitMessage::Kind::grabbed: text += "（抓到「" + m.profile.displayName() + "」）"; break;
     default: break;
     }
     return text;
