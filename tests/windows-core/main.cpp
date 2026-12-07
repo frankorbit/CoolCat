@@ -448,6 +448,11 @@ bool applyScenario(const std::vector<std::pair<std::string, std::string>>& pairs
                                      .value_or(CatAccessory::none);
         } else if (key == "allow") {
             // 只影响比较的宽松程度，在 runRendererScenes 里读
+        } else if (key == "power" || key == "stamina") {
+            // 键盘下面的战斗力小条：写了哪个就画，另一个用默认值
+            CombatBadge badge = physics.combatBadge.value_or(CombatBadge{});
+            (key == "power" ? badge.power : badge.stamina) = static_cast<int>(number);
+            physics.combatBadge = badge;
         } else if (key == "legends") {
             settings.showKeyLegends = value == "1";
         } else if (key == "pet") {

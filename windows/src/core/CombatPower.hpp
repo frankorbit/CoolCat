@@ -111,6 +111,13 @@ inline std::string describe(int delta) {
 
 }  // namespace CombatPower
 
+/// 小猫面板键盘下面显示的战斗力和体力
+struct CombatBadge {
+    int power = CombatPower::initial;
+    int stamina = Stamina::maximum;
+    bool operator==(const CombatBadge& other) const { return power == other.power && stamina == other.stamina; }
+};
+
 /// 涨跌前后
 struct PowerChange {
     int before = 0;

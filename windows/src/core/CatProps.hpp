@@ -389,4 +389,65 @@ inline void CatRenderer::drawBatteryBadge(Canvas& ctx, const CatPhysics& physics
     ctx.restoreGState();
 }
 
+// MARK: - Combat Badge
+
+/// 战斗力小条的排版：贴在键盘底边下面、居中（键盘底边往右下斜，取中间那段的高度）
+struct CombatBadgeLayout {
+    static constexpr float height = 15;
+    static constexpr float padding = 7;
+    static constexpr float gap = 8;
+    static constexpr float barGap = 4;
+    static constexpr float barWidth = 22;
+    static constexpr float barHeight = 5;
+    /// 键盘底边（含机身厚度）中间那一点下面留的空
+    static constexpr float top = 300;
+    static constexpr float centerX = 194;
+
+    Rect pill;
+    Rect bar;
+    float powerX = 0;
+    float staminaX = 0;
+    float textY = 0;
+
+    CombatBadgeLayout(float powerWidth, float staminaWidth) {
+        const float width = padding * 2 + powerWidth + gap + staminaWidth + barGap + barWidth;
+        pill = Rect{std::round(centerX - width / 2), top, std::round(width), height};
+        powerX = pill.minX() + padding;
+        staminaX = powerX + powerWidth + gap;
+        textY = pill.minY() + 1.5f;
+        bar = Rect{staminaX + staminaWidth + barGap, pill.midY() - barHeight / 2, barWidth, barHeight};
+    }
+};
+
+/// 键盘下面常驻的小条：「⚔️ 17  ⚡ 83 ▮▮▮▯」，体力条够用绿、偏低黄、累趴了红色一闪一闪
+inline void CatRenderer::drawCombatBadge(Canvas& ctx, const CatPhysics& physics) {
+    if (!physics.combatBadge) return;
+    const CombatBadge badge = *physics.combatBadge;
+    // 和电量小图标一样的字号、粗细（0.4 = bold）
+    const Font font{8.5f, 0.4f};
+    const Color textColor = Color::white(0.97f, 1);
+    const std::string power = "\xE2\x9A\x94\xEF\xB8\x8F " + std::to_string(badge.power);
+    const std::string stamina = "\xE2\x9A\xA1 " + std::to_string(badge.stamina);
+    const bool tired = Stamina::isTired(badge.stamina);
+    const Color color = tired ? rgb(0xE5484D) : (badge.stamina < 50 ? rgb(0xF2B63D) : rgb(0x4CC46A));
+    const CombatBadgeLayout layout(ctx.measureText(power, font).width, ctx.measureText(stamina, font).width);
+    ctx.saveGState();
+    if (tired) ctx.setAlpha(0.65f + 0.35f * std::fabs(std::sin(physics.time * 2.5f)));
+    ctx.setFillColor(Color{0.11f, 0.11f, 0.13f, 0.85f});
+    ctx.addPath(Path::roundedRectIn(layout.pill, layout.pill.height / 2, layout.pill.height / 2));
+    ctx.fillPath();
+    ctx.setFillColor(Color::white(1, 0.18f));
+    ctx.addPath(Path::roundedRectIn(layout.bar, 2, 2));
+    ctx.fillPath();
+    const float level =
+        std::max(0.08f, static_cast<float>(Stamina::clamp(badge.stamina)) / static_cast<float>(Stamina::maximum));
+    ctx.setFillColor(color);
+    ctx.addPath(Path::roundedRectIn(Rect{layout.bar.minX(), layout.bar.minY(), layout.bar.width * level,
+                                         layout.bar.height}, 2, 2));
+    ctx.fillPath();
+    ctx.drawText(power, font, textColor, Pt{layout.powerX, layout.textY});
+    ctx.drawText(stamina, font, textColor, Pt{layout.staminaX, layout.textY});
+    ctx.restoreGState();
+}
+
 }  // namespace coolcat

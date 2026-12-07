@@ -7,6 +7,7 @@
 # 二维弹簧：eyeGazeX eyeGazeY leftPawX leftPawY rightPawX rightPawY hindFootX hindFootY mouseOffsetX mouseOffsetY
 # 数值：time tailPhase petHeadIntensity petBodyIntensity sleepiness
 # 开关（0/1）：leftPawOnMouse leftPawTyping rightPawTyping
+# 键盘下面的战斗力小条：power stamina（写了任一个就画）
 # allow=N：只给 C++ 那边看，这个场景最多允许 N 个像素超出容差（有文字的场景用：两边画字的栅格化不同）
 black-idle coat=classicBlack eye=neonChartreuse
 black-turn-left coat=classicBlack eye=warmAmber headYaw=-1 headPitch=-0.65 headTilt=-0.13
@@ -38,3 +39,5 @@ pet-ragdoll pet=ragdoll
 pet-white pet=white
 pet-golden pet=golden huntIntensity=1
 pet-devon-rex pet=devon-rex headYaw=0.8 earFold=0.3
+badge-full coat=siamese eye=siameseBlue power=17 stamina=83 allow=700
+badge-low coat=classicBlack eye=neonChartreuse power=100 stamina=32 allow=700

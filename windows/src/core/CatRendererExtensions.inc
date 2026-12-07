@@ -36,6 +36,7 @@ static void drawFish(Canvas& ctx, Pt center, int bites, float scale = 1, float a
 static void drawSwatStreak(Canvas& ctx, const CatPhysics& physics);
 /// 身体左下方的电量小图标：低电量红色、充电绿色带闪电
 static void drawBatteryBadge(Canvas& ctx, const CatPhysics& physics);
+static void drawCombatBadge(Canvas& ctx, const CatPhysics& physics);
 
 // MARK: - Holiday.swift（extension CatRenderer）
 

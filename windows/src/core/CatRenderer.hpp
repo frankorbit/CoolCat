@@ -386,7 +386,12 @@ public:
             if (physics.claudeBubble.value > 0.02f) {
                 drawClaudeBubble(ctx, physics, Pt{seatX, 126});
             }
-            if (showPermissionPill) drawPermissionPill(ctx, permissionPillText);
+            // 战斗力小条和授权提示都在键盘下面：授权提示要紧，在的时候让它
+            if (showPermissionPill) {
+                drawPermissionPill(ctx, permissionPillText);
+            } else {
+                drawCombatBadge(ctx, physics);
+            }
             ctx.restoreGState();
             return;
         }
@@ -516,9 +521,11 @@ public:
             drawRadialGlow(ctx, Pt{seatX, 160}, 175, Color::white(1, physics.cameraFlash * 0.8f));
         }
 
-        // 10. 还没拿到全局键盘监听权限时，底部一颗不打扰的授权提示
+        // 10. 还没拿到全局键盘监听权限时，底部一颗不打扰的授权提示（战斗力小条也在那儿：授权提示在的时候让它）
         if (showPermissionPill) {
             drawPermissionPill(ctx, permissionPillText);
+        } else {
+            drawCombatBadge(ctx, physics);
         }
 
         ctx.restoreGState();

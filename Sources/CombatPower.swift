@@ -77,6 +77,12 @@ enum CombatPower {
     }
 }
 
+/// 小猫面板键盘下面显示的战斗力和体力
+struct CombatBadge: Equatable {
+    var power: Int
+    var stamina: Int
+}
+
 // MARK: - Stamina
 
 /// 体力：0…100，满的起步。打一架就累（输的更累），歇着、吃小鱼干慢慢回来；太累了（低于 15）不打架、不接战书。

@@ -142,6 +142,7 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/LegacyMigration.swift"
     "$ROOT/Sources/LifeCompanion.swift"
     "$ROOT/Sources/CatProps.swift"
+    "$ROOT/Sources/CombatBadgeArt.swift"
     "$ROOT/Sources/CatPlay.swift"
     "$ROOT/Sources/CatBond.swift"
     "$ROOT/Sources/CatAccessories.swift"

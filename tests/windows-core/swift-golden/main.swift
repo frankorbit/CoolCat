@@ -64,6 +64,11 @@ func render(_ name: String, _ pairs: [(String, String)]) throws {
         case "accessory": settings.accessory = caseNamed(value, CatAccessory.self) ?? .none
         case "legends": settings.showKeyLegends = value == "1"
         case "allow": break
+        case "power", "stamina":
+            // 键盘下面的战斗力小条：写了哪个就画，另一个用默认值
+            var badge = physics.combatBadge ?? CombatBadge(power: CombatPower.initial, stamina: Stamina.maximum)
+            if key == "power" { badge.power = Int(number) } else { badge.stamina = Int(number) }
+            physics.combatBadge = badge
         case "pet":
             guard let pet = PetLibrary.shared.pet(id: value) else { throw NSError(domain: "golden", code: 1) }
             PetLibrary.shared.select(pet)

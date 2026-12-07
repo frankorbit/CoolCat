@@ -805,6 +805,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updateArena(now: now, homeScreen: homeScreen, pointScale: k)
         // 体力：在座位上歇着回得快，出门溜达回得慢
         MyStamina.shared.tick(resting: roam.isHome)
+        overlayWindow.catView.physics.combatBadge = CombatBadge(power: MyCombatPower.shared.value,
+                                                                stamina: MyStamina.shared.value)
         let world = RoamWorld(
             floor: floor,
             windowTops: roamSurfaces,

@@ -162,6 +162,7 @@ public:
         updateArena(now, homeScreen, walkerK, physics, visits);
         // 体力：在座位上歇着回得快，出门溜达回得慢
         MyStamina::shared().tick(coolcat::now(), roam.isHome);
+        physics.combatBadge = CombatBadge{MyCombatPower::shared().value(), MyStamina::shared().value()};
 
         RoamWorld world;
         world.floor = floor;

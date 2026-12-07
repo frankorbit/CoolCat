@@ -673,6 +673,8 @@ final class CatPhysics {
     private var tirednessTarget: CGFloat = 0
     /// 电量小图标（低电量时一直显示，插电后显示几秒）
     private(set) var batteryBadge: BatteryStatus?
+    /// 键盘下面常驻的战斗力 / 体力小条（App 每帧填；nil = 不画，预览和测试场景默认不画）
+    var combatBadge: CombatBadge?
     private var batteryBadgeUntil: CGFloat = 0
     private var latestBattery: BatteryStatus?
     private(set) var heldProp: HeldProp?

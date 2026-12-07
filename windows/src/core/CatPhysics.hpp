@@ -1188,6 +1188,8 @@ private:
 public:
     /// 电量小图标（低电量时一直显示，插电后显示几秒）
     std::optional<BatteryStatus> batteryBadge;
+    /// 键盘下面常驻的战斗力 / 体力小条（App 每帧填；nullopt = 不画，预览和测试场景默认不画）
+    std::optional<CombatBadge> combatBadge;
 
 private:
     float batteryBadgeUntil = 0;
