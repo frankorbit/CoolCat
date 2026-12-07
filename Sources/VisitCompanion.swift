@@ -264,6 +264,10 @@ final class VisitCompanion {
     var arenaInvite: ArenaInvite?
     var arenaBout: ArenaBout?
     var arenaCooldowns: [String: Date] = [:]
+    /// 正在围观的一场（别人的八角笼）：押了多少、窗口
+    var ringside: RingsideWatch?
+    /// 请同事围观的连接（发完结果才关，关之前留着引用）
+    var ringsideCalls: [ObjectIdentifier: VisitLink] = [:]
     /// 超时检查用自己的定时器：小猫藏起来时每帧的循环停了，超时照样要算
     private var ticker: Timer?
     var hasVisitors: Bool { !visitors.isEmpty }
@@ -543,9 +547,12 @@ extension VisitCompanion {
         case .grab(let profile, let from):
             awaitingKnock[key] = nil
             beingGrabbed(by: profile, from: from, link: link)
-        case .challenge(let profile, _):
+        case let .challenge(profile, from, ring):
             awaitingKnock[key] = nil
-            receivedChallenge(from: profile, link: link)
+            receivedChallenge(from: profile, peerID: from, ring: ring == true, link: link)
+        case let .ringside(challenger, challenged, chance, prep):
+            awaitingKnock[key] = nil
+            receivedRingside(challenger: challenger, challenged: challenged, chance: chance, prep: prep, link: link)
         default:
             break
         }

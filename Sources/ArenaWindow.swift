@@ -11,6 +11,12 @@ struct ArenaMatch {
     let opponent: CatProfile
     let myPower: (before: Int, after: Int)
     let theirPower: (before: Int, after: Int)
+    /// 围观别人打（左边那只是发起方，不是自家猫）：左边那只的名片；nil = 左边是自家猫
+    var leftCat: CatProfile?
+    /// 围观时结果牌的标题（谁赢了、押没押中）和多出来的一行；nil = 照「你赢了 / 你输了」
+    var spectatorResult: SpectatorResult?
+    /// 准备时间里血条上方那行字
+    var prepCaption = "同事们正在押注"
 
     var iWon: Bool { script.winner == mySide }
     /// 被挑战方看的时候整场左右翻过来（剧本里发起方在左）
@@ -21,8 +27,20 @@ struct ArenaMatch {
         func line(_ name: String, _ power: (before: Int, after: Int)) -> String {
             "\(name)  ⚔️ \(power.before) → \(power.after)（\(CombatPower.describe(delta: power.after - power.before))）"
         }
-        return [line(myName, myPower), line("「\(opponent.displayName)」", theirPower)]
+        // 围观时左边也是同事的猫：两边都加引号
+        let left = leftCat == nil ? myName : "「\(myName)」"
+        let lines = [line(left, myPower), line("「\(opponent.displayName)」", theirPower)]
+        guard let extra = spectatorResult?.line else { return lines }
+        return lines + [extra]
     }
+}
+
+/// 围观时结果牌上写什么
+struct SpectatorResult {
+    var title: String
+    /// 金边（押中了、没押）还是红边（押错了）
+    var good: Bool
+    var line: String?
 }
 
 // MARK: - Window
@@ -49,7 +67,7 @@ final class ArenaWindow: NSPanel {
         }
     }
 
-    /// 摆到这块屏幕底部正中，画剧本第 time 秒。onScreen = false：位置照算（散场时猫从哪儿出来），窗口先收起来（开会时）
+    /// 摆到这块屏幕底部正中，画这一场第 time 秒（含准备时间）。onScreen = false：位置照算（散场时猫从哪儿出来），窗口先收起来（开会时）
     func show(_ match: ArenaMatch, time: Double, on screen: NSScreen, unit: CGFloat, onScreen: Bool = true) {
         let size = CGSize(width: ArenaArt.canvas.width * unit, height: ArenaArt.canvas.height * unit)
         let visible = screen.visibleFrame
@@ -64,9 +82,9 @@ final class ArenaWindow: NSPanel {
         if !isVisible { orderFrontRegardless() }
     }
 
-    /// 自家猫散场时站在哪（屏幕坐标）：从这儿跳出笼子、自己走回座位
+    /// 自家猫散场时站在哪（屏幕坐标）：从这儿跳出笼子、自己走回座位。time 含准备时间
     func myFeetOnScreen(_ match: ArenaMatch, time: Double) -> CGPoint {
-        let local = arenaView.feet(of: match.mySide, in: match, time: time)
+        let local = arenaView.feet(of: match.mySide, in: match, time: match.script.scriptTime(time))
         return CGPoint(x: frame.minX + local.x, y: frame.maxY - local.y)
     }
 }
@@ -79,7 +97,10 @@ final class ArenaView: NSView {
     private let theirCat = RoamView()
     private let front = ArenaFrontView()
     private(set) var match: ArenaMatch?
+    /// 剧本时间（准备时间里定格）
     private(set) var time: Double = 0
+    /// 这一场开打多久了（含准备时间）：倒数用
+    private(set) var rawTime: Double = 0
     private(set) var unit: CGFloat = 1
     /// 烟尘回合的节奏（种子跟着这一场走，两边一样）
     private var brawl: BrawlFX?
@@ -101,15 +122,18 @@ final class ArenaView: NSView {
     override var isFlipped: Bool { true }
     override var isOpaque: Bool { false }
 
+    /// time：这一场开打多久了（含准备时间）
     func update(_ match: ArenaMatch, time: Double, unit: CGFloat) {
-        if self.match?.script != match.script {
+        if self.match?.script != match.script || self.match?.leftCat != match.leftCat {
             brawl = BrawlFX(seed: UInt64(truncatingIfNeeded: match.script.seed),
                             duration: CGFloat(ArenaScript.cloudDuration))
-            fighters = (CatRenderer.fighterColors(for: nil), CatRenderer.fighterColors(for: match.opponent))
+            fighters = (CatRenderer.fighterColors(for: match.leftCat), CatRenderer.fighterColors(for: match.opponent))
+            myCat.visitor = match.leftCat
             theirCat.visitor = match.opponent
         }
         self.match = match
-        self.time = time
+        rawTime = time
+        self.time = match.script.scriptTime(time)
         self.unit = unit
         front.frame = bounds
         place(myCat, side: match.mySide, match: match)
@@ -214,6 +238,9 @@ final class ArenaView: NSView {
                                 red: them == .challenger))
             ArenaArt.drawPlates(plates, layout: layout, alpha: plateAlpha, in: ctx)
         }
+        if let left = script.prepRemaining(at: rawTime) {
+            ArenaArt.drawPrep(seconds: left, caption: match.prepCaption, layout: layout, in: ctx)
+        }
         switch phase {
         case .intro:
             FightFlourish.drawVersus(time: CGFloat(time - ArenaScript.entranceEnd),
@@ -234,8 +261,10 @@ final class ArenaView: NSView {
         case .result:
             FightFlourish.drawConfetti(time: CGFloat(time - ArenaScript.knockoutEnd),
                                        from: head(of: script.winner, in: match), size: 64 * unit, in: ctx)
-            ArenaArt.drawResult(won: match.iWon, lines: match.resultLines, age: time - ArenaScript.knockoutEnd,
-                                layout: layout, in: ctx)
+            let title = match.spectatorResult.map { ($0.title, $0.good) }
+                ?? (match.iWon ? "你赢了！" : "你输了…", match.iWon)
+            ArenaArt.drawResult(title: title.0, good: title.1, lines: match.resultLines,
+                                age: time - ArenaScript.knockoutEnd, layout: layout, in: ctx)
         case .descend, .entrance, .lift, .over:
             break
         }

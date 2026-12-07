@@ -803,6 +803,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let seat = CGPoint(x: home.minX + CatPhysics.seatAnchor.x * k, y: home.maxY - CatPhysics.seatAnchor.y * k)
         updateSnatch(now: now, screen: screen, seat: seat, k: k)
         updateArena(now: now, homeScreen: homeScreen, pointScale: k)
+        visits.stepRingside(now: now, screen: homeScreen, unit: k * CatRenderer.walkerArtScale)
         // 体力：在座位上歇着回得快，出门溜达回得慢
         MyStamina.shared.tick(resting: roam.isHome)
         overlayWindow.catView.physics.combatBadge = CombatBadge(power: MyCombatPower.shared.value,
@@ -1296,6 +1297,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let stamina = MyStamina.shared.value
             _ = add("⚔️ 战斗力 \(MyCombatPower.shared.value)/\(CombatPower.maximum) · ⚡ 体力 \(stamina)/\(Stamina.maximum)"
                     + (Stamina.isTired(stamina) ? "（累趴了，歇会儿或喂条小鱼干）" : ""), nil)
+            MyFishJar.shared.refill()
+            let allowance = MyFishJar.allowance
+            _ = add("🐟 鱼干罐 \(MyFishJar.shared.value) 条（围观八角笼时押注用，每天不到 \(allowance) 条补到 \(allowance) 条）",
+                    nil)
+            if let watch = visits.ringside {
+                let names = "「\(watch.challenger.displayName)」vs「\(watch.challenged.displayName)」"
+                _ = add("👀 正在围观\(names)", nil)
+            }
             if let bout = visits.arenaBout {
                 _ = add("🥊 正在八角笼里和「\(bout.match.opponent.displayName)」打…", nil)
             } else if let pending = visits.arenaChallenge {

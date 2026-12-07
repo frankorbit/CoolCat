@@ -131,11 +131,18 @@ enum VisitMessage: Codable, Equatable {
     case grab(profile: CatProfile, from: String? = nil)
     /// 被抓的猫已经拎出屏幕：带上它的名片和协议版本，之后按客人走
     case grabbed(profile: CatProfile, version: Int? = nil)
-    /// 下战书（第 8 版起，只发给认得约架的同事）：发起方的名片（带战斗力）、这次启动的编号
-    case challenge(profile: CatProfile, from: String? = nil)
+    /// 下战书（第 8 版起，只发给认得约架的同事）：发起方的名片（带战斗力）、这次启动的编号；
+    /// ring：发起方认得围观（登记里写着 ring=1 的版本才带 true），对方可以开 10 秒准备时间让同事押注
+    case challenge(profile: CatProfile, from: String? = nil, ring: Bool? = nil)
     /// 被挑战方点了应战：它的名片（带战斗力）、这一场的种子、谁赢、输的那只落下哪些伤（FightInjury 原始值）。
-    /// 结果由被挑战方掷（它输了不扣分，没理由作弊），两边照同一个种子演同一场；不应战回 busy
-    case duel(profile: CatProfile, seed: Int, challengerWins: Bool, injuries: [String]? = nil)
+    /// 结果由被挑战方掷，两边照同一个种子演同一场；不应战回 busy。
+    /// prep：亮相后定格倒数几秒（发起方没带 ring 时不写，旧版本照旧马上开打）
+    case duel(profile: CatProfile, seed: Int, challengerWins: Bool, injuries: [String]? = nil, prep: Double? = nil)
+    /// 八角笼开打了，请局域网里的同事围观（被挑战方应战后发给登记里写着 ring=1 的同事，不发给两个当事人）：
+    /// 两边的名片、发起方的胜率、准备时间。结果先不说：准备时间倒数完才在同一条连接上发 ringResult，发完就关
+    case ringside(challenger: CatProfile, challenged: CatProfile, chance: Double, prep: Double)
+    /// 押注截止，揭晓这一场：种子、谁赢（围观的照它演后半场、结算押注）。没等到这条连接就断了 = 这场没打成，押的退回去
+    case ringResult(seed: Int, challengerWins: Bool)
 
     /// 一行消息最长多少字节：要装得下带图的敲门消息（VisitLetterImage.maxEncodedLength 加上名片）
     static let maxLineLength = 512 * 1024
@@ -306,6 +313,10 @@ enum VisitService {
     static let clawKey = "claw"
     /// 认得约架（收得了 challenge）
     static let arenaKey = "arena"
+    /// 认得围观八角笼（收得了 ringside、约架时开得了准备时间）
+    static let ringKey = "ring"
+    /// 约架的准备时间（押注时间）
+    static let ringPrep = 10.0
     /// 现在的战斗力（同事菜单里算胜率用）
     static let powerKey = "pw"
     /// 门的模式变了以后过这么久各再登记一遍：组播会丢包，同事错过了第一次通告就会一直认缓存里的旧门

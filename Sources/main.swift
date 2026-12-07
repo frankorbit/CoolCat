@@ -62,6 +62,11 @@ if let idx = CommandLine.arguments.firstIndex(of: "--render-arena-preview"),
     ArenaPreview.render(toDirectory: CommandLine.arguments[idx + 1])
     exit(0)
 }
+if let idx = CommandLine.arguments.firstIndex(of: "--render-ringside-preview"),
+   idx + 1 < CommandLine.arguments.count {
+    ArenaPreview.renderRingside(toDirectory: CommandLine.arguments[idx + 1])
+    exit(0)
+}
 if let idx = CommandLine.arguments.firstIndex(of: "--render-fight-preview"),
    idx + 1 < CommandLine.arguments.count {
     FightPreview.render(toDirectory: CommandLine.arguments[idx + 1])

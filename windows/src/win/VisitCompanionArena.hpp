@@ -5,6 +5,8 @@
 //     被挑战方 → 头顶冒气泡问主人应不应战（30 秒没点算没理）→ 应战就掷骰子、回 duel（种子、谁赢、输的伤）/ 不应战回 busy
 //     两边各自记上战斗力和体力的涨跌（开打前就记，中途退出也躲不掉），按同一个种子演同一场：
 //     笼子从天而降，自家猫跳进笼子，三个回合打完分胜负，笼子升走，猫自己走回座位
+//     两边都认得围观（challenge 带 ring）：亮相后定格 10 秒准备时间，被挑战方同时请局域网里的同事围观押注
+//     （VisitCompanionRingside.hpp），倒数完再揭晓结果
 // 只由 VisitCompanion.hpp 末尾 include（模板成员的定义）。画笼子的窗口是平台的：P::ArenaWin。
 
 namespace coolcat {
@@ -58,7 +60,7 @@ void VisitCompanionT<P>::challenge(const Peer& peer) {
         postNotice(keep->didConnect() ? "🥊 「" + peerName + "」那边断了，战书没送到"
                                       : "🥊 连不上「" + peerName + "」，战书没送到");
     };
-    link->send(VisitMessage::challenge(card, network.myID));
+    link->send(VisitMessage::challenge(card, network.myID, true));
     postNotice("🥊 战书送到「" + peerName + "」家了，等它应战…");
 }
 
@@ -85,7 +87,7 @@ void VisitCompanionT<P>::handleChallengeReply(const VisitMessage& message) {
             const int theirAfter =
                 CombatPower::applying(CombatPower::Bout::challenged, !challengerWins, theirBefore, 1 - chance);
             ArenaMatch match;
-            match.script = ArenaScript(message.seed, challengerWins);
+            match.script = ArenaScript(message.seed, challengerWins, message.prep.value_or(0));
             match.mySide = ArenaScript::Side::challenger;
             match.myName = CatProfileMine().displayName();
             match.opponent = profile;
@@ -125,7 +127,8 @@ void VisitCompanionT<P>::dropChallengeLink() {
 
 /// 收到战书：走得开就冒气泡问你应不应战，走不开直接回 busy
 template <class P>
-void VisitCompanionT<P>::receivedChallenge(const CatProfile& profile, const LinkPtr& link) {
+void VisitCompanionT<P>::receivedChallenge(const CatProfile& profile, const std::optional<std::string>& peerID,
+                                          bool ring, const LinkPtr& link) {
     if (const std::optional<VisitBusyReason> reason = challengeRefusal()) {
         link->send(VisitMessage::busy(std::string(rawValue(*reason))), true);
         return;
@@ -140,7 +143,7 @@ void VisitCompanionT<P>::receivedChallenge(const CatProfile& profile, const Link
     bubble->setOpenProgress(0);
     bubble->onReply = [this] { answerChallenge(true); };
     bubble->onDismiss = [this] { answerChallenge(false); };
-    arenaInvite = ArenaInvite{profile, keep, bubble, 0};
+    arenaInvite = ArenaInvite{profile, keep, bubble, 0, peerID, ring};
     keep->onMessage = nullptr;
     keep->onClose = [this, key] {
         // 先拿住：下面从 incoming 里删掉时连接可能就析构了，而我们还在它的回调里
@@ -166,6 +169,8 @@ std::optional<VisitBusyReason> VisitCompanionT<P>::challengeRefusal() const {
     if (MyStamina::shared().isTired()) return VisitBusyReason::tired;
     if (arenaInvite || arenaChallenge) return VisitBusyReason::queued;
     if (arenaBout || isOut() || fight || fightRequest || clawGrab) return VisitBusyReason::away;
+    // 正在围观别人打：看完再说
+    if (ringside) return VisitBusyReason::away;
     return std::nullopt;
 }
 
@@ -218,19 +223,28 @@ void VisitCompanionT<P>::answerChallenge(bool accept, VisitBusyReason reason) {
     const std::vector<FightInjury> injuries = VisitFight::pickInjuries([] { return randomDouble(0, 1); });
     std::vector<std::string> raw;
     for (FightInjury injury : injuries) raw.emplace_back(rawValue(injury));
-    invite.link->send(VisitMessage::duel(card, seed, !iWin, raw), true);
+    // 发起方认得围观才开准备时间（旧版本收到 prep 也不认，会马上开打，两边就对不上了）
+    const double prep = invite.ring ? VisitService::ringPrep : 0;
+    invite.link->send(VisitMessage::duel(card, seed, !iWin, raw, prep > 0 ? std::optional<double>(prep) : std::nullopt),
+                      true);
     const PowerChange myPower = MyCombatPower::shared().record(CombatPower::Bout::challenged, iWin, chance);
     const PowerChange stamina = MyStamina::shared().spend(CombatPower::Bout::challenged, iWin, now());
     if (!iWin) MyInjuries::shared().state.add(injuries, now());
     const int theirAfter = CombatPower::applying(CombatPower::Bout::challenger, !iWin, theirBefore, 1 - chance);
     ArenaMatch match;
-    match.script = ArenaScript(seed, !iWin);
+    match.script = ArenaScript(seed, !iWin, prep);
     match.mySide = ArenaScript::Side::challenged;
     match.myName = card.displayName();
     match.opponent = invite.profile;
     match.myPower = myPower;
     match.theirPower = {theirBefore, theirAfter};
-    startArena(match, stamina, invite.profile.displayName());
+    std::optional<RingsideBroadcast> broadcast;
+    if (prep > 0) {
+        broadcast = inviteRingside(VisitMessage::ringside(invite.profile, card, 1 - chance, prep), invite.from, seed,
+                                   !iWin);
+    }
+    if (broadcast) match.prepCaption = "请了 " + std::to_string(broadcast->links.size()) + " 位同事围观押注";
+    startArena(match, stamina, invite.profile.displayName(), broadcast);
 }
 
 /// 摆好问你应不应战的气泡；30 秒没点算没理
@@ -258,11 +272,14 @@ void VisitCompanionT<P>::stepArenaInvite(float dt, const HomeBubbleAnchor& ancho
 
 /// cooldownKey：菜单里认人用的名字（发起方用对方登记的名字，名片上的名字可能和登记的对不上）
 template <class P>
-void VisitCompanionT<P>::startArena(const ArenaMatch& match, PowerChange stamina, const std::string& cooldownKey) {
+void VisitCompanionT<P>::startArena(const ArenaMatch& match, PowerChange stamina, const std::string& cooldownKey,
+                                   std::optional<RingsideBroadcast> ringsideCall) {
     arenaCooldowns[cooldownKey] = now() + arenaCooldown;
     notebook.fought(match.iWon(), match.opponent.displayName());
     network.refreshAdvertisement();
-    arenaBout = ArenaBout{match, P::mediaTime(), std::make_shared<ArenaWin>(), stamina};
+    // 正在围观别人那一场（发战书前就开始看了）：自己要上场，那场不看了
+    cancelRingside(std::nullopt);
+    arenaBout = ArenaBout{match, P::mediaTime(), std::make_shared<ArenaWin>(), stamina, std::move(ringsideCall)};
     postNotice("🥊 八角笼约架：你家猫 vs 「" + match.opponent.displayName() + "」，开打！");
 }
 
@@ -276,10 +293,12 @@ ArenaCatControl VisitCompanionT<P>::stepArena(double at, const Rect& visible, fl
         postNotice("🥊 「" + peerName + "」一直没回战书");
     }
     if (!arenaBout) return {};
+    const double time = at - arenaBout->start;
+    if (time >= arenaBout->match.script.betsClose()) revealRingside();
     const ArenaBout bout = *arenaBout;
-    const double time = at - bout.start;
-    if (time >= ArenaScript::duration) {
-        const Pt exit = bout.window->myFeetOnScreen(bout.match, ArenaScript::duration - 0.01);
+    const ArenaScript& script = bout.match.script;
+    if (time >= script.totalDuration()) {
+        const Pt exit = bout.window->myFeetOnScreen(bout.match, script.totalDuration() - 0.01);
         endArena();
         return {ArenaCatControl::Kind::release, exit};
     }
@@ -298,6 +317,10 @@ void VisitCompanionT<P>::endArena() {
     const ArenaBout bout = *arenaBout;
     arenaBout.reset();
     bout.window->orderOut();
+    // 还没揭晓就散了（藏起来、关了串门）：连接一关，围观的那边当这场没打成，押的退回去
+    if (bout.ringside && !bout.ringside->revealed) {
+        for (const LinkPtr& link : bout.ringside->links) link->close();
+    }
     const ArenaMatch& match = bout.match;
     const std::string power =
         "⚔️ " + std::to_string(match.myPower.before) + " → " + std::to_string(match.myPower.after);
@@ -308,11 +331,12 @@ void VisitCompanionT<P>::endArena() {
                             : "🤕 八角笼里输给了「" + name + "」（" + power + stamina + "）");
 }
 
-/// 关了串门、藏起来：战书都作废（正在演的那一场照样演完，输赢早记上了）
+/// 关了串门、藏起来：战书都作废（正在演的那一场照样演完，输赢早记上了），围观的那一场也不看了（押的退回去）
 template <class P>
 void VisitCompanionT<P>::cancelArenaRequests() {
     if (arenaChallenge) dropChallengeLink();
     if (arenaInvite) answerChallenge(false, VisitBusyReason::off);
+    cancelRingside(std::nullopt);
 }
 
 /// 自家猫的样子：在笼子里打的时候桌面上的猫整只不画

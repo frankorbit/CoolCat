@@ -250,8 +250,33 @@ enum ArenaArt {
         ctx.restoreGState()
     }
 
-    /// 结果牌：「🏆 你赢了！」和两边战斗力的涨跌
-    static func drawResult(won: Bool, lines: [String], age: Double, layout: Layout, in ctx: CGContext) {
+    /// 准备时间：血条下面一块倒数牌（大数字 + 一行说明），最后 3 秒数字变红
+    static func drawPrep(seconds: Double, caption: String, layout: Layout, in ctx: CGContext) {
+        let unit = layout.unit
+        let count = max(1, Int(seconds.rounded(.up)))
+        // 每跳一个数字放大一下再缩回去
+        let beat = CGFloat(seconds - seconds.rounded(.down))
+        let pop = 1 + 0.25 * max(0, beat - 0.75) / 0.25
+        let card = CGRect(x: layout.center.x - 110 * unit, y: 70 * unit, width: 220 * unit, height: 64 * unit)
+        ctx.saveGState()
+        ctx.addPath(CGPath(roundedRect: card, cornerWidth: 12 * unit, cornerHeight: 12 * unit, transform: nil))
+        ctx.setFillColor(NSColor(calibratedWhite: 0.06, alpha: 0.78).cgColor)
+        ctx.fillPath()
+        let fill = count <= 3 ? red : NSColor(calibratedRed: 1, green: 0.84, blue: 0.22, alpha: 1)
+        FightFlourish.drawOutlined("\(count)", at: CGPoint(x: card.midX, y: card.minY + 24 * unit),
+                                   size: 30 * unit * pop, fill: fill, stroke: .black, angle: 0, in: ctx)
+        let font = NSFont.systemFont(ofSize: 12 * unit, weight: .semibold)
+        let text = NSAttributedString(string: "⏱ " + caption,
+                                      attributes: [.font: font, .foregroundColor: NSColor(calibratedWhite: 0.92,
+                                                                                          alpha: 1)])
+        text.draw(at: CGPoint(x: card.midX - text.size().width / 2, y: card.minY + 43 * unit))
+        ctx.restoreGState()
+    }
+
+    /// 结果牌：标题（「你赢了！」「「阿橘」赢了！」）和两边战斗力的涨跌（围观时多一行押注输赢）
+    static func drawResult(title: String, good: Bool, lines: [String], age: Double, layout: Layout,
+                           in ctx: CGContext) {
+        let won = good
         guard age >= 0 else { return }
         let unit = layout.unit
         let drop = FightFlourish.easeOut(CGFloat(age / 0.35))
@@ -268,7 +293,7 @@ enum ArenaArt {
         ctx.strokePath()
         let titleFill = won ? NSColor(calibratedRed: 1, green: 0.84, blue: 0.22, alpha: 1)
             : NSColor(calibratedWhite: 0.9, alpha: 1)
-        FightFlourish.drawOutlined(won ? "你赢了！" : "你输了…", at: CGPoint(x: card.midX, y: card.minY + 28 * unit),
+        FightFlourish.drawOutlined(title, at: CGPoint(x: card.midX, y: card.minY + 28 * unit),
                                    size: 26 * unit, fill: titleFill, stroke: .black, angle: 0, in: ctx)
         let font = NSFont.systemFont(ofSize: 13 * unit, weight: .semibold)
         for (index, line) in lines.enumerated() {

@@ -379,6 +379,7 @@ private:
     void updateArena(double now, const RoamScreen& homeScreen, float unit, CatPhysics& physics,
                      VisitCompanion& visits) {
         const ArenaCatControl control = visits.stepArena(now, homeScreen.visibleFrame, unit);
+        visits.stepRingside(now, homeScreen.visibleFrame, unit);
         switch (control.kind) {
             case ArenaCatControl::Kind::none: break;
             case ArenaCatControl::Kind::hold:

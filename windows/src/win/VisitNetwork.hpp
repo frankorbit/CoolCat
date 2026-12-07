@@ -1190,6 +1190,8 @@ public:
         bool clawAware = false;
         /// 登记里写着 arena=1：认得约架（八角笼）
         bool arenaAware = false;
+        /// 登记里写着 ring=1：认得围观八角笼（收得了 ringside），约架时能开准备时间
+        bool ringAware = false;
         /// 登记里写着的战斗力（pw=；旧版本没写）
         std::optional<int> power;
 
@@ -1207,7 +1209,7 @@ public:
         friend bool operator==(const Peer& a, const Peer& b) {
             return a.id == b.id && a.name == b.name && a.endpoint == b.endpoint && a.version == b.version &&
                    a.door == b.door && a.clawAware == b.clawAware && a.arenaAware == b.arenaAware &&
-                   a.power == b.power;
+                   a.ringAware == b.ringAware && a.power == b.power;
         }
         friend bool operator!=(const Peer& a, const Peer& b) { return !(a == b); }
     };
@@ -1582,6 +1584,7 @@ private:
             {VisitService::revisionKey, std::to_string(static_cast<long long>(coolcat::now() * 1000))},
             {VisitService::clawKey, "1"},
             {VisitService::arenaKey, "1"},
+            {VisitService::ringKey, "1"},
             {VisitService::powerKey, std::to_string(MyCombatPower::shared().value())},
         };
         for (const auto& entry : entries) {
@@ -1904,6 +1907,7 @@ private:
             peer.door = door;
             peer.clawAware = txtValue(service, VisitService::clawKey) == std::optional<std::string>("1");
             peer.arenaAware = txtValue(service, VisitService::arenaKey) == std::optional<std::string>("1");
+            peer.ringAware = txtValue(service, VisitService::ringKey) == std::optional<std::string>("1");
             if (auto raw = txtValue(service, VisitService::powerKey)) {
                 char* end = nullptr;
                 const long parsed = std::strtol(raw->c_str(), &end, 10);

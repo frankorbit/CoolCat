@@ -1723,6 +1723,18 @@ void appendVisitMenu(AppState& app, HMENU menu, VisitMenuBuilder& builder) {
                         std::to_string(Stamina::maximum) +
                         (Stamina::isTired(stamina) ? "（累趴了，歇会儿或喂条小鱼干）" : ""),
                     false);
+        MyFishJar::shared().refill();
+        const std::string allowance = std::to_string(MyFishJar::allowance);
+        builder.add(sub,
+                    "🐟 鱼干罐 " + std::to_string(MyFishJar::shared().value()) + " 条（围观八角笼时押注用，每天不到 " +
+                        allowance + " 条补到 " + allowance + " 条）",
+                    false);
+        if (visits.ringside) {
+            builder.add(sub,
+                        "👀 正在围观「" + visits.ringside->challenger.displayName() + "」vs「" +
+                            visits.ringside->challenged.displayName() + "」",
+                        false);
+        }
         if (visits.arenaBout) {
             builder.add(sub, "🥊 正在八角笼里和「" + visits.arenaBout->match.opponent.displayName() + "」打…", false);
         } else if (visits.arenaChallenge) {

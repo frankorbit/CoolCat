@@ -5,6 +5,7 @@
 //     VisitorRoamWindow / VisitorDecor（各自文件开头有用法）
 //   · ClawWin：这里的 ClawWindow（机械飞爪，点击穿透的分层窗口）
 //   · ArenaWin：ArenaWindow.hpp（八角笼，点击穿透的分层窗口）
+//   · RingsideWin：RingsideWindow.hpp（围观小笼子，点得到筹码的分层窗口）
 //   · FightCloud：这里的 FightCloudWindow（Swift 的 FightCloudWindow + FightOverlayView：点击穿透的分层窗口，
 //     画对峙的闪电、扭打的烟尘、打完散开的尘团）
 //   · 图片：VisitLetterImage（WIC 编码 / 校验 / 解码）、VisitImageViewer（放大看、另存）
@@ -36,6 +37,7 @@
 #include "VisitUrgentOverlay.hpp"
 #include "VisitorRoamWindow.hpp"
 #include "ArenaWindow.hpp"
+#include "RingsideWindow.hpp"
 #include "VisitCompanion.hpp"
 
 namespace coolcat {
@@ -266,6 +268,7 @@ struct WinVisitPlatform {
     using FightCloud = FightCloudWindow;
     using ClawWin = ClawWindow;
     using ArenaWin = ArenaWindow;
+    using RingsideWin = RingsideWindow;
 
     static double mediaTime() { return coolcat::mediaTime(); }
 

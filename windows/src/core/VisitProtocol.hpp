@@ -163,7 +163,8 @@ inline int of(const CatProfile& profile) { return clamp(profile.stamina.value_or
 /// C++：有关联值的枚举 → kind + 各 case 的字段（只有当前 case 的字段有意义），用同名静态函数构造
 struct VisitMessage {
     enum class Kind {
-        knock, welcome, answering, busy, enter, recall, read, happened, fought, bye, grab, grabbed, challenge, duel
+        knock, welcome, answering, busy, enter, recall, read, happened, fought, bye, grab, grabbed, challenge, duel,
+        ringside, ringResult
     };
 
     Kind kind = Kind::welcome;
@@ -196,6 +197,14 @@ struct VisitMessage {
     /// 这一场的种子、谁赢（injuries 是输的那只落下的伤）
     int64_t seed = 0;
     bool challengerWins = false;
+    /// challenge：发起方认得围观（ring=1 的版本才带 true），对方可以开 10 秒准备时间让同事押注
+    std::optional<bool> ring;
+    /// duel：亮相后定格倒数几秒（发起方没带 ring 时不写）
+    std::optional<double> prep;
+    // ringside（profile 是发起方的名片，opponent 是被挑战方的）：发起方的胜率、准备时间（必填）
+    // ringResult：种子、谁赢（seed / challengerWins）
+    CatProfile opponent;
+    double chance = 0.5;
 
     static VisitMessage knock(CatProfile profile, std::optional<int> version = std::nullopt,
                               std::optional<std::string> letter = std::nullopt,
@@ -256,22 +265,45 @@ struct VisitMessage {
         return m;
     }
 
-    /// 下战书（第 8 版起，只发给认得约架的同事）：发起方的名片（带战斗力）、这次启动的编号
-    static VisitMessage challenge(CatProfile profile, std::optional<std::string> from = std::nullopt) {
+    /// 下战书（第 8 版起，只发给认得约架的同事）：发起方的名片（带战斗力）、这次启动的编号；
+    /// ring：发起方认得围观，对方可以开 10 秒准备时间让同事押注
+    static VisitMessage challenge(CatProfile profile, std::optional<std::string> from = std::nullopt,
+                                  std::optional<bool> ring = std::nullopt) {
         VisitMessage m = of(Kind::challenge);
         m.profile = std::move(profile);
         m.from = std::move(from);
+        m.ring = ring;
         return m;
     }
     /// 被挑战方点了应战：它的名片、这一场的种子、谁赢、输的那只落下哪些伤。
     /// 结果由被挑战方掷（它输了不扣分，没理由作弊），两边照同一个种子演同一场；不应战回 busy
+    /// prep：亮相后定格倒数几秒（发起方没带 ring 时不写，旧版本照旧马上开打）
     static VisitMessage duel(CatProfile profile, int64_t seed, bool challengerWins,
-                             std::optional<std::vector<std::string>> injuries = std::nullopt) {
+                             std::optional<std::vector<std::string>> injuries = std::nullopt,
+                             std::optional<double> prep = std::nullopt) {
         VisitMessage m = of(Kind::duel);
         m.profile = std::move(profile);
         m.seed = seed;
         m.challengerWins = challengerWins;
         m.injuries = std::move(injuries);
+        m.prep = prep;
+        return m;
+    }
+    /// 八角笼开打了，请局域网里的同事围观（被挑战方应战后发给登记里写着 ring=1 的同事，不发给两个当事人）：
+    /// 两边的名片、发起方的胜率、准备时间。结果先不说：准备时间倒数完才在同一条连接上发 ringResult，发完就关
+    static VisitMessage ringside(CatProfile challenger, CatProfile challenged, double chance, double prep) {
+        VisitMessage m = of(Kind::ringside);
+        m.profile = std::move(challenger);
+        m.opponent = std::move(challenged);
+        m.chance = chance;
+        m.prep = prep;
+        return m;
+    }
+    /// 押注截止，揭晓这一场：种子、谁赢。没等到这条连接就断了 = 这场没打成，押的退回去
+    static VisitMessage ringResult(int64_t seed, bool challengerWins) {
+        VisitMessage m = of(Kind::ringResult);
+        m.seed = seed;
+        m.challengerWins = challengerWins;
         return m;
     }
 
@@ -295,6 +327,8 @@ struct VisitMessage {
             case Kind::grabbed: return "grabbed";
             case Kind::challenge: return "challenge";
             case Kind::duel: return "duel";
+            case Kind::ringside: return "ringside";
+            case Kind::ringResult: return "ringResult";
         }
         return "welcome";
     }
@@ -335,12 +369,24 @@ struct VisitMessage {
             case Kind::challenge:
                 body.set("profile", profile.encode());
                 if (from) body.set("from", *from);
+                if (ring) body.set("ring", *ring);
                 break;
             case Kind::duel:
                 body.set("profile", profile.encode());
                 body.set("seed", seed);
                 body.set("challengerWins", challengerWins);
                 if (injuries) body.set("injuries", codable::stringArray(*injuries));
+                if (prep) body.set("prep", *prep);
+                break;
+            case Kind::ringside:
+                body.set("challenger", profile.encode());
+                body.set("challenged", opponent.encode());
+                body.set("chance", chance);
+                body.set("prep", prep.value_or(0));
+                break;
+            case Kind::ringResult:
+                body.set("seed", seed);
+                body.set("challengerWins", challengerWins);
                 break;
             case Kind::welcome:
             case Kind::answering:
@@ -364,7 +410,7 @@ struct VisitMessage {
         std::optional<Kind> kind;
         for (Kind k : {Kind::knock, Kind::welcome, Kind::answering, Kind::busy, Kind::enter, Kind::recall, Kind::read,
                        Kind::happened, Kind::fought, Kind::bye, Kind::grab, Kind::grabbed, Kind::challenge,
-                       Kind::duel}) {
+                       Kind::duel, Kind::ringside, Kind::ringResult}) {
             if (key == caseName(k)) kind = k;
         }
         if (!kind) return std::nullopt;
@@ -423,6 +469,7 @@ struct VisitMessage {
                 m.profile = std::move(*profile);
                 if (*kind == Kind::challenge) {
                     m.from = codable::optionalString(body, "from", ok);
+                    m.ring = codable::optionalBool(body, "ring", ok);
                     break;
                 }
                 // duel：种子、谁赢必填
@@ -434,6 +481,35 @@ struct VisitMessage {
                 m.seed = *seedValue;
                 m.challengerWins = *winsValue;
                 m.injuries = codable::optionalStringArray(body, "injuries", ok);
+                m.prep = codable::optionalDouble(body, "prep", ok);
+                break;
+            }
+            case Kind::ringside: {
+                // 两张名片、胜率、准备时间都必填
+                const Json* challengerJson = body.find("challenger");
+                const Json* challengedJson = body.find("challenged");
+                if (!challengerJson || !challengedJson) return std::nullopt;
+                auto challenger = CatProfile::decode(*challengerJson);
+                auto challenged = CatProfile::decode(*challengedJson);
+                const Json* chanceJson = body.find("chance");
+                const Json* prepJson = body.find("prep");
+                auto chanceValue = chanceJson ? chanceJson->asDouble() : std::nullopt;
+                auto prepValue = prepJson ? prepJson->asDouble() : std::nullopt;
+                if (!challenger || !challenged || !chanceValue || !prepValue) return std::nullopt;
+                m.profile = std::move(*challenger);
+                m.opponent = std::move(*challenged);
+                m.chance = *chanceValue;
+                m.prep = *prepValue;
+                break;
+            }
+            case Kind::ringResult: {
+                const Json* seedJson = body.find("seed");
+                const Json* winsJson = body.find("challengerWins");
+                auto seedValue = seedJson ? seedJson->asInt64() : std::nullopt;
+                auto winsValue = winsJson ? winsJson->asBool() : std::nullopt;
+                if (!seedValue || !winsValue) return std::nullopt;
+                m.seed = *seedValue;
+                m.challengerWins = *winsValue;
                 break;
             }
             case Kind::welcome:
@@ -503,10 +579,13 @@ inline bool operator==(const VisitMessage& a, const VisitMessage& b) {
         case Kind::bye: return a.reply == b.reply;
         case Kind::grab: return a.profile == b.profile && a.from == b.from;
         case Kind::grabbed: return a.profile == b.profile && a.version == b.version;
-        case Kind::challenge: return a.profile == b.profile && a.from == b.from;
+        case Kind::challenge: return a.profile == b.profile && a.from == b.from && a.ring == b.ring;
         case Kind::duel:
             return a.profile == b.profile && a.seed == b.seed && a.challengerWins == b.challengerWins &&
-                   a.injuries == b.injuries;
+                   a.injuries == b.injuries && a.prep == b.prep;
+        case Kind::ringside:
+            return a.profile == b.profile && a.opponent == b.opponent && a.chance == b.chance && a.prep == b.prep;
+        case Kind::ringResult: return a.seed == b.seed && a.challengerWins == b.challengerWins;
         case Kind::welcome:
         case Kind::answering:
         case Kind::enter:
@@ -725,6 +804,10 @@ struct VisitService {
     static constexpr const char* clawKey = "claw";
     /// 认得约架（收得了 challenge）
     static constexpr const char* arenaKey = "arena";
+    /// 认得围观八角笼（收得了 ringside、约架时开得了准备时间）
+    static constexpr const char* ringKey = "ring";
+    /// 约架的准备时间（押注时间）
+    static constexpr double ringPrep = 10.0;
     /// 现在的战斗力（同事菜单里算胜率用）
     static constexpr const char* powerKey = "pw";
     /// 门的模式变了以后过这么久各再登记一遍：组播会丢包，同事错过了第一次的通告就会一直认缓存里的旧门

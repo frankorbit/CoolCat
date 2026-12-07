@@ -47,9 +47,9 @@ public:
 
     void orderOut() { surface_->hide(); }
 
-    /// 自家猫这一刻站在哪（Mac 屏幕坐标）：散场时从这儿跳出笼子、自己走回座位
+    /// 自家猫这一刻站在哪（Mac 屏幕坐标）：散场时从这儿跳出笼子、自己走回座位。time 含准备时间
     Pt myFeetOnScreen(const ArenaMatch& match, double time) const {
-        const Pt local = ArenaScene::feet(match.mySide, match, time);
+        const Pt local = ArenaScene::feet(match.mySide, match, match.script.scriptTime(time));
         return Pt{frame_.minX() + local.x * unit_, frame_.maxY() - local.y * unit_};
     }
 

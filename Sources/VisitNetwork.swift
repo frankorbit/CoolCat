@@ -104,6 +104,8 @@ final class VisitNetwork {
         var clawAware = false
         /// 登记里写着 arena=1：认得约架（八角笼）
         var arenaAware = false
+        /// 登记里写着 ring=1：认得围观八角笼（收得了 ringside），约架时能开准备时间
+        var ringAware = false
         /// 登记里写着的战斗力（pw=；旧版本没写，nil）
         var power: Int?
 
@@ -281,6 +283,7 @@ final class VisitNetwork {
         txt[VisitService.revisionKey] = String(Int64(Date().timeIntervalSince1970 * 1000))
         txt[VisitService.clawKey] = "1"
         txt[VisitService.arenaKey] = "1"
+        txt[VisitService.ringKey] = "1"
         txt[VisitService.powerKey] = String(MyCombatPower.shared.value)
         return NWListener.Service(name: "CoolCat-\(myID)", type: VisitService.type, domain: nil, txtRecord: txt)
     }
@@ -308,6 +311,7 @@ final class VisitNetwork {
             found.append(Peer(id: id, name: name.isEmpty ? "同事的猫" : name, endpoint: result.endpoint,
                               version: version, door: door, clawAware: txt[VisitService.clawKey] == "1",
                               arenaAware: txt[VisitService.arenaKey] == "1",
+                              ringAware: txt[VisitService.ringKey] == "1",
                               power: txt[VisitService.powerKey].flatMap { Int($0) }.map(CombatPower.clamp)))
         }
         found.sort { $0.name < $1.name }

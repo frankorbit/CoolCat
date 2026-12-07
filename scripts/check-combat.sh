@@ -7,7 +7,7 @@ CHECK_DIR="$(mktemp -d)"
 trap 'rm -rf "$CHECK_DIR"' EXIT
 swiftc -module-cache-path "$CHECK_DIR/cache" \
     "$ROOT/Sources/CatRoam.swift" \
-    "$ROOT/Sources/VisitProtocol.swift" "$ROOT/Sources/CombatPower.swift" \
+    "$ROOT/Sources/VisitProtocol.swift" "$ROOT/Sources/CombatPower.swift" "$ROOT/Sources/FishJar.swift" \
     "$ROOT/Sources/FightBrawlFX.swift" \
     "$ROOT/Sources/ArenaScript.swift" \
     "$ROOT/tests/combat/main.swift" \

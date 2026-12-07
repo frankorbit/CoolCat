@@ -14,6 +14,10 @@ struct ArenaChallenge {
 /// 同事下给我的战书：自家猫头顶冒个气泡问你应不应战
 struct ArenaInvite {
     let profile: CatProfile
+    /// 发起方这次启动的编号（请同事围观时不发给它）
+    let from: String?
+    /// 发起方认得围观：应战时开准备时间、请同事押注
+    let ring: Bool
     let link: VisitLink
     let bubble: VisitBubbleWindow
     var age: CFTimeInterval = 0
@@ -26,6 +30,16 @@ struct ArenaBout {
     let window: ArenaWindow
     /// 自家猫体力的涨跌（散场气泡里写）
     let stamina: (before: Int, after: Int)
+    /// 请来围观的同事（被挑战方才有）：准备时间倒数完在这些连接上揭晓结果
+    var ringside: RingsideBroadcast?
+}
+
+/// 被挑战方请同事围观：连着每位同事，押注截止时告诉它们谁赢
+struct RingsideBroadcast {
+    let links: [VisitLink]
+    let seed: Int
+    let challengerWins: Bool
+    var revealed = false
 }
 
 /// 八角笼这一帧要 AppDelegate 怎么摆自家猫
@@ -46,6 +60,8 @@ enum ArenaCatControl: Equatable {
 ///     被挑战方 → 头顶冒气泡问主人应不应战（30 秒没点算没理）→ 应战就掷骰子、回 duel（种子、谁赢、输的伤）/ 不应战回 busy
 ///     两边各自记上战斗力和体力的涨跌（开打前就记，中途退出也躲不掉），按同一个种子演同一场：
 ///     笼子从天而降，自家猫跳进笼子，三个回合打完分胜负，笼子升走，猫自己走回座位
+///     两边都认得围观（challenge 带 ring）：亮相后定格 10 秒准备时间，被挑战方同时请局域网里的同事围观押注
+///     （VisitCompanionRingside），倒数完再揭晓结果
 extension VisitCompanion {
     /// 战书等对方点多久（对方 30 秒没点算没理，这边多等 10 秒）
     static let challengeTimeout: CFTimeInterval = answerWindow + 10
@@ -91,14 +107,14 @@ extension VisitCompanion {
             self.arenaChallenge = nil
             self.onNotice?(link.didConnect ? "🥊 「\(peer.name)」那边断了，战书没送到" : "🥊 连不上「\(peer.name)」，战书没送到")
         }
-        link.send(.challenge(profile: card, from: network.myID))
+        link.send(.challenge(profile: card, from: network.myID, ring: true))
         onNotice?("🥊 战书送到「\(peer.name)」家了，等它应战…")
     }
 
     private func handleChallengeReply(_ message: VisitMessage) {
         guard let current = arenaChallenge else { return }
         switch message {
-        case let .duel(profile, seed, challengerWins, injuries):
+        case let .duel(profile, seed, challengerWins, injuries, prep):
             dropChallengeLink()
             let theirBefore = CombatPower.of(profile)
             // 和对方掷骰子时用的是同一个胜率（两边名片上的战斗力、体力），涨跌才对得上
@@ -111,7 +127,8 @@ extension VisitCompanion {
             }
             let theirAfter = CombatPower.applying(.challenged, won: !challengerWins, chance: 1 - chance,
                                                   to: theirBefore)
-            startArena(ArenaMatch(script: ArenaScript(seed: seed, challengerWins: challengerWins), mySide: .challenger,
+            startArena(ArenaMatch(script: ArenaScript(seed: seed, challengerWins: challengerWins, prep: prep ?? 0),
+                                  mySide: .challenger,
                                   myName: CatProfile.mine.displayName, opponent: profile, myPower: myPower,
                                   theirPower: (theirBefore, theirAfter)), stamina: stamina,
                        cooldownKey: current.peerName)
@@ -139,7 +156,7 @@ extension VisitCompanion {
     // MARK: Challenged
 
     /// 收到战书：走得开就冒气泡问你应不应战，走不开直接回 busy
-    func receivedChallenge(from profile: CatProfile, link: VisitLink) {
+    func receivedChallenge(from profile: CatProfile, peerID: String?, ring: Bool, link: VisitLink) {
         let key = ObjectIdentifier(link)
         if let reason = challengeRefusal(from: profile) {
             link.send(.busy(reason: reason.rawValue), thenClose: true)
@@ -152,7 +169,7 @@ extension VisitCompanion {
         bubble.setOpenProgress(0)
         bubble.onReply = { [weak self] in self?.answerChallenge(accept: true) }
         bubble.onDismiss = { [weak self] in self?.answerChallenge(accept: false) }
-        arenaInvite = ArenaInvite(profile: profile, link: link, bubble: bubble)
+        arenaInvite = ArenaInvite(profile: profile, from: peerID, ring: ring, link: link, bubble: bubble)
         link.onMessage = nil
         link.onClose = { [weak self, weak link] in
             guard let self else { return }
@@ -172,6 +189,8 @@ extension VisitCompanion {
         if MyStamina.shared.isTired { return .tired }
         if arenaInvite != nil || arenaChallenge != nil { return .queued }
         if arenaBout != nil || isOut || fight != nil || fightRequest != nil || clawGrab != nil { return .away }
+        // 正在围观别人打：看完再说
+        if ringside != nil { return .away }
         return nil
     }
 
@@ -213,16 +232,24 @@ extension VisitCompanion {
         let iWin = Double.random(in: 0..<1) < chance
         let seed = Int.random(in: 0..<Int(Int32.max))
         let injuries = VisitFight.pickInjuries { Double.random(in: 0..<1) }
-        invite.link.send(.duel(profile: card, seed: seed, challengerWins: !iWin, injuries: injuries.map(\.rawValue)),
+        // 发起方认得围观才开准备时间（旧版本收到 prep 也不认，会马上开打，两边就对不上了）
+        let prep = invite.ring ? VisitService.ringPrep : 0
+        invite.link.send(.duel(profile: card, seed: seed, challengerWins: !iWin, injuries: injuries.map(\.rawValue),
+                               prep: prep > 0 ? prep : nil),
                          thenClose: true)
         let myPower = MyCombatPower.shared.record(.challenged, won: iWin, chance: chance)
         let stamina = MyStamina.shared.spend(.challenged, won: iWin)
         if !iWin { MyInjuries.shared.state.add(injuries, at: Date()) }
         let theirAfter = CombatPower.applying(.challenger, won: !iWin, chance: 1 - chance, to: theirBefore)
-        startArena(ArenaMatch(script: ArenaScript(seed: seed, challengerWins: !iWin), mySide: .challenged,
-                              myName: card.displayName, opponent: invite.profile, myPower: myPower,
-                              theirPower: (theirBefore, theirAfter)), stamina: stamina,
-                   cooldownKey: invite.profile.displayName)
+        let ringside = prep > 0
+            ? inviteRingside(.ringside(challenger: invite.profile, challenged: card, chance: 1 - chance, prep: prep),
+                             excluding: invite.from, seed: seed, challengerWins: !iWin)
+            : nil
+        var match = ArenaMatch(script: ArenaScript(seed: seed, challengerWins: !iWin, prep: prep), mySide: .challenged,
+                               myName: card.displayName, opponent: invite.profile, myPower: myPower,
+                               theirPower: (theirBefore, theirAfter))
+        if let count = ringside?.links.count { match.prepCaption = "请了 \(count) 位同事围观押注" }
+        startArena(match, stamina: stamina, cooldownKey: invite.profile.displayName, ringside: ringside)
     }
 
     /// 摆好问你应不应战的气泡；30 秒没点算没理
@@ -245,11 +272,15 @@ extension VisitCompanion {
     // MARK: Bout
 
     /// cooldownKey：菜单里认人用的名字（发起方用对方登记的名字，名片上的名字可能和登记的对不上）
-    private func startArena(_ match: ArenaMatch, stamina: (before: Int, after: Int), cooldownKey: String) {
+    private func startArena(_ match: ArenaMatch, stamina: (before: Int, after: Int), cooldownKey: String,
+                            ringside: RingsideBroadcast? = nil) {
         arenaCooldowns[cooldownKey] = Date().addingTimeInterval(Self.arenaCooldown)
         notebook.fought(won: match.iWon, guest: match.opponent.displayName)
         network.refreshAdvertisement()
-        arenaBout = ArenaBout(match: match, start: CACurrentMediaTime(), window: ArenaWindow(), stamina: stamina)
+        // 正在围观别人那一场（发战书前就开始看了）：自己要上场，那场不看了
+        cancelRingside(notice: nil)
+        arenaBout = ArenaBout(match: match, start: CACurrentMediaTime(), window: ArenaWindow(), stamina: stamina,
+                              ringside: ringside)
         onNotice?("🥊 八角笼约架：你家猫 vs 「\(match.opponent.displayName)」，开打！")
     }
 
@@ -262,8 +293,10 @@ extension VisitCompanion {
         }
         guard let bout = arenaBout else { return .none }
         let time = now - bout.start
-        guard time < ArenaScript.duration else {
-            let exit = bout.window.myFeetOnScreen(bout.match, time: ArenaScript.duration - 0.01)
+        let script = bout.match.script
+        if time >= script.betsClose { revealRingside() }
+        guard time < script.totalDuration else {
+            let exit = bout.window.myFeetOnScreen(bout.match, time: script.totalDuration - 0.01)
             endArena()
             return .release(exit)
         }
@@ -276,6 +309,8 @@ extension VisitCompanion {
     /// 散场：收起笼子，冒结果气泡
     func endArena() {
         guard let bout = arenaBout else { return }
+        // 还没揭晓就散了（藏起来、关了串门）：连接一关，围观的那边当这场没打成，押的退回去
+        if let ringside = bout.ringside, !ringside.revealed { ringside.links.forEach { $0.close() } }
         arenaBout = nil
         bout.window.orderOut(nil)
         let match = bout.match
@@ -285,10 +320,11 @@ extension VisitCompanion {
             : "🤕 八角笼里输给了「\(match.opponent.displayName)」（\(power)\(stamina)）")
     }
 
-    /// 关了串门、藏起来：战书都作废（正在演的那一场照样演完，输赢早记上了）
+    /// 关了串门、藏起来：战书都作废（正在演的那一场照样演完，输赢早记上了），围观的那一场也不看了（押的退回去）
     func cancelArenaRequests() {
         if arenaChallenge != nil { dropChallengeLink() }
         if arenaInvite != nil { answerChallenge(accept: false, reason: .off) }
+        cancelRingside(notice: nil)
     }
 
     /// 自家猫的样子：在笼子里打的时候桌面上的猫整只不画

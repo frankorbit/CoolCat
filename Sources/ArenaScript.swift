@@ -9,6 +9,9 @@ import Foundation
 ///     3.4  对峙                  4.4  三个回合：第 1、3 回合一拳一拳对打，第 2 回合滚成一团烟尘
 ///     12.2 K.O.（输的被打飞）    13.8 结果（涨跌）        17.0 笼子升走          17.8 散场
 ///
+/// 准备时间（prep，两边都认得围观时 10 秒）：亮相演完先定格在亮相上，倒数 prep 秒给同事们押注，之后整条时间线往后挪 prep 秒。
+/// 剧本里的时间都按没有准备时间算：外面拿到的时间（rawTime）先用 scriptTime 换一下
+///
 /// 坐标：x 是笼子地面上的位置（−1 左边笼壁 … 1 右边笼壁，发起方在左），lift 是离地多高（笼子地面宽的一半为 1）
 struct ArenaScript: Equatable {
     enum Side: Equatable {
@@ -75,18 +78,47 @@ struct ArenaScript: Equatable {
     static let reach: CGFloat = 0.12
     private static let labels = ["啪！", "砰！", "喵！", "嗷！", "嘭！", "咚！"]
 
+    /// 押注的准备时间上限（对方发来的再长也只认这么多）
+    static let maxPrep = 15.0
+
     let seed: Int
     let challengerWins: Bool
+    /// 亮相后定格倒数多少秒（0 = 不停，旧版本对旧版本）
+    let prep: Double
     let strikes: [Strike]
 
     var winner: Side { challengerWins ? .challenger : .challenged }
     var loser: Side { winner.other }
 
-    init(seed: Int, challengerWins: Bool) {
+    init(seed: Int, challengerWins: Bool, prep: Double = 0) {
         self.seed = seed
         self.challengerWins = challengerWins
+        self.prep = min(Self.maxPrep, max(0, prep.isFinite ? prep : 0))
         strikes = Self.makeStrikes(seed: seed, winner: challengerWins ? .challenger : .challenged)
     }
+
+    // MARK: Prep
+
+    /// 整场多长（含准备时间）
+    var totalDuration: Double { Self.duration + prep }
+    /// 押注截止（rawTime）：准备时间倒数完，开始对峙
+    var betsClose: Double { Self.introEnd + prep }
+
+    /// rawTime 换成剧本时间：准备时间里定格在亮相的最后一刻，之后往回挪 prep 秒
+    func scriptTime(_ rawTime: Double) -> Double {
+        guard prep > 0, rawTime >= Self.introEnd - Self.prepHold else { return rawTime }
+        if rawTime < betsClose - Self.prepHold { return Self.introEnd - Self.prepHold }
+        return rawTime - prep
+    }
+
+    /// 准备时间还剩几秒（不在准备时间里 = nil）
+    func prepRemaining(at rawTime: Double) -> Double? {
+        guard prep > 0, rawTime >= Self.introEnd, rawTime < betsClose else { return nil }
+        return betsClose - rawTime
+    }
+
+    /// 定格在亮相结束前这么一点（停在 intro 上：VS 还亮着、两只猫竖着毛对视）
+    private static let prepHold = 0.001
 
     // MARK: Timeline
 

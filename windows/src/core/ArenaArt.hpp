@@ -178,9 +178,29 @@ struct ArenaArt {
         ctx.restoreGState();
     }
 
-    /// 结果牌：「你赢了！」和两边战斗力的涨跌
-    static void drawResult(Canvas& ctx, bool won, const std::vector<std::string>& lines, double age,
-                           const Layout& layout) {
+    /// 准备时间：血条下面一块倒数牌（大数字 + 一行说明），最后 3 秒数字变红
+    static void drawPrep(Canvas& ctx, double seconds, const std::string& caption, const Layout& layout) {
+        const float unit = layout.unit;
+        const int count = std::max(1, static_cast<int>(std::ceil(seconds)));
+        // 每跳一个数字放大一下再缩回去
+        const float beat = static_cast<float>(seconds - std::floor(seconds));
+        const float pop = 1 + 0.25f * std::max(0.0f, beat - 0.75f) / 0.25f;
+        const Rect card{layout.center.x - 110 * unit, 70 * unit, 220 * unit, 64 * unit};
+        ctx.saveGState();
+        fillRounded(ctx, card, 12 * unit, Color::white(0.06f, 0.78f));
+        const Color fill = count <= 3 ? red : Color{1, 0.84f, 0.22f, 1};
+        FightFlourish::drawOutlined(ctx, std::to_string(count), Pt{card.midX(), card.minY() + 24 * unit},
+                                    30 * unit * pop, fill, Color::white(0), 0);
+        const Font font{12 * unit, 0.3f};
+        const std::string text = "⏱ " + caption;
+        const Size box = ctx.measureText(text, font);
+        ctx.drawText(text, font, Color::white(0.92f), Pt{card.midX() - box.width / 2, card.minY() + 43 * unit});
+        ctx.restoreGState();
+    }
+
+    /// 结果牌：标题（「你赢了！」「「阿橘」赢了！」）和两边战斗力的涨跌（围观时多一行押注输赢）
+    static void drawResult(Canvas& ctx, const std::string& title, bool won, const std::vector<std::string>& lines,
+                           double age, const Layout& layout) {
         if (!(age >= 0)) return;
         const float unit = layout.unit;
         const float drop = FightFlourish::easeOut(static_cast<float>(age / 0.35));
@@ -196,7 +216,7 @@ struct ArenaArt {
         ctx.setStrokeColor(won ? Color{1, 0.8f, 0.2f, 1} : red);
         ctx.setLineWidth(2.5f * unit);
         ctx.strokePath();
-        FightFlourish::drawOutlined(ctx, won ? "你赢了！" : "你输了…", Pt{card.midX(), card.minY() + 28 * unit},
+        FightFlourish::drawOutlined(ctx, title, Pt{card.midX(), card.minY() + 28 * unit},
                                     26 * unit, won ? Color{1, 0.84f, 0.22f, 1} : Color::white(0.9f),
                                     Color::white(0), 0);
         const Font font{13 * unit, 0.3f};

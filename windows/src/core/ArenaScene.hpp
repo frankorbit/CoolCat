@@ -25,15 +25,22 @@ class ArenaScene {
 public:
     /// 烟尘回合的节奏（种子跟着这一场走，两边一样）和两只猫的毛色：换了一场才重算
     void prepare(const ArenaMatch& match) {
-        if (brawl_ && brawlSeed_ == match.script.seed) return;
+        const std::optional<std::string> left =
+            match.leftCat ? std::optional<std::string>(match.leftCat->displayName()) : std::nullopt;
+        if (brawl_ && brawlSeed_ == match.script.seed && brawlLeft_ == left) return;
         brawlSeed_ = match.script.seed;
+        brawlLeft_ = left;
         brawl_ = BrawlFX(static_cast<uint64_t>(match.script.seed), static_cast<float>(ArenaScript::cloudDuration()));
-        fighters_ = {CatRenderer::fighterColors(std::nullopt), CatRenderer::fighterColors(match.opponent)};
+        fighters_ = {CatRenderer::fighterColors(match.leftCat), CatRenderer::fighterColors(match.opponent)};
     }
 
-    void draw(Canvas& ctx, const ArenaMatch& match, double time) {
+    /// rawTime：这一场开打多久了（含准备时间）
+    void draw(Canvas& ctx, const ArenaMatch& match, double rawTime) {
         prepare(match);
-        drawAll(ctx, match, time);
+        drawAll(ctx, match, match.script.scriptTime(rawTime));
+        if (const auto left = match.script.prepRemaining(rawTime)) {
+            ArenaArt::drawPrep(ctx, *left, match.prepCaption, layout(match.script.scriptTime(rawTime)));
+        }
     }
 
     static Size size() { return ArenaArt::canvas; }
@@ -125,7 +132,7 @@ public:
         ctx.saveGState();
         ctx.setAlpha(fade(time));
         ArenaArt::drawBack(ctx, cage);
-        drawCat(ctx, mine, match, time, std::nullopt);
+        drawCat(ctx, mine, match, time, match.leftCat);
         drawCat(ctx, them, match, time, match.opponent);
         ArenaArt::drawFront(ctx, cage);
         if (phase >= ArenaScript::Phase::intro && phase < ArenaScript::Phase::lift) {
@@ -166,7 +173,13 @@ public:
             case ArenaScript::Phase::result:
                 FightFlourish::drawConfetti(ctx, static_cast<float>(time - ArenaScript::knockoutEnd),
                                             head(script.winner(), match, time), 64);
-                ArenaArt::drawResult(ctx, match.iWon(), match.resultLines(), time - ArenaScript::knockoutEnd, cage);
+                if (match.spectatorResult) {
+                    ArenaArt::drawResult(ctx, match.spectatorResult->title, match.spectatorResult->good,
+                                         match.resultLines(), time - ArenaScript::knockoutEnd, cage);
+                } else {
+                    ArenaArt::drawResult(ctx, match.iWon() ? "你赢了！" : "你输了…", match.iWon(),
+                                         match.resultLines(), time - ArenaScript::knockoutEnd, cage);
+                }
                 break;
             case ArenaScript::Phase::descend:
             case ArenaScript::Phase::entrance:
@@ -217,6 +230,7 @@ public:
 private:
     std::optional<BrawlFX> brawl_;
     int64_t brawlSeed_ = 0;
+    std::optional<std::string> brawlLeft_;
     std::pair<FightArt::Fighter, FightArt::Fighter> fighters_;
 };
 

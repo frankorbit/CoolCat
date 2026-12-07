@@ -41,6 +41,8 @@
 #include "../core/CatRenderer.hpp"
 #include "../core/CatRoam.hpp"
 #include "../core/FightArt.hpp"
+#include "../core/FishJar.hpp"
+#include "../core/RingsideArt.hpp"
 #include "../core/PetSpec.hpp"
 #include "../core/RoamScan.hpp"
 #include "../core/Snowpack.hpp"
@@ -175,7 +177,9 @@ struct VisitTripNoteT {
 ///   using Bubble（VisitBubbleWindow 的 update / setOpenProgress / orderOut / isVisible / isHovered / place / frame /
 ///         onReply / onDismiss / onImageClick / applyWindowLevelAndBehavior）
 ///   using NoteOverlay、UrgentOverlay、RoamWin（VisitorRoamWindow）、Decor（VisitorDecor）、FightCloud、
-///         ClawWin（机械飞爪：show(frame, unit, time) / orderOut / isVisible / applyWindowLevelAndBehavior）
+///         ClawWin（机械飞爪：show(frame, unit, time) / orderOut / isVisible / applyWindowLevelAndBehavior）、
+///         ArenaWin（八角笼）、RingsideWin（围观小笼子：show(match, time, bar, visible, unit) / orderOut / isVisible /
+///         onBet / onDismiss）
 ///   Network 还要有 myID（这次启动的编号，飞爪抓猫时告诉对方是谁抓的）；Peer 要有 clawAware
 ///   static mediaTime() / encodeLetterImage / validatedLetterImage / letterImage / showImage / mouseLocation /
 ///          screenContaining / popUpMenu
@@ -196,6 +200,7 @@ public:
     using FightCloud = typename P::FightCloud;
     using ClawWin = typename P::ClawWin;
     using ArenaWin = typename P::ArenaWin;
+    using RingsideWin = typename P::RingsideWin;
     using VisitTripNote = VisitTripNoteT<Bubble>;
 
     /// 正在家里的一只客人猫（方便菜单与回话弹窗读取）
@@ -425,6 +430,17 @@ public:
         LinkPtr link;
         std::shared_ptr<Bubble> bubble;
         double age = 0;
+        /// 发起方这次启动的编号（请同事围观时不发给它）
+        std::optional<std::string> from;
+        /// 发起方认得围观：应战时开准备时间、请同事押注
+        bool ring = false;
+    };
+    /// 被挑战方请同事围观：连着每位同事，押注截止时告诉它们谁赢
+    struct RingsideBroadcast {
+        std::vector<LinkPtr> links;
+        int64_t seed = 0;
+        bool challengerWins = false;
+        bool revealed = false;
     };
     /// 正在演的一场八角笼
     struct ArenaBout {
@@ -433,12 +449,48 @@ public:
         std::shared_ptr<ArenaWin> window;
         /// 自家猫体力的涨跌（散场气泡里写）
         PowerChange stamina;
+        /// 请来围观的同事（被挑战方才有）：准备时间倒数完在这些连接上揭晓结果
+        std::optional<RingsideBroadcast> ringside;
+    };
+    /// 正在围观的一场（别人的八角笼）
+    struct RingsideWatch {
+        LinkPtr link;
+        CatProfile challenger;
+        CatProfile challenged;
+        /// 发起方开打时的胜率（押注按它定赔率）
+        double chance = 0.5;
+        double prep = 0;
+        /// 收到邀请的时刻：这边的「开打第 0 秒」
+        double start = 0;
+        std::shared_ptr<RingsideWin> window;
+        /// 揭晓了：种子、谁赢
+        bool revealed = false;
+        int64_t seed = 0;
+        bool challengerWins = true;
+        /// 押了哪边、几条（stake 0 = 没押）
+        ArenaScript::Side betSide = ArenaScript::Side::challenger;
+        int stake = 0;
+        /// 押中了拿回多少（揭晓时就放进罐子；散场时才说）
+        int payout = 0;
+        /// 点了叉：窗口收起来，押的照样算，散场时冒一句
+        bool hidden = false;
+
+        /// 这一场（含准备时间）多长、押注什么时候截止
+        ArenaScript script() const { return ArenaScript(revealed ? seed : 0, revealed ? challengerWins : true, prep); }
+        double chanceOf(ArenaScript::Side side) const { return side == ArenaScript::Side::challenger ? chance : 1 - chance; }
+        std::string nameOf(ArenaScript::Side side) const {
+            return (side == ArenaScript::Side::challenger ? challenger : challenged).displayName();
+        }
     };
     std::optional<ArenaChallenge> arenaChallenge;
     std::optional<ArenaInvite> arenaInvite;
     std::optional<ArenaBout> arenaBout;
     /// 和谁打完了、到什么时候才能再约（菜单里认人用的名字 → 时间）
     std::map<std::string, Date> arenaCooldowns;
+    /// 正在围观的一场（别人的八角笼）：押了多少、窗口
+    std::optional<RingsideWatch> ringside;
+    /// 请同事围观的连接（发完结果才关，关之前留着引用）
+    std::map<LinkKey, LinkPtr> ringsideCalls;
 
     VisitCompanionT() {
         network.onPeersChanged = [this](const std::vector<Peer>&) {
@@ -474,6 +526,11 @@ public:
             arenaInvite->link->onMessage = nullptr;
             arenaInvite->link->onClose = nullptr;
         }
+        if (ringside && ringside->link) {
+            ringside->link->onMessage = nullptr;
+            ringside->link->onClose = nullptr;
+        }
+        for (auto& entry : ringsideCalls) entry.second->onClose = nullptr;
         for (auto& entry : incoming) {
             entry.second->onMessage = nullptr;
             entry.second->onClose = nullptr;
@@ -922,12 +979,29 @@ public:
     std::optional<std::string> challengeBlocker(const Peer& peer, Date at) const;
     double challengeOdds(const Peer& peer) const;
     void challenge(const Peer& peer);
-    void receivedChallenge(const CatProfile& profile, const LinkPtr& link);
+    void receivedChallenge(const CatProfile& profile, const std::optional<std::string>& peerID, bool ring,
+                           const LinkPtr& link);
     void answerChallenge(bool accept, VisitBusyReason reason = VisitBusyReason::declined);
     ArenaCatControl stepArena(double at, const Rect& visible, float unit);
     void endArena();
     void cancelArenaRequests();
     std::optional<VisitorLook> arenaHostLook() const;
+
+    // MARK: Ringside（VisitCompanionRingside.hpp）
+
+    /// 围观小笼子的大小（相对八角笼窗口）
+    static constexpr float ringsideScale = 0.5f;
+    /// 押注截止后多久还没等到结果就算这场没打成
+    static constexpr double ringsideResultGrace = 6;
+    /// 最多请几位同事围观
+    static constexpr size_t ringsideMaxGuests = 16;
+
+    void receivedRingside(const VisitMessage& invitation, const LinkPtr& link);
+    void betOnRingside(ArenaScript::Side side);
+    void hideRingside();
+    void cancelRingside(const std::optional<std::string>& notice);
+    /// visible：主屏幕可见区域（Mac 屏幕坐标）；unit：八角笼的画布单位（小笼子再缩一半）
+    void stepRingside(double at, const Rect& visible, float unit);
 
     // MARK: Fight（VisitCompanionFight.hpp）
 
@@ -1237,7 +1311,11 @@ private:
                 break;
             case VisitMessage::Kind::challenge:
                 awaitingKnock.erase(key);
-                receivedChallenge(message.profile, link);
+                receivedChallenge(message.profile, message.from, message.ring == std::optional<bool>(true), link);
+                break;
+            case VisitMessage::Kind::ringside:
+                awaitingKnock.erase(key);
+                receivedRingside(message, link);
                 break;
             default:
                 break;
@@ -1421,8 +1499,20 @@ private:
     std::optional<VisitBusyReason> challengeRefusal() const;
     static VisitBubbleContent challengeBubbleContent(const CatProfile& profile);
     void stepArenaInvite(float dt, const HomeBubbleAnchor& anchor, const std::shared_ptr<Bubble>& above, float pt);
-    void startArena(const ArenaMatch& match, PowerChange stamina, const std::string& cooldownKey);
+    void startArena(const ArenaMatch& match, PowerChange stamina, const std::string& cooldownKey,
+                    std::optional<RingsideBroadcast> ringside = std::nullopt);
     static std::vector<FightInjury> arenaInjuries(const std::optional<std::vector<std::string>>& raw);
+
+    // Ringside
+    std::optional<RingsideBroadcast> inviteRingside(const VisitMessage& invitation,
+                                                    const std::optional<std::string>& challengerID, int64_t seed,
+                                                    bool challengerWins);
+    void revealRingside();
+    std::optional<VisitBusyReason> ringsideRefusal() const;
+    void revealedRingside(int64_t seed, bool challengerWins);
+    void finishRingside(const RingsideWatch& watch);
+    ArenaMatch ringsideMatch(const RingsideWatch& watch) const;
+    RingsideBar ringsideBar(const RingsideWatch& watch, double time) const;
 
     // Claw
     void handleClawReply(const VisitMessage& message);
@@ -1444,6 +1534,7 @@ private:
 #include "VisitCompanionActions.hpp"
 #include "VisitCompanionArena.hpp"
 #include "VisitCompanionClaw.hpp"
+#include "VisitCompanionRingside.hpp"
 #include "VisitCompanionFight.hpp"
 #include "VisitCompanionFrame.hpp"
 #include "VisitCompanionTripReport.hpp"

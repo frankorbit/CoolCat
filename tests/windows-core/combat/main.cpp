@@ -8,6 +8,7 @@
 
 #include "ArenaScript.hpp"
 #include "CombatPower.hpp"
+#include "FishJar.hpp"
 #include "VisitProtocol.hpp"
 
 using namespace coolcat;
@@ -131,6 +132,66 @@ int main() {
             check(back.size() == 1 && back[0] == message, "round-trip " + std::string(VisitMessage::caseName(message.kind)));
         }
     }
+    // 围观：Swift 编出来的 ring / prep / ringside / ringResult（scripts/check-combat.sh 那几条）
+    std::string ringLines =
+        R"({"challenge":{"from":"peer-1","profile":{"eye":"blue","breed":"暹罗","accessory":"none","coat":"siamese","power":37,"stamina":64,"name":"咪"},"ring":true}})"
+        "\n"
+        R"({"duel":{"challengerWins":true,"prep":10,"seed":9,"profile":{"eye":"blue","breed":"暹罗","accessory":"none","coat":"siamese","power":37,"stamina":64,"name":"咪"}}})"
+        "\n"
+        R"({"ringside":{"challenger":{"accessory":"none","coat":"siamese","name":"咪","stamina":64,"power":37,"breed":"暹罗","eye":"blue"},"prep":10,"challenged":{"stamina":90,"accessory":"none","name":"煤球","power":12,"coat":"orange","breed":"橘猫","eye":"amber"},"chance":0.75}})"
+        "\n"
+        R"({"ringResult":{"seed":9,"challengerWins":true}})"
+        "\n";
+    const auto ringMessages = VisitMessage::drain(ringLines);
+    check(ringMessages.size() == 4, "Swift ringside messages decode");
+    if (ringMessages.size() == 4) {
+        check(ringMessages[0].ring == std::optional<bool>(true), "challenge carries ring");
+        check(ringMessages[1].prep == std::optional<double>(10), "duel carries prep");
+        const VisitMessage& ring = ringMessages[2];
+        check(ring.kind == VisitMessage::Kind::ringside && ring.profile.power == 37 &&
+                  ring.opponent.displayName() == "煤球" && near(ring.chance, 0.75) &&
+                  ring.prep == std::optional<double>(10),
+              "ringside keeps both cards, chance and prep");
+        check(ringMessages[3].kind == VisitMessage::Kind::ringResult && ringMessages[3].seed == 9 &&
+                  ringMessages[3].challengerWins,
+              "ringResult keeps seed and winner");
+        for (const VisitMessage& message : ringMessages) {
+            std::string line = message.encodedLine().value_or("");
+            const auto back = VisitMessage::drain(line);
+            check(back.size() == 1 && back[0] == message, "round-trip " + std::string(VisitMessage::caseName(message.kind)));
+        }
+    }
+    // 没写 ring / prep：编出来和以前一样（旧版本照样解得开）
+    const std::string plain = VisitMessage::challenge(CatProfile{}, std::string("p")).encodedLine().value_or("");
+    check(plain.find("ring") == std::string::npos, "challenge without ring encodes like before");
+    std::string brokenRing = R"({"ringside":{"challenger":{"name":"a"},"chance":0.5,"prep":10}})" "\n";
+    check(VisitMessage::drain(brokenRing).empty(), "ringside without the challenged card is dropped");
+
+    // MARK: 押注、鱼干罐（和 tests/combat/main.swift 一样）
+    check(Wager::payout(2, 0.5) == 4 && Wager::payout(1, 0.25) == 4 && Wager::payout(5, 0.95) == 5 &&
+              Wager::payout(3, 0.6) == 5 && Wager::payout(1, 0.01) == 20 && Wager::payout(0, 0.5) == 0,
+          "wager payouts");
+    check(Wager::describe(0.5) == "×2.0" && Wager::describe(0.25) == "×4.0", "odds label");
+    for (int step = 1; step <= 19; ++step) {
+        const double chance = step * 0.05;
+        for (int stake = 1; stake <= Wager::maxStake; ++stake) {
+            const double expected = chance * Wager::payout(stake, chance) - stake;
+            check(expected <= 1e-6 && expected > -1, "wager never pays more than fair");
+        }
+    }
+    MemoryDefaults jarStore;
+    MyFishJar jar(jarStore, "2026-12-07");
+    check(jar.value() == MyFishJar::initial, "jar starts with 10");
+    check(jar.take(4, "2026-12-07") && jar.value() == 6, "take 4");
+    check(!jar.take(7, "2026-12-07") && jar.value() == 6, "can't take more than there is");
+    check(jar.take(6, "2026-12-07") && jar.value() == 0 && !jar.take(1, "2026-12-07"), "empty the jar");
+    check(MyFishJar(jarStore, "2026-12-07").value() == 0, "jar is saved, no refill the same day");
+    MyFishJar tomorrow(jarStore, "2026-12-08");
+    check(tomorrow.value() == MyFishJar::allowance, "next day tops up to 5");
+    tomorrow.add(20);
+    tomorrow.refill("2026-12-09");
+    check(tomorrow.value() == 25, "a full jar isn't topped up");
+
     std::string missingSeed = R"({"duel":{"challengerWins":true,"profile":{"name":"a"}}})" "\n";
     check(VisitMessage::drain(missingSeed).empty(), "duel without a seed is dropped");
     check(VisitBusyReasonFromRaw("tired") == VisitBusyReason::tired, "tired busy reason");
@@ -166,6 +227,31 @@ int main() {
             check(left >= 15 && left <= 100, tag + ": the winner keeps 15…100 health");
         }
     }
+    // MARK: 准备时间（和 tests/combat/main.swift 一样）
+    const ArenaScript prepped(20261203, false, 10);
+    check(prepped.strikes == ArenaScript(20261203, false).strikes, "prep doesn't change strikes");
+    check(near(prepped.totalDuration(), ArenaScript::duration + 10) && near(prepped.betsClose(), ArenaScript::introEnd + 10),
+          "prep adds ten seconds before the face-off");
+    check(prepped.scriptTime(1.5) == 1.5, "before the intro ends nothing moves");
+    const double frozen = prepped.scriptTime(ArenaScript::introEnd + 5);
+    check(frozen < ArenaScript::introEnd && frozen > ArenaScript::introEnd - 0.01 &&
+              prepped.phase(frozen) == ArenaScript::Phase::intro,
+          "prep freezes on the intro");
+    check(std::fabs(prepped.scriptTime(prepped.betsClose() + 1) - (ArenaScript::introEnd + 1)) < 1e-6,
+          "after prep the timeline shifts back");
+    const auto remaining = prepped.prepRemaining(ArenaScript::introEnd + 3);
+    check(remaining && std::fabs(*remaining - 7) < 1e-6, "countdown");
+    check(!prepped.prepRemaining(1) && !prepped.prepRemaining(prepped.betsClose()), "no countdown outside");
+    check(ArenaScript(1, true, 999).prep == ArenaScript::maxPrep && ArenaScript(1, true, -3).prep == 0 &&
+              ArenaScript(1, true, std::nan("")).prep == 0,
+          "prep is clamped");
+    double last = -1;
+    for (int step = 0; step <= static_cast<int>(prepped.totalDuration() * 20); ++step) {
+        const double mapped = prepped.scriptTime(step / 20.0);
+        check(mapped >= last - 1e-6, "script time never runs backwards");
+        last = mapped;
+    }
+
     const ArenaScript sample(7, true);
     check(sample.fighter(ArenaScript::Side::challenger, 0.5).hidden, "fighters are hidden while the cage drops");
     check(sample.fighter(ArenaScript::Side::challenger, ArenaScript::introEnd).x < 0, "challenger on the left");

@@ -7,6 +7,9 @@
 //     3.4  对峙                  4.4  三个回合：第 1、3 回合一拳一拳对打，第 2 回合滚成一团烟尘
 //     12.2 K.O.（输的被打飞）    13.8 结果（涨跌）        17.0 笼子升走          17.8 散场
 //
+// 准备时间（prep，两边都认得围观时 10 秒）：亮相演完先定格在亮相上，倒数 prep 秒给同事们押注，之后整条时间线往后挪 prep 秒。
+// 剧本里的时间都按没有准备时间算：外面拿到的时间（rawTime）先用 scriptTime 换一下
+//
 // 坐标：x 是笼子地面上的位置（−1 左边笼壁 … 1 右边笼壁，发起方在左），lift 是离地多高（笼子地面宽的一半为 1）
 
 #include <algorithm>
@@ -82,18 +85,47 @@ struct ArenaScript {
     /// 出拳冲到离中间多近
     static constexpr float reach = 0.12f;
 
+    /// 押注的准备时间上限（对方发来的再长也只认这么多）
+    static constexpr double maxPrep = 15.0;
+
     int64_t seed = 0;
     bool challengerWins = false;
+    /// 亮相后定格倒数多少秒（0 = 不停，旧版本对旧版本）
+    double prep = 0;
     std::vector<Strike> strikes;
 
     ArenaScript() = default;
-    ArenaScript(int64_t seedValue, bool challengerWinsValue)
+    ArenaScript(int64_t seedValue, bool challengerWinsValue, double prepValue = 0)
         : seed(seedValue), challengerWins(challengerWinsValue),
+          prep(std::min(maxPrep, std::max(0.0, std::isfinite(prepValue) ? prepValue : 0.0))),
           strikes(makeStrikes(seedValue, challengerWinsValue ? Side::challenger : Side::challenged)) {}
 
     bool operator==(const ArenaScript& o) const {
-        return seed == o.seed && challengerWins == o.challengerWins && strikes == o.strikes;
+        return seed == o.seed && challengerWins == o.challengerWins && prep == o.prep && strikes == o.strikes;
     }
+
+    // MARK: Prep
+
+    /// 整场多长（含准备时间）
+    double totalDuration() const { return duration + prep; }
+    /// 押注截止（rawTime）：准备时间倒数完，开始对峙
+    double betsClose() const { return introEnd + prep; }
+
+    /// rawTime 换成剧本时间：准备时间里定格在亮相的最后一刻，之后往回挪 prep 秒
+    double scriptTime(double rawTime) const {
+        if (prep <= 0 || rawTime < introEnd - prepHold) return rawTime;
+        if (rawTime < betsClose() - prepHold) return introEnd - prepHold;
+        return rawTime - prep;
+    }
+
+    /// 准备时间还剩几秒（不在准备时间里 = nullopt）
+    std::optional<double> prepRemaining(double rawTime) const {
+        if (prep <= 0 || rawTime < introEnd || rawTime >= betsClose()) return std::nullopt;
+        return betsClose() - rawTime;
+    }
+
+    /// 定格在亮相结束前这么一点（停在 intro 上：VS 还亮着、两只猫竖着毛对视）
+    static constexpr double prepHold = 0.001;
     bool operator!=(const ArenaScript& o) const { return !(*this == o); }
 
     Side winner() const { return challengerWins ? Side::challenger : Side::challenged; }

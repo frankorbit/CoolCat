@@ -26,9 +26,16 @@ func describe(_ message: VisitMessage) -> String {
     case let .grab(_, from): return "grab from=\(opt(from))"
     case let .grabbed(profile, version):
         return "grabbed name=\(profile.displayName) v=\(version.map { "\($0)" } ?? "nil")"
-    case let .challenge(profile, from): return "challenge name=\(profile.displayName) from=\(opt(from))"
-    case let .duel(profile, seed, challengerWins, _):
+    case let .challenge(profile, from, ring):
+        return "challenge name=\(profile.displayName) from=\(opt(from)) ring=\(ring.map { $0 ? "1" : "0" } ?? "nil")"
+    case let .duel(profile, seed, challengerWins, _, prep):
         return "duel name=\(profile.displayName) seed=\(seed) challengerWins=\(challengerWins ? "1" : "0")"
+            + " prep=\(prep.map { String(format: "%.1f", $0) } ?? "nil")"
+    case let .ringside(challenger, challenged, chance, prep):
+        return "ringside challenger=\(challenger.displayName) challenged=\(challenged.displayName)"
+            + " chance=\(String(format: "%.1f", chance)) prep=\(String(format: "%.1f", prep))"
+    case let .ringResult(seed, challengerWins):
+        return "ringResult seed=\(seed) challengerWins=\(challengerWins ? "1" : "0")"
     }
 }
 
@@ -111,6 +118,7 @@ final class VisitNetwork {
         var door: VisitDoorMode = .open
         var clawAware = false
         var arenaAware = false
+        var ringAware = false
         var power: Int?
         var cloudUserID: Int?
 

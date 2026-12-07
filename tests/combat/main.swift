@@ -125,16 +125,83 @@ for message in [VisitMessage.challenge(profile: myCard, from: "peer-1"),
 }
 let decoded = VisitMessage.drain(&buffer)
 check(decoded.count == 2, "challenge / duel round-trip")
-if case .challenge(let profile, let from)? = decoded.first {
-    check(profile.power == 37 && profile.stamina == 64 && from == "peer-1", "challenge keeps profile and sender")
+if case let .challenge(profile, from, ring)? = decoded.first {
+    check(profile.power == 37 && profile.stamina == 64 && from == "peer-1" && ring == nil,
+          "challenge keeps profile and sender")
 } else {
     check(false, "first message is a challenge")
 }
-if decoded.count > 1, case .duel(_, let seed, let challengerWins, let injuries) = decoded[1] {
-    check(seed == 123_456 && !challengerWins && injuries == ["bump"], "duel keeps seed, winner and injuries")
+if decoded.count > 1, case let .duel(_, seed, challengerWins, injuries, prep) = decoded[1] {
+    check(seed == 123_456 && !challengerWins && injuries == ["bump"] && prep == nil,
+          "duel keeps seed, winner and injuries")
 } else {
     check(false, "second message is a duel")
 }
+
+// 围观：新加的字段不写就和以前一字不差（旧版本照样解得开）；新消息来回一趟不丢东西
+let oldChallenge = VisitMessage.challenge(profile: myCard, from: "peer-1").encodedLine()
+let ringChallenge = VisitMessage.challenge(profile: myCard, from: "peer-1", ring: nil).encodedLine()
+check(oldChallenge == ringChallenge, "challenge without ring encodes like before")
+let ringJSON = VisitMessage.challenge(profile: myCard, from: "peer-1", ring: true).encodedLine()
+    .flatMap { String(data: $0, encoding: .utf8) } ?? ""
+check(ringJSON.contains(#""ring":true"#), "challenge carries ring")
+buffer = Data()
+let opponentCard = CatProfile(name: "煤球", breed: "橘猫", coat: "orange", eye: "amber", petID: nil, accessory: "none",
+                              power: 12, stamina: 90)
+for message in [VisitMessage.challenge(profile: myCard, from: "peer-1", ring: true),
+                .duel(profile: myCard, seed: 9, challengerWins: true, prep: 10),
+                .ringside(challenger: myCard, challenged: opponentCard, chance: 0.75, prep: 10),
+                .ringResult(seed: 9, challengerWins: true)] {
+    if let line = message.encodedLine() { buffer.append(line) }
+}
+let ringMessages = VisitMessage.drain(&buffer)
+check(ringMessages.count == 4, "ringside messages round-trip")
+if case let .challenge(_, _, ring)? = ringMessages.first { check(ring == true, "ring survives") }
+if ringMessages.count > 1, case let .duel(_, _, _, _, prep) = ringMessages[1] { check(prep == 10, "prep survives") }
+if ringMessages.count > 2, case let .ringside(challenger, challenged, chance, prep) = ringMessages[2] {
+    check(challenger.power == 37 && challenged.displayName == "煤球" && chance == 0.75 && prep == 10,
+          "ringside keeps both cards, chance and prep")
+} else {
+    check(false, "third message is ringside")
+}
+if ringMessages.count > 3, case let .ringResult(seed, challengerWins) = ringMessages[3] {
+    check(seed == 9 && challengerWins, "ringResult keeps seed and winner")
+} else {
+    check(false, "fourth message is ringResult")
+}
+
+// MARK: Wager & Fish Jar
+
+check(Wager.payout(stake: 2, chance: 0.5) == 4, "even odds: 2 → 4")
+check(Wager.payout(stake: 1, chance: 0.25) == 4, "underdog: 1 → 4")
+check(Wager.payout(stake: 5, chance: 0.95) == 5, "heavy favourite: stake back only")
+check(Wager.payout(stake: 3, chance: 0.6) == 5, "60%: 3 → 5 (floored)")
+check(Wager.payout(stake: 1, chance: 0.01) == 20, "chance is clamped to 5%")
+check(Wager.payout(stake: 0, chance: 0.5) == 0, "no stake, no payout")
+check(Wager.describe(chance: 0.5) == "×2.0" && Wager.describe(chance: 0.25) == "×4.0", "odds label")
+for chance in stride(from: 0.05, through: 0.95, by: 0.05) {
+    for stake in 1...Wager.maxStake {
+        let expected = chance * Double(Wager.payout(stake: stake, chance: chance)) - Double(stake)
+        check(expected <= 0.000_001 && expected > -1, "wager never pays more than fair at \(chance) × \(stake)")
+    }
+}
+let jarStore = UserDefaults(suiteName: "coolcat-check-fishjar") ?? .standard
+jarStore.removePersistentDomain(forName: "coolcat-check-fishjar")
+let jar = MyFishJar(defaults: jarStore, today: "2026-12-07")
+check(jar.value == MyFishJar.initial, "jar starts with 10")
+check(jar.take(4, today: "2026-12-07") && jar.value == 6, "take 4")
+check(!jar.take(7, today: "2026-12-07") && jar.value == 6, "can't take more than there is")
+check(jar.take(6, today: "2026-12-07") && jar.value == 0, "empty the jar")
+check(!jar.take(1, today: "2026-12-07"), "empty jar refuses")
+check(MyFishJar(defaults: jarStore, today: "2026-12-07").value == 0, "jar is saved, no refill the same day")
+let tomorrow = MyFishJar(defaults: jarStore, today: "2026-12-08")
+check(tomorrow.value == MyFishJar.allowance, "next day tops up to 5")
+tomorrow.add(20)
+tomorrow.refill(today: "2026-12-09")
+check(tomorrow.value == 25, "a full jar isn't topped up")
+check(MyFishJar.today(Date(timeIntervalSince1970: 0), calendar: Calendar(identifier: .gregorian)).count == 10,
+      "today key is yyyy-MM-dd")
+jarStore.removePersistentDomain(forName: "coolcat-check-fishjar")
 check(VisitService.protocolVersion >= VisitService.arenaSince, "arena ships in this protocol version")
 
 // MARK: ArenaScript
@@ -194,6 +261,33 @@ for seed in seeds + Array(100..<160) {
         check(winnerLeft >= 15 && winnerLeft <= 100, "\(tag): the winner keeps 15…100 health (\(winnerLeft))")
         check(script.health(of: .challenger, at: 0) == 100, "\(tag): full health at the start")
     }
+}
+
+// MARK: Prep (押注准备时间)
+
+let prepped = ArenaScript(seed: 20_261_203, challengerWins: false, prep: 10)
+check(prepped.strikes == ArenaScript(seed: 20_261_203, challengerWins: false).strikes, "prep doesn't change strikes")
+check(prepped.totalDuration == ArenaScript.duration + 10 && prepped.betsClose == ArenaScript.introEnd + 10,
+      "prep adds ten seconds before the face-off")
+check(prepped.scriptTime(1.5) == 1.5, "before the intro ends nothing moves")
+let frozen = prepped.scriptTime(ArenaScript.introEnd + 5)
+check(frozen < ArenaScript.introEnd && frozen > ArenaScript.introEnd - 0.01
+      && prepped.phase(at: frozen) == .intro, "prep freezes on the intro")
+check(abs(prepped.scriptTime(prepped.betsClose + 1) - (ArenaScript.introEnd + 1)) < 0.000_001,
+      "after prep the timeline shifts back")
+check(prepped.prepRemaining(at: ArenaScript.introEnd + 3).map { abs($0 - 7) < 0.000_001 } == true, "countdown")
+check(prepped.prepRemaining(at: 1) == nil && prepped.prepRemaining(at: prepped.betsClose) == nil,
+      "no countdown outside")
+check(ArenaScript(seed: 1, challengerWins: true).scriptTime(5) == 5
+      && ArenaScript(seed: 1, challengerWins: true).prepRemaining(at: 4) == nil, "no prep, no freeze")
+check(ArenaScript(seed: 1, challengerWins: true, prep: 999).prep == ArenaScript.maxPrep
+      && ArenaScript(seed: 1, challengerWins: true, prep: -3).prep == 0
+      && ArenaScript(seed: 1, challengerWins: true, prep: .nan).prep == 0, "prep is clamped")
+var last = -1.0
+for step in 0...Int(prepped.totalDuration * 20) {
+    let mapped = prepped.scriptTime(Double(step) / 20)
+    check(mapped >= last - 0.000_001, "script time never runs backwards (\(step))")
+    last = mapped
 }
 
 let sample = ArenaScript(seed: 7, challengerWins: true)
