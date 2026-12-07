@@ -31,12 +31,14 @@ def install_cat_api(app, database, error, payload, limited, public_user):
           link_id TEXT NOT NULL, message TEXT, closing INTEGER NOT NULL, created REAL NOT NULL);
         CREATE INDEX IF NOT EXISTS cat_inbox ON cat_events(recipient,id);
         ''')
-        # 约架（八角笼）：客户端自报认不认得战书、战斗力。老库补列
+        # 约架（八角笼）、机械飞爪：客户端自报认不认得战书 / 飞爪、战斗力。老库补列
         columns = {r[1] for r in db.execute('PRAGMA table_info(cat_devices)')}
         if 'arena' not in columns:
             db.execute('ALTER TABLE cat_devices ADD COLUMN arena INTEGER NOT NULL DEFAULT 0')
         if 'power' not in columns:
             db.execute('ALTER TABLE cat_devices ADD COLUMN power INTEGER')
+        if 'claw' not in columns:
+            db.execute('ALTER TABLE cat_devices ADD COLUMN claw INTEGER NOT NULL DEFAULT 0')
 
     def cleanup(db):
         now = time.time()
@@ -161,11 +163,11 @@ def install_cat_api(app, database, error, payload, limited, public_user):
     def poll():
         body=payload();uid=g.cat['user_id'];key=g.cat['token'];now=time.time()
         peer_id=body.get('peer_id','');name=body.get('name','');door=body.get('door','closed');version=body.get('version',7);after=body.get('after',0);enabled=body.get('enabled',False)
-        arena=body.get('arena',False);power=body.get('power')
+        arena=body.get('arena',False);power=body.get('power');claw=body.get('claw',False)
         if not isinstance(peer_id,str) or not re.fullmatch(r'[a-zA-Z0-9_-]{8,64}',peer_id):return error('设备标识不正确')
         if not isinstance(name,str) or len(name)>40 or door not in ('open','closed','antisocial') or type(version) is not int or not 1<=version<=100:return error('猫咪信息不正确')
         if type(after) is not int or not 0<=after<=9223372036854775807 or type(enabled) is not bool:return error('同步参数不正确')
-        if type(arena) is not bool or (power is not None and (type(power) is not int or not 1<=power<=100)):return error('猫咪信息不正确')
+        if type(arena) is not bool or type(claw) is not bool or (power is not None and (type(power) is not int or not 1<=power<=100)):return error('猫咪信息不正确')
         with database() as db:
             db.execute('BEGIN IMMEDIATE')
             current=db.execute('SELECT * FROM cat_devices WHERE token=?',(key,)).fetchone()
@@ -173,16 +175,16 @@ def install_cat_api(app, database, error, payload, limited, public_user):
             if current['peer_id'] and (current['peer_id']!=peer_id or not enabled):
                 sever(db,uid)
                 db.execute('DELETE FROM cat_events WHERE recipient=?',(key,))
-            db.execute('UPDATE cat_devices SET seen=?,enabled=?,peer_id=?,name=?,door=?,version=?,arena=?,power=? WHERE token=?',(now,int(enabled),peer_id,name,door,version,int(arena),power if arena else None,key))
+            db.execute('UPDATE cat_devices SET seen=?,enabled=?,peer_id=?,name=?,door=?,version=?,arena=?,power=?,claw=? WHERE token=?',(now,int(enabled),peer_id,name,door,version,int(arena),power if arena else None,int(claw),key))
             cleanup(db)
             db.execute('DELETE FROM cat_events WHERE recipient=? AND id<=?',(key,after))
-            rows=db.execute('''SELECT f.*,u.id,u.username,u.nickname,d.peer_id,d.name,d.door,d.version,d.arena,d.power,d.seen,d.enabled,d.expires
+            rows=db.execute('''SELECT f.*,u.id,u.username,u.nickname,d.peer_id,d.name,d.door,d.version,d.arena,d.power,d.claw,d.seen,d.enabled,d.expires
               FROM cat_friends f JOIN users u ON u.id=CASE WHEN f.low_id=? THEN f.high_id ELSE f.low_id END
               LEFT JOIN cat_devices d ON d.user_id=u.id WHERE f.low_id=? OR f.high_id=? ORDER BY u.username''',(uid,uid,uid)).fetchall()
             contacts=[];allowed=set()
             for r in rows:
                 online=r['status']=='accepted' and bool(r['enabled']) and r['seen']>now-35 and r['expires']>now
-                contacts.append(dict(id=r['id'],username=r['username'],nickname=r['nickname'],status=r['status'],incoming=r['requester']!=uid,online=bool(online),peer_id=r['peer_id'] or '',name=r['name'] or r['nickname'],door=r['door'] or 'closed',version=r['version'] or 7,arena=bool(r['arena']),power=r['power']))
+                contacts.append(dict(id=r['id'],username=r['username'],nickname=r['nickname'],status=r['status'],incoming=r['requester']!=uid,online=bool(online),peer_id=r['peer_id'] or '',name=r['name'] or r['nickname'],door=r['door'] or 'closed',version=r['version'] or 7,arena=bool(r['arena']),power=r['power'],claw=bool(r['claw'])))
                 if online:allowed.add(r['id'])
             profile = db.execute('SELECT visibility FROM cat_profiles WHERE user_id=?', (uid,)).fetchone()
             visibility = profile['visibility'] if profile else 'private'
@@ -216,7 +218,7 @@ def install_cat_api(app, database, error, payload, limited, public_user):
             if not isinstance(message,str) or len(message.encode())>512*1024:return error('互动内容过大',413)
             try:parsed=json.loads(message)
             except (ValueError,TypeError):return error('互动内容格式不正确')
-            allowed={'knock','welcome','answering','busy','enter','recall','read','happened','fought','bye','challenge','duel'}
+            allowed={'knock','welcome','answering','busy','enter','recall','read','happened','fought','bye','challenge','duel','grab','grabbed'}
             if not isinstance(parsed,dict) or len(parsed)!=1 or not set(parsed)<=allowed or not isinstance(next(iter(parsed.values())),dict):return error('互动类型不支持')
         elif not closing:return error('缺少互动内容')
         if limited('cat-send:'+str(uid),240,60):return error('互动过于频繁',429)
@@ -232,9 +234,10 @@ def install_cat_api(app, database, error, payload, limited, public_user):
                 if {link['a'],link['b']}!={key,target['token']}:return error('不属于这次互动',403)
                 if link['closed']:return error('这次互动已结束',409)
             else:
-                # 新互动只能由敲门或下战书开头；战书只发给自报认得八角笼的客户端
-                if parsed is None or not ('knock' in parsed or 'challenge' in parsed):return error('请先发起串门',409)
+                # 新互动只能由敲门、下战书或放飞爪开头；战书 / 飞爪只发给自报认得的客户端
+                if parsed is None or not {'knock','challenge','grab'}&set(parsed):return error('请先发起串门',409)
                 if 'challenge' in parsed and not (target['arena'] and current['arena']):return error('对方版本太旧，接不了战书',409)
+                if 'grab' in parsed and not (target['claw'] and current['claw']):return error('对方版本太旧，飞爪抓不走',409)
                 if target['door']=='antisocial' or current['door']=='antisocial':return error('当前不接待串门',409)
                 count=db.execute('SELECT COUNT(*) FROM cat_links WHERE (a=? OR b=?) AND closed=0 AND created>?',(key,key,time.time()-3600)).fetchone()[0]
                 if count>=8:return error('同时进行的互动太多',429)

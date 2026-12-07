@@ -66,6 +66,28 @@ class CatTests(ChatTests):
    r=self.cat(0,'poll',dict(peer_id='device000',name='猫0',door='open',version=8,enabled=True,after=0,**bad));self.assertEqual(r.status_code,400,bad)
   # 不合群照样挡战书
   self.poll(1,arena=True,door='antisocial');self.assertEqual(self.send(0,2,None,{'challenge':{'profile':{},'from':'device000'}}).status_code,409)
+ def test_claw_grab_relay(self):
+  self.accept()
+  grab={'grab':{'profile':{},'from':'device000'}}
+  # 两边都没自报 claw：飞爪开不了新互动；grabbed 也不能开头
+  self.assertFalse(self.poll(0)['friends'][0]['claw'])
+  self.assertEqual(self.send(0,2,None,grab).status_code,409)
+  self.poll(0,claw=True)
+  self.assertEqual(self.send(0,2,None,grab).status_code,409)
+  self.poll(1,claw=True)
+  self.assertTrue(self.poll(0,claw=True)['friends'][0]['claw'])
+  self.assertEqual(self.send(0,2,None,{'grabbed':{'profile':{}}}).status_code,409)
+  # 抓走以后按普通串门走：主人家（抓的一方）发 fought / bye，客人（被抓的）照常收
+  ch=str(uuid.uuid4())
+  self.assertEqual(self.send(0,2,ch,grab).status_code,200)
+  self.assertEqual(self.send(1,1,ch,{'grabbed':{'profile':{},'version':8}}).status_code,200)
+  self.assertEqual(self.send(0,2,ch,{'fought':{'won':False}}).status_code,200)
+  self.assertEqual(self.send(0,2,ch,{'bye':{}},True).status_code,200)
+  self.assertEqual([list(json.loads(e['message'])) for e in self.poll(1,claw=True)['events']],[['grab'],['fought'],['bye']])
+  self.assertEqual([list(json.loads(e['message'])) for e in self.poll(0,claw=True)['events']],[['grabbed']])
+  r=self.cat(0,'poll',dict(peer_id='device000',name='猫0',door='open',version=8,enabled=True,after=0,claw='1'));self.assertEqual(r.status_code,400)
+  # 不合群照样挡飞爪
+  self.poll(1,claw=True,door='antisocial');self.assertEqual(self.send(0,2,None,grab).status_code,409)
  def test_arena_columns_migrate_old_database(self):
   import tempfile
   from test_chat import module
@@ -75,8 +97,8 @@ class CatTests(ChatTests):
     db.execute("INSERT INTO cat_devices(token,user_id,expires) VALUES('old',1,0)")
    module.create_app(dict(self.config,DATA_DIR=tmp))
    with sqlite3.connect(str(Path(tmp)/'chat.sqlite3')) as db:
-    self.assertTrue({'arena','power'}<={r[1] for r in db.execute('PRAGMA table_info(cat_devices)')})
-    self.assertEqual(db.execute("SELECT arena,power FROM cat_devices WHERE token='old'").fetchone(),(0,None))
+    self.assertTrue({'arena','power','claw'}<={r[1] for r in db.execute('PRAGMA table_info(cat_devices)')})
+    self.assertEqual(db.execute("SELECT arena,power,claw FROM cat_devices WHERE token='old'").fetchone(),(0,None,0))
  def test_offline_disabled_relogin(self):
   self.accept();ch=str(uuid.uuid4());self.send(0,2,ch,{'knock':{}})
   self.poll(1,enabled=False);self.assertEqual(self.poll(0)['active_channels'],[])

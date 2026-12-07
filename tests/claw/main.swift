@@ -194,6 +194,17 @@ let tenOs = (0..<10).map { Press(key: .o, mods: cmdShift, at: CFTimeInterval($0)
 check(unlocks(tenOs).enumerated().filter { $0.element }.map(\.offset) == [4, 9],
       "the count restarts after each toggle (presses 5 and 10)")
 
+// 公网好友：消息经小聚转发，等对方拎起猫要比局域网多等
+var lanPlan = ClawGrabPlan(peerID: "p", peerName: "小王", since: 0)
+check(lanPlan.fishPatience == ClawGrabPlan.fishTimeout, "LAN grab waits the normal fishing time")
+lanPlan.relayed = true
+check(lanPlan.fishPatience == ClawGrabPlan.relayFishTimeout && ClawGrabPlan.relayFishTimeout > ClawGrabPlan.fishTimeout,
+      "relayed grab waits longer for the cat")
+check(VisitMessage.grab(profile: CatProfile(name: "a", breed: "b", coat: "c", eye: "d", petID: nil, accessory: "none")).opensLink,
+      "grab may open a relay link")
+check(!VisitMessage.grabbed(profile: CatProfile(name: "a", breed: "b", coat: "c", eye: "d", petID: nil, accessory: "none")).opensLink,
+      "grabbed cannot open a relay link")
+
 if failures > 0 {
     fputs("\(failures) claw check(s) failed\n", stderr)
     exit(1)

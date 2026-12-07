@@ -2085,7 +2085,7 @@ private:
             if(!f.online || f.status!="accepted" || std::any_of(all.begin(),all.end(),[&](const Peer& p){return p.id==f.peerID;}))continue;
             Peer p;p.id=f.peerID;p.name=CatProfile::cleanName(f.name);p.cloudUserID=f.id;p.version=f.version;
             p.door=VisitDoorModeFromRaw(f.door).value_or(VisitDoorMode::closed);
-            p.arenaAware=f.arena;if(f.arena)p.power=f.power;
+            p.clawAware=f.claw;p.arenaAware=f.arena;if(f.arena)p.power=f.power;
             all.push_back(std::move(p));
         }
         std::sort(all.begin(),all.end(),[](const Peer& a,const Peer& b){return a.name==b.name?a.id<b.id:a.name<b.name;});

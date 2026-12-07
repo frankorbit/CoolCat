@@ -127,13 +127,15 @@ static void interoperability(const std::string& base) {
     CloudVisitClient c(transport(base));
     c.configure(true, "device-cpp-bobby", "小白", "open", 7);
     c.arenaPower = [] { return 33; };
+    c.reportsClaw = true;
     c.login("bobby", "local-test-password");
     waitFor("C++ login", {&c}, [&] { return c.connected; });
     c.setVisibility("public");
     bool accepted = false, hostDone = false, guestDone = false, revoked = false, welcome = false;
     bool challengedBySwift = false, dueled = false, arenaClosed = false;
+    bool grabbedBySwift = false, swiftGrabbed = false;
     int guestMessages = 0;
-    std::string guest, active, arena;
+    std::string guest, active, arena, claw;
     auto send = [&](const std::string& id, const VisitMessage& message, bool closing = false) {
         auto line = message.encodedLine();
         check(bool(line), "C++ message encoding");
@@ -161,6 +163,20 @@ static void interoperability(const std::string& base) {
                 check(m.profile.name == "阿橘" && m.seed == 77 && m.challengerWins && closing, "Swift duel reaches C++");
                 dueled = true;
             }
+        } else if (id == claw) {
+            if (m.kind == VisitMessage::Kind::grabbed) {
+                check(m.profile.name == "阿橘", "Swift grabbed reaches C++");
+                swiftGrabbed = true;
+                send(id, VisitMessage::fought(false, std::vector<std::string>{"bump"}));
+                send(id, VisitMessage::bye(std::nullopt), true);
+            }
+        } else if (m.kind == VisitMessage::Kind::grab) {
+            // Swift 放飞爪来抓：拎走后回 grabbed，之后由 Swift 那边当主人家关掉
+            check(m.profile.name == "阿橘" && m.from == std::optional<std::string>("device-swift-alice"),
+                  "Swift grab reaches C++");
+            CatProfile mine{"小白", "大橘", "orange", "amber", std::nullopt, "none"};
+            send(id, VisitMessage::grabbed(mine, 8));
+            grabbedBySwift = true;
         } else if (m.kind == VisitMessage::Kind::challenge) {
             // Swift 下的战书：应战，回 duel 后关
             check(m.profile.name == "阿橘" && m.from == std::optional<std::string>("device-swift-alice"),
@@ -207,6 +223,11 @@ static void interoperability(const std::string& base) {
     arena = c.connect(c.friends[0].id);
     send(arena, VisitMessage::challenge(profile, std::string("device-cpp-bobby")));
     waitFor("C++ challenges Swift", {&c}, [&] { return dueled && arenaClosed; }, 25);
+    check(c.friends[0].claw, "Swift claw capability synced to C++");
+    waitFor("Swift grabs C++", {&c}, [&] { return grabbedBySwift; }, 25);
+    claw = c.connect(c.friends[0].id);
+    send(claw, VisitMessage::grab(profile, std::string("device-cpp-bobby")));
+    waitFor("C++ grabs Swift", {&c}, [&] { return swiftGrabbed; }, 25);
     active = c.connect(c.friends[0].id);
     send(active, VisitMessage::knock(profile));
     waitFor("friend removal closes C++ channel", {&c}, [&] { return welcome && revoked && c.friends.empty(); }, 25);
@@ -216,7 +237,7 @@ static void interoperability(const std::string& base) {
         return cloudjson::clock() - start > .3;
     });
     std::cout << "PASS: real C++ ↔ Swift clients, mutual visits, 400 KB attachments each way, Chinese letters, "
-                 "answering/welcome/enter/read/actions/fights/final replies, arena challenges both ways, "
+                 "answering/welcome/enter/read/actions/fights/final replies, arena challenges and claw grabs both ways, "
                  "active friendship revocation"
               << std::endl;
 }

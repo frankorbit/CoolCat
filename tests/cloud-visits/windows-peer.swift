@@ -21,6 +21,7 @@ func check(_ value: @autoclosure () -> Bool, _ label: String) { if !value() { fp
         wait("cross-platform friend approval") { requested && a.friends.first?.online == true }
         var retained: [VisitLink] = []
         var knocks = 0, guestClosed = false, hostClosed = false, remove = false, challenged = false
+        var cppGrabbed = false, cppFought = false
         a.onIncoming = { link in
             retained.append(link)
             var revocationVisit = false
@@ -41,6 +42,14 @@ func check(_ value: @autoclosure () -> Bool, _ label: String) { if !value() { fp
                     challenged = true
                     let mine = CatProfile(name: "阿橘", breed: "大橘", coat: "orange", eye: "amber", petID: nil, accessory: "none")
                     link.send(.duel(profile: mine, seed: 77, challengerWins: true, injuries: []), thenClose: true)
+                case let .grab(card, from):
+                    // C++ 放飞爪来抓：回 grabbed，之后等 C++ 那边（主人家）发 fought / bye
+                    check(card.name == "小白" && from == "device-cpp-bobby", "C++ grab decodes in Swift")
+                    cppGrabbed = true
+                    let mine = CatProfile(name: "阿橘", breed: "大橘", coat: "orange", eye: "amber", petID: nil, accessory: "none")
+                    link.send(.grabbed(profile: mine, version: VisitService.protocolVersion))
+                case let .fought(won, injuries):
+                    check(!won && injuries == ["bump"], "C++ fight after grab"); cppFought = true
                 case .enter:
                     link.send(.read); link.send(.happened(event: "fed")); link.send(.fought(won: true, injuries: ["scratch"]))
                     link.send(.bye(reply: "好呀！"), thenClose: true)
@@ -80,6 +89,20 @@ func check(_ value: @autoclosure () -> Bool, _ label: String) { if !value() { fp
                               from: "device-swift-alice"))
         wait("C++ answers Swift challenge") { dueled && arenaClosed }
         wait("C++ challenges Swift") { challenged }
+        check(a.friends[0].claw == true, "C++ claw capability synced to Swift")
+        var clawGrabbed = false, clawClosed = false
+        let claw = a.connect(to: a.friends[0].id)
+        claw.onMessage = { message in
+            guard case let .grabbed(card, version) = message else { return }
+            check(card.name == "小白" && version == 8, "C++ grabbed decodes in Swift")
+            clawGrabbed = true
+            claw.send(.bye(reply: nil), thenClose: true)
+        }
+        claw.onClose = { clawClosed = true }
+        claw.send(.grab(profile: CatProfile(name: "阿橘", breed: "大橘", coat: "orange", eye: "amber", petID: nil, accessory: "none"),
+                        from: "device-swift-alice"))
+        wait("C++ lets Swift grab its cat") { clawGrabbed && clawClosed }
+        wait("C++ grabs Swift") { cppGrabbed && cppFought }
         wait("C++ second visit ready for revocation") { remove && !a.busy }
         // Let the welcome leave the Swift client's serial outbox before severing the link.
         RunLoop.main.run(until: Date().addingTimeInterval(1.5))
@@ -88,6 +111,6 @@ func check(_ value: @autoclosure () -> Bool, _ label: String) { if !value() { fp
         RunLoop.main.run(until: Date().addingTimeInterval(1.5))
         a.logout()
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
-        print("PASS: Swift client decoded C++ messages, cross-platform discovery/approval, visit return, arena challenges and revocation")
+        print("PASS: Swift client decoded C++ messages, cross-platform discovery/approval, visit return, arena challenges, claw grabs and revocation")
     }
 }

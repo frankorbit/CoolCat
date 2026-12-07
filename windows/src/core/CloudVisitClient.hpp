@@ -66,6 +66,8 @@ class CloudVisitClient {
         bool arena = false;
         /// 对方的战斗力（不认得约架的不报）
         std::optional<int> power;
+        /// 对方认得机械飞爪（老服务器不回这一项：当不认得，飞爪只能抓分身）
+        bool claw = false;
     };
     struct DirectoryUser : User {
         bool online = false;
@@ -81,6 +83,8 @@ class CloudVisitClient {
     std::function<void(const std::string&)> onClosed;
     /// 认得八角笼约架：每次同步报上 arena 和这一刻的战斗力；空 = 不报（服务器当不认得，战书开不了新连接）
     std::function<int()> arenaPower;
+    /// 认得机械飞爪：每次同步报上 claw（服务器才放行 grab 开头的新连接）
+    bool reportsClaw = false;
     // Empty token means delete credentials. Never receives the password.
     std::function<bool(const std::string&)> saveToken;
 
@@ -327,6 +331,7 @@ class CloudVisitClient {
             .set("enabled", enabled_)
             .set("after", cursor_);
         if (arenaPower) body.set("arena", true).set("power", arenaPower());
+        if (reportsClaw) body.set("claw", true);
         submit("poll", body, token_, [this, revision](const Response& response) {
             polling_ = false;
             if (revision != revision_) {
@@ -360,6 +365,7 @@ class CloudVisitClient {
                 f.door = cloudjson::text(item, "door");
                 f.version = static_cast<int>(cloudjson::integer(item, "version"));
                 f.arena = cloudjson::boolean(item, "arena");
+                f.claw = cloudjson::boolean(item, "claw");
                 if (const auto* power = item.find("power"); f.arena && power && power->asInt64())
                     f.power = static_cast<int>(std::clamp<int64_t>(*power->asInt64(), 1, 100));
                 if (f.online && f.status == "accepted") allowed.insert(f.id);
@@ -388,8 +394,9 @@ class CloudVisitClient {
                     auto it = channels_.find(channel);
                     if (it == channels_.end()) {
                         auto parsed = Json::parse(message);
-                        // 新连接只能由敲门或下战书开头
-                        if (!parsed || !(parsed->find("knock") || parsed->find("challenge"))) continue;
+                        // 新连接只能由敲门、下战书或放飞爪开头
+                        if (!parsed || !(parsed->find("knock") || parsed->find("challenge") || parsed->find("grab")))
+                            continue;
                         channels_[channel] = {peer, cloudjson::clock()};
                         if (onIncoming) onIncoming(channel, peer);
                         it = channels_.find(channel);

@@ -94,6 +94,7 @@ inline CloudVisitClient& cloudVisitClient() {
         Instance() {
             client.saveToken = cloudwin::saveToken;
             client.arenaPower = [] { return MyCombatPower::shared().value(); };
+            client.reportsClaw = true;
             client.restore(cloudwin::readToken());
         }
     };

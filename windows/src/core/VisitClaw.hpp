@@ -206,6 +206,8 @@ struct ClawGrabPlan {
     std::optional<StandIn> standIn;
     /// 对方的协议版本（抓到本尊时对方说的）
     int version = VisitService::protocolVersion;
+    /// 抓的是公网好友：消息经小聚转发，来回各要一两秒，等对方拎起猫要多等一会儿
+    bool relayed = false;
     /// 扑空了：对方回了 busy（reason 是原始值），或者本尊半路挣脱了（escaped）
     bool missed = false;
     std::optional<std::string> missReason;
@@ -218,6 +220,10 @@ struct ClawGrabPlan {
 
     /// 飞出去以后最多等多久对方拎起猫（对方那边飞爪下降、合爪、拎走要两秒多，加上网络）
     static constexpr double fishTimeout = 9;
+    /// 公网好友：两头各约 1 秒同步，再加对方那边拎猫的两秒多
+    static constexpr double relayFishTimeout = 16;
+    /// 这一趟最多等多久对方拎起猫
+    double fishPatience() const { return relayed ? relayFishTimeout : fishTimeout; }
     /// 飞出去以后这么久还没连上对方的电脑：当作被防火墙挡了
     static constexpr double connectTimeout = 3;
     /// 飞爪出发的动画演完、至少在屏幕外等多久再回来（分身也装模作样地抓一会儿）

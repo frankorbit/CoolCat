@@ -104,6 +104,37 @@ guest!.onClose = { closed = true }
 guest!.send(.challenge(profile: profile, from: "device-alice"))
 wait("challenge relay", seconds: 20) { challenged && dueled && closed }
 print("PASS: arena challenge opens a relay link, duel reply closes it")
+// 机械飞爪：grab 开新连接，被抓的一方回 grabbed，之后抓的一方当主人家（fought / bye）
+check(a.friends[0].claw == true && b.friends[0].claw == true, "claw capability synced")
+var grabbed = false, foughtAfterGrab = false
+closed = false
+b.onIncoming = { link in
+    host = link
+    link.onMessage = { message in
+        switch message {
+        case let .grab(card, from):
+            check(card.name == "阿橘" && from == "device-alice", "grab card survives relay")
+            link.send(.grabbed(profile: card, version: VisitService.protocolVersion))
+        case let .fought(won, injuries):
+            check(!won && injuries == ["bump"], "fight result after grab survives relay")
+            foughtAfterGrab = true
+        default: break
+        }
+    }
+    link.onClose = { closed = true }
+    link.start()
+}
+guest = a.connect(to: a.friends[0].id)
+guest!.onMessage = { message in
+    guard case let .grabbed(card, version) = message else { return }
+    check(card.name == "阿橘" && version == VisitService.protocolVersion, "grabbed survives relay")
+    grabbed = true
+    guest!.send(.fought(won: false, injuries: ["bump"]))
+    guest!.send(.bye(reply: nil), thenClose: true)
+}
+guest!.send(.grab(profile: profile, from: "device-alice"))
+wait("claw relay", seconds: 20) { grabbed && foughtAfterGrab && closed }
+print("PASS: claw grab opens a relay link, grabbed hands the cat over, fight and bye follow")
 // Revoke an active visit; both ends must close without delivering further messages.
 var incomingClosed = false
 b.onIncoming = { link in

@@ -193,7 +193,7 @@ final class VisitNetwork {
         var version: Int = 1
         /// 对方的门：开着直接去；关门要先敲门（对方够新才等得了敲门）；不合群不能去
         var door: VisitDoorMode = .open
-        /// 登记里写着 claw=1：认得机械飞爪，抓的是本尊；没写的（旧版本）只能抓个分身
+        /// 登记里写着 claw=1（公网好友看小聚同步里的 claw）：认得机械飞爪，抓的是本尊；没写的（旧版本）只能抓个分身
         var clawAware = false
         /// 登记里写着 arena=1：认得约架（八角笼）
         var arenaAware = false
@@ -250,7 +250,8 @@ final class VisitNetwork {
                 all.append(Peer(id: friend.peer_id, name: cleanName.isEmpty ? friend.nickname : cleanName,
                                 endpoint: nil, cloudUserID: friend.id, version: friend.version,
                                 door: VisitDoorMode(rawValue: friend.door) ?? .closed,
-                                arenaAware: arena, power: arena ? friend.power.map(CombatPower.clamp) : nil))
+                                clawAware: friend.claw ?? false, arenaAware: arena,
+                                power: arena ? friend.power.map(CombatPower.clamp) : nil))
             }
         }
         all.sort { $0.name == $1.name ? $0.id < $1.id : $0.name < $1.name }

@@ -140,10 +140,10 @@ enum VisitMessage: Codable, Equatable {
     /// 一行消息最长多少字节：要装得下带图的敲门消息（VisitLetterImage.maxEncodedLength 加上名片）
     static let maxLineLength = 512 * 1024
 
-    /// 能开一条新连接的第一句话：敲门 / 下战书（公网转发也只认这两种开头）
+    /// 能开一条新连接的第一句话：敲门 / 下战书 / 放飞爪（公网转发也只认这几种开头）
     var opensLink: Bool {
         switch self {
-        case .knock, .challenge: return true
+        case .knock, .challenge, .grab: return true
         default: return false
         }
     }
