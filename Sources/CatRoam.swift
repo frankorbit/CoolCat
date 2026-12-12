@@ -389,6 +389,8 @@ struct RoamDirector {
         case land(t: CGFloat = 0, duration: CGFloat, skidding: Bool = false)
         case sit(remaining: CGFloat)
         case fall(vy: CGFloat)
+        /// 被机械飞爪拎着：位置由飞爪每帧定，漫游逻辑都停下
+        case carried
     }
 
     private(set) var isHome = true
@@ -465,7 +467,7 @@ struct RoamDirector {
         switch activity {
         case .walk(_, let run): return run ? .run : .walk
         case .crouch: return .crouch
-        case .jump, .fall, .pounce: return .air
+        case .jump, .fall, .pounce, .carried: return .air
         case .stalk(let s):
             switch s.phase {
             case .notice: return .stand
@@ -609,6 +611,61 @@ struct RoamDirector {
         forced = true
         cooldown = 0
         checkTimer = 0
+    }
+
+    // MARK: Claw
+
+    /// 被机械飞爪拎着（feet：这一帧脚底在哪）。在座位上的直接被拎离座位；手头的事全放下
+    mutating func hang(at feet: CGPoint) {
+        if case .carried = activity {
+            pos = feet
+            return
+        }
+        if isHome {
+            isHome = false
+            tripTime = 0
+            budget = 0
+            greeted = false
+            greetingSit = false
+            runBlend = 0
+            moveBlend = 0
+        }
+        releaseTrinket()
+        knockGoal = nil
+        endPlay()
+        pendingPeek = nil
+        pendingJump = nil
+        pendingClimb = nil
+        resumeStalk = false
+        returning = false
+        returningUrgently = false
+        delivering = false
+        keepingCompany = false
+        kicking = false
+        surfaceID = nil
+        currentSpeed = 0
+        pos = feet
+        activity = .carried
+    }
+
+    /// 飞爪松开：从半空掉下去，落到脚下最高的面上
+    mutating func dropFromClaw() {
+        guard case .carried = activity else { return }
+        activity = .fall(vy: 0)
+    }
+
+    /// 被飞爪拎出屏幕顶：算作串门去了，回来时从 edge 那条屏幕边走回来（visitExit 清掉的那一帧）
+    mutating func carriedAway(edge: RoamEdge) {
+        guard case .carried = activity else { return }
+        visiting = true
+        tripForced = true
+        visitEdge = edge
+        activity = .away
+    }
+
+    var isCarried: Bool {
+        if case .carried = activity { return true }
+        return false
     }
 
     /// 出门后的第一件事就是去偷看（设置里的「偷看一下」）
@@ -807,6 +864,11 @@ struct RoamDirector {
         }
 
         tripTime += dt
+        // 被飞爪拎着：什么都不管，等飞爪松开（掉下来）或拎出屏幕（算串门去了）
+        if case .carried = activity {
+            currentSpeed = 0
+            return events
+        }
         // agent 刚开始等你：跑回去提醒（手动出门时本来就在等的不算）
         let attentionRaised = world.needsAttention && !lastNeedsAttention
         lastNeedsAttention = world.needsAttention
@@ -1064,6 +1126,8 @@ struct RoamDirector {
             }
             // 醒了：伸个懒腰（落地那种压低身子的姿势）再接着溜达
             activity = n.t >= n.total ? .land(duration: 0.45) : .nap(n)
+        case .carried:
+            currentSpeed = 0
         case .fall(let vy):
             currentSpeed *= exp(-18 * dt)
             let newVy = vy - Self.gravity * k * dt
@@ -1198,7 +1262,7 @@ struct RoamDirector {
     private func isGrounded(_ a: Activity) -> Bool {
         switch a {
         case .walk, .sit, .land, .crouch, .nap, .stalk, .sign, .shake, .knock, .kick, .away: return true
-        case .jump, .fall, .peek, .pounce, .climb: return false
+        case .jump, .fall, .peek, .pounce, .climb, .carried: return false
         }
     }
 
@@ -2458,6 +2522,7 @@ struct RoamDirector {
             return
         }
         if case .fall = activity { return }
+        if case .carried = activity { return }
         if case .nap(var n) = activity {
             // 在睡觉：醒过来（被吵醒的话一激灵），醒透了再回家
             n.wakeNow(startled: run)

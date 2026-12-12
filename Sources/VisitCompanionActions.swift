@@ -38,6 +38,12 @@ extension VisitCompanion {
         var items: [NSMenuItem] = []
         if let letter = visitor.letter {
             items.append(VisitActionItem(title: "💌 \(letter)", enabled: false) {})
+            if visitor.letterImage != nil {
+                // 加急样式的连弹气泡里不放图：从这儿看
+                items.append(VisitActionItem(title: "🖼 看它带来的图", enabled: true) { [weak self] in
+                    self?.showLetterImage(visitorID: visitorID)
+                })
+            }
             items.append(.separator())
         }
         let free = visitor.reaction == nil && visitor.queued == nil

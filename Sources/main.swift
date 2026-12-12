@@ -57,6 +57,16 @@ if let idx = CommandLine.arguments.firstIndex(of: "--render-notebook"),
     NotebookArt.renderPreview(toDirectory: CommandLine.arguments[idx + 1])
     exit(0)
 }
+if let idx = CommandLine.arguments.firstIndex(of: "--render-arena-preview"),
+   idx + 1 < CommandLine.arguments.count {
+    ArenaPreview.render(toDirectory: CommandLine.arguments[idx + 1])
+    exit(0)
+}
+if let idx = CommandLine.arguments.firstIndex(of: "--render-ringside-preview"),
+   idx + 1 < CommandLine.arguments.count {
+    ArenaPreview.renderRingside(toDirectory: CommandLine.arguments[idx + 1])
+    exit(0)
+}
 if let idx = CommandLine.arguments.firstIndex(of: "--render-fight-preview"),
    idx + 1 < CommandLine.arguments.count {
     FightPreview.render(toDirectory: CommandLine.arguments[idx + 1])
@@ -574,6 +584,77 @@ func renderLifePreviewSheet(to path: String) {
             ctx.restoreGState()
         }
     }
+    guard let image = ctx.makeImage(),
+          let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return }
+    do {
+        try png.write(to: URL(fileURLWithPath: path))
+    } catch {
+        FileHandle.standardError.write(Data("写入预览失败: \(error)\n".utf8))
+    }
+}
+
+// 战斗力小条预览：4 皮肤 x（体力满 / 偏低 / 累趴了 / 出门溜达），看键盘下面的小条放得下、读得清
+if let idx = CommandLine.arguments.firstIndex(of: "--render-combat-badge-preview"),
+   idx + 1 < CommandLine.arguments.count {
+    renderCombatBadgePreview(to: CommandLine.arguments[idx + 1])
+    exit(0)
+}
+
+func renderCombatBadgePreview(to path: String) {
+    let settings = CatSettings.shared
+    let saved = (settings.coatTheme, settings.eyeTheme)
+    defer { (settings.coatTheme, settings.eyeTheme) = saved }
+    let coats: [(CatCoatTheme, EyeColorTheme)] = [
+        (.classicBlack, .neonChartreuse), (.siamese, .siameseBlue),
+        (.shorthair, .referenceHazel), (.orangeWhite, .warmAmber)
+    ]
+    struct Scene {
+        let title: String
+        let badge: CombatBadge
+        let away: Bool
+    }
+    let scenes = [
+        Scene(title: "体力满", badge: CombatBadge(power: 17, stamina: 83), away: false),
+        Scene(title: "体力偏低", badge: CombatBadge(power: 100, stamina: 32), away: false),
+        Scene(title: "累趴了", badge: CombatBadge(power: 1, stamina: 9), away: false),
+        Scene(title: "出门溜达", badge: CombatBadge(power: 23, stamina: 100), away: true)
+    ]
+    let cellW = 360, cellH = 320, scale = 2
+    let cols = scenes.count, rows = coats.count
+    guard let ctx = CGContext(
+        data: nil, width: cellW * cols * scale, height: cellH * rows * scale,
+        bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    ) else { return }
+    ctx.translateBy(x: 0, y: CGFloat(cellH * rows * scale))
+    ctx.scaleBy(x: CGFloat(scale), y: -CGFloat(scale))
+    ctx.setFillColor(NSColor(calibratedRed: 0.93, green: 0.93, blue: 0.91, alpha: 1).cgColor)
+    ctx.fill(CGRect(x: 0, y: 0, width: cellW * cols, height: cellH * rows))
+    for (row, coat) in coats.enumerated() {
+        settings.coatTheme = coat.0
+        settings.eyeTheme = coat.1
+        for (col, scene) in scenes.enumerated() {
+            let physics = CatPhysics()
+            for _ in 0..<60 { physics.step(dt: 1.0 / 60, windowFrameInScreen: .zero, scripted: idleInput(now: 100)) }
+            physics.combatBadge = scene.badge
+            physics.catAway = scene.away
+            ctx.saveGState()
+            ctx.translateBy(x: CGFloat(col * cellW), y: CGFloat(row * cellH))
+            CatRenderer.draw(in: ctx, physics: physics, showPermissionPill: false)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+            NSAttributedString(string: scene.title, attributes: [
+                .font: NSFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: NSColor.darkGray
+            ]).draw(at: CGPoint(x: 10, y: 8))
+            NSGraphicsContext.restoreGraphicsState()
+            ctx.restoreGState()
+        }
+    }
+    writePreviewPNG(ctx, to: path)
+}
+
+/// 预览图存成 PNG；写不了就在 stderr 说一声
+func writePreviewPNG(_ ctx: CGContext, to path: String) {
     guard let image = ctx.makeImage(),
           let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return }
     do {
@@ -1293,6 +1374,7 @@ private final class PreviewSettingsHost: SettingsHost {
     var roamPlatformStatus: String { "现在有 2 处能跳" }
     func visitSettingsChanged() {}
     func setVisitDoor(_ door: VisitDoorMode) { CatSettings.shared.visitDoorMode = door }
+    func setFocusMode(_ on: Bool) { CatSettings.shared.focusMode = on }
     var visitPeers: [VisitPeerSummary] { [VisitPeerSummary(id: "demo", name: "小黑", acceptsLetters: true, door: .open, canKnock: false)] }
     var visitProblem: String? { nil }
     func visit(peerID: String) {}

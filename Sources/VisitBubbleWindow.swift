@@ -18,6 +18,8 @@ struct VisitBubbleContent: Equatable {
     var style: VisitBubbleStyle = .openedLetter
     /// 药丸按钮上的字（回话、开门……）
     var replyTitle = "回话"
+    /// 带话附的图（画在信纸正文下面，点了放大看）
+    var image: NSImage?
 }
 
 // MARK: - Bubble Window
@@ -38,6 +40,12 @@ final class VisitBubbleWindow: NSPanel {
     var onDismiss: (() -> Void)? {
         get { bubbleView.onDismiss }
         set { bubbleView.onDismiss = newValue }
+    }
+
+    /// 点了信纸上的图
+    var onImageClick: (() -> Void)? {
+        get { bubbleView.onImageClick }
+        set { bubbleView.onImageClick = newValue }
     }
 
     /// 鼠标悬停在气泡上时暂停自动消失计时，方便看字和点回话
@@ -127,7 +135,7 @@ final class VisitBubbleWindow: NSPanel {
 // MARK: - Bubble View
 
 private final class VisitBubbleView: NSView {
-    enum HoveredButton { case none, reply, dismiss }
+    enum HoveredButton { case none, reply, dismiss, image }
 
     static let shadowMargin: CGFloat = 8
     private static let maxTextWidth: CGFloat = 204
@@ -142,6 +150,8 @@ private final class VisitBubbleView: NSView {
     private static let dismissSize: CGFloat = 16
     private static let replyHeight: CGFloat = 20
     private static let sealedIconSize = CGSize(width: 22, height: 15)
+    /// 信纸上的图最多多高（宽度跟正文一样最多 maxTextWidth）
+    private static let maxImageHeight: CGFloat = 150
 
     // Warm stationery palette (legible on both light and dark desktops)
     private static let shadowColor = NSColor(calibratedRed: 38/255, green: 26/255, blue: 14/255, alpha: 0.28).cgColor
@@ -158,6 +168,7 @@ private final class VisitBubbleView: NSView {
 
     var onReply: (() -> Void)?
     var onDismiss: (() -> Void)?
+    var onImageClick: (() -> Void)?
     private(set) var isHovered = false
     private var hoveredButton: HoveredButton = .none
 
@@ -174,6 +185,7 @@ private final class VisitBubbleView: NSView {
     private var sealedIconRect: CGRect = .zero
     private var replyRect: CGRect?
     private var dismissRect: CGRect?
+    private var imageRect: CGRect?
     private var tailX: CGFloat = 60
     private var trackingAreaRef: NSTrackingArea?
 
@@ -224,6 +236,10 @@ private final class VisitBubbleView: NSView {
         )
         let textW = ceil(textBounds.width)
         let textH = ceil(textBounds.height)
+        let imageSize = content.style == .openedLetter
+            ? content.image.map { VisitLetterImage.fittedSize($0.size, in: CGSize(width: Self.maxTextWidth,
+                                                                                  height: Self.maxImageHeight)) }
+            : nil
 
         switch content.style {
         case .openedLetter:
@@ -232,9 +248,11 @@ private final class VisitBubbleView: NSView {
             sealedIconRect = .zero
 
             let dismissReserve: CGFloat = content.showDismissButton ? Self.dismissSize + 6 : 0
-            let replyWidth: CGFloat = content.showReplyButton ? 44 : 0
+            // 药丸跟着字宽走：「回话」两个字 44 点，「开门看信」这种四个字的要更宽
+            let replyLabelWidth = ceil(Self.replyLabel(content.replyTitle).size().width)
+            let replyWidth: CGFloat = content.showReplyButton ? max(44, replyLabelWidth + 18) : 0
             let firstLineW = headerAttr != nil ? headerSize.width + dismissReserve : textW + dismissReserve
-            let bodyMinW = max(firstLineW, textW, replyWidth)
+            let bodyMinW = max(firstLineW, textW, replyWidth, imageSize?.width ?? 0)
             let paperW = max(124, Self.padX * 2 + bodyMinW)
             let envelopeW = paperW + Self.paperInsetX * 2
 
@@ -252,6 +270,16 @@ private final class VisitBubbleView: NSView {
 
             textRect = CGRect(x: m + Self.paperInsetX + Self.padX, y: innerY, width: textW, height: textH)
             innerY = textRect.maxY
+
+            if let imageSize {
+                innerY += 6
+                // 图在信纸里居中
+                imageRect = CGRect(x: m + Self.paperInsetX + (paperW - imageSize.width) / 2, y: innerY,
+                                   width: imageSize.width, height: imageSize.height)
+                innerY += imageSize.height
+            } else {
+                imageRect = nil
+            }
 
             if content.showReplyButton {
                 innerY += 6
@@ -290,6 +318,7 @@ private final class VisitBubbleView: NSView {
             dividerY = nil
             replyRect = nil
             dismissRect = nil
+            imageRect = nil
 
             let iconSpace = Self.sealedIconSize.width + 9
             let contentW = max(headerSize.width, textW)
@@ -370,6 +399,8 @@ private final class VisitBubbleView: NSView {
             onDismiss?()
         } else if let replyRect, replyRect.insetBy(dx: -3, dy: -3).contains(pt) {
             onReply?()
+        } else if let imageRect, imageRect.contains(pt) {
+            onImageClick?()
         }
     }
 
@@ -379,6 +410,8 @@ private final class VisitBubbleView: NSView {
             next = .dismiss
         } else if canInteractWithPaper, let replyRect, replyRect.insetBy(dx: -3, dy: -3).contains(pt) {
             next = .reply
+        } else if canInteractWithPaper, onImageClick != nil, let imageRect, imageRect.contains(pt) {
+            next = .image
         } else {
             next = .none
         }
@@ -509,6 +542,10 @@ private final class VisitBubbleView: NSView {
             }
             textAttr.draw(with: textRect, options: [.usesLineFragmentOrigin, .usesFontLeading])
 
+            if let imageRect, let image = content.image {
+                drawLetterImage(image, in: ctx, rect: imageRect)
+            }
+
             if let replyRect {
                 drawReplyButton(in: ctx, rect: replyRect)
             }
@@ -607,15 +644,33 @@ private final class VisitBubbleView: NSView {
         ctx.strokePath()
         ctx.restoreGState()
 
-        let label = NSAttributedString(
-            string: content.replyTitle,
-            attributes: [
-                .font: NSFont.systemFont(ofSize: 10.5, weight: .semibold),
-                .foregroundColor: NSColor(calibratedRed: 184/255, green: 56/255, blue: 64/255, alpha: 1)
-            ]
-        )
+        let label = Self.replyLabel(content.replyTitle)
         let ls = label.size()
         label.draw(at: CGPoint(x: rect.midX - ls.width / 2, y: rect.midY - ls.height / 2))
+    }
+
+    /// 信纸上的图：圆角、细边，悬停时边框加深提示能点
+    private func drawLetterImage(_ image: NSImage, in ctx: CGContext, rect: CGRect) {
+        let clip = CGPath(roundedRect: rect, cornerWidth: 5, cornerHeight: 5, transform: nil)
+        ctx.saveGState()
+        ctx.addPath(clip)
+        ctx.clip()
+        // 视图是翻转坐标：NSImage 按 respectFlipped 画才不会上下颠倒
+        image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        ctx.restoreGState()
+        ctx.saveGState()
+        ctx.addPath(clip)
+        ctx.setStrokeColor(hoveredButton == .image ? Self.envelopeBorder : Self.paperBorder)
+        ctx.setLineWidth(hoveredButton == .image ? 1.5 : 1)
+        ctx.strokePath()
+        ctx.restoreGState()
+    }
+
+    private static func replyLabel(_ title: String) -> NSAttributedString {
+        NSAttributedString(string: title, attributes: [
+            .font: NSFont.systemFont(ofSize: 10.5, weight: .semibold),
+            .foregroundColor: NSColor(calibratedRed: 184/255, green: 56/255, blue: 64/255, alpha: 1)
+        ])
     }
 
     private func drawDismissButton(in ctx: CGContext, rect: CGRect) {

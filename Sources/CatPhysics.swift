@@ -139,6 +139,13 @@ final class CatSettings {
     var roaming: Bool {
         didSet { UserDefaults.standard.set(roaming, forKey: "CoolCat.Roaming") }
     }
+    /// 专注模式：小猫守在键盘前，不自己出门溜达、串门、陪客人玩、跑去举牌；你叫它做的事（踢文件、番茄钟、去串门）照常
+    var focusMode: Bool {
+        didSet { UserDefaults.standard.set(focusMode, forKey: "CoolCat.FocusMode") }
+    }
+    /// 菜单、设置里专注模式的说明
+    static let focusModeHint = "小猫守在键盘前：不自己出门溜达、串门、陪客人玩，agent 等你批准时在键盘前挥爪"
+        + "（陪番茄钟时照常醒来去举牌）；你叫它做的事（番茄钟、踢文件、去串门）照常"
     /// 正在用的自定义宠物（PetLibrary 里的 id）；nil = 内置猫
     var customPetID: String? {
         didSet { if persistChanges { UserDefaults.standard.set(customPetID, forKey: "CoolCat.CustomPetID") } }
@@ -166,6 +173,11 @@ final class CatSettings {
     /// 收到普通带话时的默认展示样式（对方未指定或老版本带话时使用）
     var visitNoteDefaultStyle: VisitNoteStyle {
         didSet { UserDefaults.standard.set(visitNoteDefaultStyle.rawValue, forKey: "CoolCat.VisitNoteDefaultStyle") }
+    }
+    /// 机械飞爪解锁了没（默认藏着：按住 ⌘⇧ 连按 5 下 O 打开 / 再藏起来）。只管自己菜单里有没有「🦾 机械飞爪」，
+    /// 被同事抓不受影响
+    var clawUnlocked: Bool {
+        didSet { UserDefaults.standard.set(clawUnlocked, forKey: "CoolCat.ClawUnlocked") }
     }
     /// 亲密度解锁的装扮
     var accessory: CatAccessory {
@@ -277,7 +289,9 @@ final class CatSettings {
         visitDoorMode = d.string(forKey: "CoolCat.VisitDoorMode").flatMap(VisitDoorMode.init(rawValue:))
             ?? (d.bool(forKey: "CoolCat.VisitClosedDoor") ? .closed : .open)
         visitNoteDefaultStyle = d.string(forKey: "CoolCat.VisitNoteDefaultStyle").flatMap(VisitNoteStyle.init(rawValue:)) ?? .envelope
+        clawUnlocked = d.bool(forKey: "CoolCat.ClawUnlocked")
         roaming = d.object(forKey: "CoolCat.Roaming") as? Bool ?? true
+        focusMode = d.bool(forKey: "CoolCat.FocusMode")
         lifeMorning = d.object(forKey: "CoolCat.LifeMorning") as? Bool ?? true
         lifeBattery = d.object(forKey: "CoolCat.LifeBattery") as? Bool ?? true
         lifeWorkBreak = d.object(forKey: "CoolCat.LifeWorkBreak") as? Bool ?? true
@@ -667,6 +681,8 @@ final class CatPhysics {
     private var tirednessTarget: CGFloat = 0
     /// 电量小图标（低电量时一直显示，插电后显示几秒）
     private(set) var batteryBadge: BatteryStatus?
+    /// 键盘下面常驻的战斗力 / 体力小条（App 每帧填；nil = 不画，预览和测试场景默认不画）
+    var combatBadge: CombatBadge?
     private var batteryBadgeUntil: CGFloat = 0
     private var latestBattery: BatteryStatus?
     private(set) var heldProp: HeldProp?
@@ -1036,7 +1052,9 @@ final class CatPhysics {
         } else {
             feedAge = 0
             fishBites = 0
-            toast = Toast(text: "🐟 小鱼干来啦！", style: .habit)
+            // 吃一条回点体力
+            MyStamina.shared.feed()
+            toast = Toast(text: "🐟 小鱼干来啦！⚡ 体力 \(MyStamina.shared.value)", style: .habit)
         }
     }
 

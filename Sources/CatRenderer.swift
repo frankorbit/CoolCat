@@ -244,7 +244,12 @@ enum CatRenderer {
             if physics.claudeBubble.value > 0.02 {
                 drawClaudeBubble(in: ctx, physics: physics, headCenter: CGPoint(x: seatX, y: 126))
             }
-            if showPermissionPill { drawPermissionPill(in: ctx, text: permissionPillText) }
+            // 战斗力小条和授权提示都在键盘下面：授权提示要紧，在的时候让它
+            if showPermissionPill {
+                drawPermissionPill(in: ctx, text: permissionPillText)
+            } else {
+                drawCombatBadge(in: ctx, physics: physics)
+            }
             ctx.restoreGState()
             return
         }
@@ -326,8 +331,11 @@ enum CatRenderer {
         }
 
         // 10. Optional non-intrusive Permission Pill if global monitoring not yet granted
+        // 战斗力小条也在键盘下面：授权提示在的时候让它
         if showPermissionPill {
             drawPermissionPill(in: ctx, text: permissionPillText)
+        } else {
+            drawCombatBadge(in: ctx, physics: physics)
         }
 
         ctx.restoreGState()

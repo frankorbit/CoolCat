@@ -89,10 +89,24 @@ enum FightPreview {
         if now < brawlStart {
             FightArt.drawTension(time: now, from: CGPoint(x: host.x + 30 * unit, y: floorY - 72 * unit),
                                  to: CGPoint(x: guest.x - 30 * unit, y: floorY - 72 * unit), in: ctx)
+            let versus = CGPoint(x: stage.center.x, y: floorY - 72 * unit - stage.radius * 0.5)
+            FightFlourish.drawVersus(time: now, at: versus, size: stage.radius * 0.55, in: ctx)
         } else if now < brawlEnd {
+            let shake = FightFlourish.shake(brawl, time: now - brawlStart, radius: stage.radius)
+            ctx.saveGState()
+            ctx.translateBy(x: shake.x, y: shake.y)
             FightArt.drawBrawl(brawl, time: now - brawlStart, stage: stage, in: ctx)
-        } else if now - brawlEnd < 0.6 {
-            FightArt.drawSettling(progress: (now - brawlEnd) / 0.6, stage: stage, in: ctx)
+            FightFlourish.drawBrawlExtras(brawl, time: now - brawlStart, center: stage.center, radius: stage.radius,
+                                          in: ctx)
+            ctx.restoreGState()
+        } else {
+            let since = now - brawlEnd
+            if since < 0.6 { FightArt.drawSettling(progress: since / 0.6, stage: stage, in: ctx) }
+            let hostHead = CGPoint(x: host.x + 24 * unit, y: floorY - 72 * unit)
+            let guestHead = CGPoint(x: guest.x - 24 * unit, y: floorY - 72 * unit)
+            FightFlourish.drawKnockout(time: since, loserHead: fight.hostWins ? guestHead : hostHead,
+                                       winnerHead: fight.hostWins ? hostHead : guestHead, size: stage.radius * 0.7,
+                                       in: ctx)
         }
         return ctx.makeImage()
     }

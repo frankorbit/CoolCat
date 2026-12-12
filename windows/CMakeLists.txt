@@ -9,12 +9,13 @@ add_executable(CoolCat WIN32
     app.manifest
 )
 
-target_compile_definitions(CoolCat PRIVATE UNICODE _UNICODE NOMINMAX _WIN32_WINNT=0x0601 WINVER=0x0601)
+target_compile_definitions(CoolCat PRIVATE UNICODE _UNICODE NOMINMAX _WIN32_WINNT=0x0A00 WINVER=0x0A00)
 if(MSVC)
-    target_compile_options(CoolCat PRIVATE /O2 /utf-8 /EHsc /W3 /MT)
-    target_link_options(CoolCat PRIVATE /SUBSYSTEM:WINDOWS,6.01)
+    target_compile_options(CoolCat PRIVATE /O2 /utf-8 /EHsc /W3 /MT /bigobj)
+    target_link_options(CoolCat PRIVATE /SUBSYSTEM:WINDOWS,10.0)
 else()
     target_compile_options(CoolCat PRIVATE -O2 -municode)
 endif()
 
-target_link_libraries(CoolCat PRIVATE user32 gdi32 gdiplus shell32 advapi32 winhttp wtsapi32)
+target_link_libraries(CoolCat PRIVATE user32 gdi32 gdiplus shell32 advapi32 winhttp wtsapi32 dwmapi
+    ws2_32 dnsapi iphlpapi ole32 oleaut32 windowscodecs shlwapi comdlg32 imm32 uuid)

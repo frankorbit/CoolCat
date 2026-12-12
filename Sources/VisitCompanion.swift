@@ -65,6 +65,8 @@ final class VisitCompanion {
         case knocking
         case going
         case away
+        /// 被对方的机械飞爪揪住、正往屏幕顶外拎（拎出去了就是 away）
+        case snatched
     }
 
     struct Trip {
@@ -96,6 +98,8 @@ final class VisitCompanion {
         var unleashed = false
         /// 这趟遇到的事（攒成小纸条）
         var log = VisitTripLog()
+        /// 这趟不是自己去的：被对方的机械飞爪抓过去的
+        var grabbed = false
 
         func isLeashed(at now: CFTimeInterval) -> Bool { leashedUntil.map { now < $0 } ?? false }
     }
@@ -111,8 +115,21 @@ final class VisitCompanion {
     /// 小本本：来过的客人（长什么样、遭遇了什么）、打架战绩
     var notebook = VisitNotebook()
     /// 自家猫往哪条屏幕边走出去（给漫游世界的 visitExit）；nil = 不串门 / 回来了
-    private(set) var exitEdge: RoamEdge?
+    var exitEdge: RoamEdge?
     var isOut: Bool { trip != nil }
+
+    /// 正在同事家门口敲门（还没进门：自家猫其实还在家，菜单里别显示成已经出去了）
+    struct KnockingStatus {
+        let hostName: String
+        let hasLetter: Bool
+        /// 对方关着门、主人在决定开不开
+        let answering: Bool
+    }
+
+    var knocking: KnockingStatus? {
+        guard let trip, trip.state == .knocking else { return nil }
+        return KnockingStatus(hostName: trip.hostName, hasLetter: trip.letter != nil, answering: trip.answering)
+    }
     /// 自家猫正叼着信往外走（画信封）
     var isCarryingLetter: Bool { trip?.letter != nil && trip?.state != .away }
     /// 自家猫刚带着回话走回屏幕、还没拆开信封（嘴里叼信封）
@@ -125,6 +142,8 @@ final class VisitCompanion {
         let since: CFTimeInterval
         let letter: String?
         let noteStyle: VisitNoteStyle?
+        /// 带话附的图（已校验过的字节）
+        var imageData: Data?
         /// 对方的协议版本（敲门时说的）
         let version: Int
     }
@@ -162,6 +181,9 @@ final class VisitCompanion {
         /// 带话来的：那句话与展示样式；送出已读回执后 readAckSent = true
         var letter: String?
         var noteStyle: VisitNoteStyle = .envelope
+        /// 带话附的图：解码好的（显示用）和原始字节（存储用）
+        var letterImage: NSImage?
+        var letterImageData: Data?
         var readAckSent = false
         var noteOverlay: VisitNoteOverlay? = nil
         var urgentOverlay: VisitUrgentOverlay? = nil
@@ -189,6 +211,8 @@ final class VisitCompanion {
         var leash: VisitorLeash?
         /// 身上的伤：来的时候就带着的（名片上写着），加上在这儿打输了落下的
         var injuries: Set<FightInjury> = []
+        /// 被机械飞爪抓来的（落地就开打，打完放它回去）
+        var clawed = false
     }
 
     struct HomeReply {
@@ -223,6 +247,27 @@ final class VisitCompanion {
     var incoming: [ObjectIdentifier: VisitLink] = [:]
     /// 连进来还没敲门的连接是什么时候连上的：太久不敲门就关掉
     var awaitingKnock: [ObjectIdentifier: CFTimeInterval] = [:]
+    /// 机械飞爪（抓的一方）：正在进行的那一趟、去抓本尊的连接、正在演的飞爪动作、画飞爪的窗口
+    var clawGrab: ClawGrabPlan?
+    var clawLink: VisitLink?
+    var clawRig: ClawRig?
+    var clawWindow: ClawWindow?
+    /// 机械飞爪（被抓的一方）：揪自家猫的那只飞爪（AppDelegate 每帧推着它、把自家猫挂在爪子上）
+    var snatchRig: ClawRig?
+    var snatchWindow: ClawWindow?
+    /// 被飞爪抓之外还有什么事让自家猫走不开（agent 等你、番茄钟、踢文件……）：nil = 抓得走
+    var snatchBlocker: (() -> VisitBusyReason?)?
+    /// 记住同事的猫长什么样：飞爪抓旧版本同事时照着画分身
+    var lookbook = VisitLookbook.load()
+    /// 约架（八角笼）：我下的战书（等对方回）、别人下给我的战书（等我点）、正在演的那一场、和谁刚打过（冷却）
+    var arenaChallenge: ArenaChallenge?
+    var arenaInvite: ArenaInvite?
+    var arenaBout: ArenaBout?
+    var arenaCooldowns: [String: Date] = [:]
+    /// 正在围观的一场（别人的八角笼）：押了多少、窗口
+    var ringside: RingsideWatch?
+    /// 请同事围观的连接（发完结果才关，关之前留着引用）
+    var ringsideCalls: [ObjectIdentifier: VisitLink] = [:]
     /// 超时检查用自己的定时器：小猫藏起来时每帧的循环停了，超时照样要算
     private var ticker: Timer?
     var hasVisitors: Bool { !visitors.isEmpty }
@@ -266,10 +311,14 @@ final class VisitCompanion {
             }
             // 不合群：在外面的叫回来（被拴着就不挣，对方松绳后会送它回家）
             if door.staysHome {
+                cancelClaw()
+                cancelArenaRequests()
                 recall()
             }
         } else {
             answerKnock(open: false, reason: .off)
+            cancelClaw()
+            cancelArenaRequests()
             recall(force: true)
             dismissGuests()
             incoming.values.forEach { $0.close() }
@@ -286,16 +335,26 @@ extension VisitCompanion {
     /// 去这位同事家串门（菜单里点的，或者溜达时自己想去）；可选带一句话
     /// - Returns: 出发了没有（已经在外面串门、不合群时不出发）
     @discardableResult
-    func visit(_ peer: VisitNetwork.Peer, letter: String? = nil, style: VisitNoteStyle? = nil) -> Bool {
-        guard trip == nil, !CatSettings.shared.visitDoorMode.staysHome else { return false }
-        let text = peer.acceptsLetters ? letter.flatMap(VisitLetter.cleanNonEmpty) : nil
+    func visit(_ peer: VisitNetwork.Peer, letter: String? = nil, style: VisitNoteStyle? = nil,
+               image: NSImage? = nil) -> Bool {
+        // 飞爪还在外面抓猫：自家猫得在家等着开打
+        // 在八角笼里打、战书还在路上（对方随时应战）：也不出门
+        guard trip == nil, clawGrab == nil, arenaBout == nil, arenaChallenge == nil,
+              !CatSettings.shared.visitDoorMode.staysHome else { return false }
+        // 只发了图没写字：替它写一句，后面「有没有带话」都按有字来走
+        let imageCode = peer.acceptsLetterImages ? image.flatMap(VisitLetterImage.encode) : nil
+        let written = letter.flatMap(VisitLetter.cleanNonEmpty) ?? (imageCode != nil ? VisitLetter.imageOnlyText : nil)
+        let text = peer.acceptsLetters ? written : nil
         let sendStyle = text != nil ? (style ?? .envelope) : nil
         let link = network.connect(to: peer)
         trip = Trip(state: .knocking, link: link, hostName: peer.name, hostID: peer.id, since: CACurrentMediaTime(),
                     letter: text, noteStyle: sendStyle)
         link.onMessage = { [weak self] message in self?.handleAsGuest(message) }
-        link.onClose = { [weak self] in self?.tripEnded(notice: nil) }
-        link.send(.knock(profile: .mine, version: VisitService.protocolVersion, letter: text, style: sendStyle?.rawValue))
+        link.onClose = { [weak self, weak link] in
+            self?.tripEnded(notice: link?.didConnect == false ? Self.unreachableNotice(host: peer.name) : nil)
+        }
+        link.send(.knock(profile: .mine, version: VisitService.protocolVersion, letter: text,
+                         style: sendStyle?.rawValue, image: text != nil ? imageCode : nil))
         return true
     }
 
@@ -347,7 +406,7 @@ extension VisitCompanion {
         current.link.send(.enter)
     }
 
-    private func handleAsGuest(_ message: VisitMessage) {
+    func handleAsGuest(_ message: VisitMessage) {
         guard var current = trip else { return }
         switch message {
         case .welcome where current.state == .knocking:
@@ -355,18 +414,13 @@ extension VisitCompanion {
             current.since = CACurrentMediaTime()
             trip = current
             exitEdge = Bool.random() ? .left : .right
-            if current.letter == nil {
-                onNotice?("🏠 去「\(current.hostName)」家串门啦")
-            } else if current.noteStyle == .urgent {
-                onNotice?("🚨 带着加急带话冲去「\(current.hostName)」家啦")
-            } else {
-                onNotice?("💌 叼着带话去「\(current.hostName)」家啦")
-            }
+            onNotice?(Self.setOffNotice(for: current))
         case .answering where current.state == .knocking && !current.answering:
             current.answering = true
             current.since = CACurrentMediaTime()
             trip = current
-            onNotice?("🔔 在「\(current.hostName)」家门口敲门，等主人开门…")
+            onNotice?(current.letter == nil ? "🔔 在「\(current.hostName)」家门口敲门，等主人开门…"
+                : "🔔 叼着带话在「\(current.hostName)」家门口敲门，告诉主人有信，等主人开门…")
         case .busy(let reason):
             tripEnded(notice: VisitBusyReason.notice(reason, host: current.hostName))
         case .fought(let won, let injuries):
@@ -391,6 +445,8 @@ extension VisitCompanion {
                 notice = fightHomecoming(won: won, host: current.hostName)
             } else if let event = current.lastEvent {
                 notice = VisitEvent.homecoming(after: event, host: current.hostName)
+            } else if current.grabbed {
+                notice = "🏠 从「\(current.hostName)」家逃回来啦（被飞爪抓去的）"
             } else {
                 notice = "🏠 从「\(current.hostName)」家串门回来啦"
             }
@@ -398,6 +454,18 @@ extension VisitCompanion {
         default:
             break
         }
+    }
+
+    /// 对方开门了、自家猫出发时冒的气泡
+    private static func setOffNotice(for trip: Trip) -> String {
+        if trip.letter == nil { return "🏠 去「\(trip.hostName)」家串门啦" }
+        if trip.noteStyle == .urgent { return "🚨 带着加急带话冲去「\(trip.hostName)」家啦" }
+        return "💌 叼着带话去「\(trip.hostName)」家啦"
+    }
+
+    /// 去串门连不上对方的电脑（被拒、握手一直没回）：对方根本没收到敲门，别说成没开门
+    static func unreachableNotice(host: String) -> String {
+        "🔌 连不上「\(host)」的电脑，可能被对方防火墙挡住了，下次再去"
     }
 
     /// 这趟串门结束了（对方说走了、断了、超时了）：自家猫从屏幕边走回来
@@ -420,9 +488,15 @@ extension VisitCompanion {
             link.connection.cancel()
             return
         }
+        awaitingKnock[ObjectIdentifier(link)] = CACurrentMediaTime()
+        adoptAsHost(link)
+        link.start()
+    }
+
+    /// 把一条连接交给主人家这一侧收消息（连进来的；或者飞爪抓来本尊后，自己连过去的那条也接着当主人家用）
+    func adoptAsHost(_ link: VisitLink) {
         let key = ObjectIdentifier(link)
         incoming[key] = link
-        awaitingKnock[key] = CACurrentMediaTime()
         link.onMessage = { [weak self, weak link] message in
             guard let self, let link else { return }
             self.handleAsHost(message, from: link)
@@ -439,17 +513,21 @@ extension VisitCompanion {
             }
             if let link { self.markLeaving(link) }
         }
-        link.start()
     }
 
     private func handleAsHost(_ message: VisitMessage, from link: VisitLink) {
         let key = ObjectIdentifier(link)
         switch message {
-        case .knock(let profile, let version, let letter, let rawStyle):
+        case .knock(let profile, let version, let letter, let rawStyle, let image):
             awaitingKnock[key] = nil
+            let cleanedLetter = letter.flatMap(VisitLetter.cleanNonEmpty)
+            // 图只跟着带话走；解不开、太大的图直接丢掉，带话照常
             let guest = PendingGuest(link: link, profile: profile, since: CACurrentMediaTime(),
-                                     letter: letter.flatMap(VisitLetter.cleanNonEmpty),
-                                     noteStyle: rawStyle.flatMap(VisitNoteStyle.init(rawValue:)), version: version ?? 1)
+                                     letter: cleanedLetter,
+                                     noteStyle: rawStyle.flatMap(VisitNoteStyle.init(rawValue:)),
+                                     imageData: cleanedLetter == nil ? nil
+                                        : image.flatMap(VisitLetterImage.validatedData(fromBase64:)),
+                                     version: version ?? 1)
             if let reason = refusal(for: guest) {
                 link.send(.busy(reason: reason.rawValue), thenClose: true)
             } else if CatSettings.shared.visitDoorMode == .closed {
@@ -461,11 +539,20 @@ extension VisitCompanion {
         case .enter:
             guard let pending = pendingGuests.removeValue(forKey: key) else { return }
             admit(pending.profile, link: link, letter: pending.letter, style: pending.noteStyle,
-                  version: pending.version)
+                  imageData: pending.imageData, version: pending.version)
         case .recall:
             // 拴着的猫叫不回去（第 3 版的客人自己也不会发）；断了连接照样放它走
             pendingGuests[key] = nil
             markLeaving(link, unlessLeashed: true)
+        case .grab(let profile, let from):
+            awaitingKnock[key] = nil
+            beingGrabbed(by: profile, from: from, link: link)
+        case let .challenge(profile, from, ring):
+            awaitingKnock[key] = nil
+            receivedChallenge(from: profile, peerID: from, ring: ring == true, link: link)
+        case let .ringside(challenger, challenged, chance, prep):
+            awaitingKnock[key] = nil
+            receivedRingside(challenger: challenger, challenged: challenged, chance: chance, prep: prep, link: link)
         default:
             break
         }
@@ -487,15 +574,27 @@ extension VisitCompanion {
     /// 关着门有猫来敲门：自家猫头顶冒个气泡问你开不开，告诉对方「在应门了」，让它多等一会儿
     private func askToOpen(for guest: PendingGuest) {
         let bubble = VisitBubbleWindow()
-        bubble.update(content: VisitBubbleContent(
-            header: "🔔 「\(guest.profile.displayName)」在敲门",
-            text: guest.letter == nil ? "让它进来吗？" : "叼着带话来的，让它进来吗？",
-            showReplyButton: true, showDismissButton: true, style: .openedLetter, replyTitle: "开门"))
+        bubble.update(content: Self.knockBubbleContent(for: guest))
         bubble.setOpenProgress(0)
         bubble.onReply = { [weak self] in self?.answerKnock(open: true) }
         bubble.onDismiss = { [weak self] in self?.answerKnock(open: false) }
         knockRequest = KnockRequest(guest: guest, bubble: bubble)
         guest.link.send(.answering)
+    }
+
+    /// 敲门气泡：叼着信来的要说清楚有信（加急的标出来、附了图也说），按钮写「开门看信」
+    private static func knockBubbleContent(for guest: PendingGuest) -> VisitBubbleContent {
+        let name = guest.profile.displayName
+        guard guest.letter != nil else {
+            return VisitBubbleContent(header: "🔔 「\(name)」在敲门", text: "让它进来吗？", showReplyButton: true,
+                                      showDismissButton: true, style: .openedLetter, replyTitle: "开门")
+        }
+        let urgent = guest.noteStyle == .urgent
+        let letter = urgent ? "一封加急带话" : "一封带话"
+        let extra = guest.imageData == nil ? "" : "（还附了一张图）"
+        return VisitBubbleContent(header: urgent ? "🚨 「\(name)」叼着加急信在敲门" : "💌 「\(name)」叼着信在敲门",
+                                  text: "给你带了\(letter)\(extra)，开门就能看", showReplyButton: true,
+                                  showDismissButton: true, style: .openedLetter, replyTitle: "开门看信")
     }
 
     /// 应门：开门就照常请进来（从现在起等它进门）；不开、没人应、门换了就告诉对方为什么
@@ -507,7 +606,7 @@ extension VisitCompanion {
         if open {
             pendingGuests[ObjectIdentifier(guest.link)] = PendingGuest(
                 link: guest.link, profile: guest.profile, since: CACurrentMediaTime(), letter: guest.letter,
-                noteStyle: guest.noteStyle, version: guest.version)
+                noteStyle: guest.noteStyle, imageData: guest.imageData, version: guest.version)
             guest.link.send(.welcome)
         } else {
             guest.link.send(.busy(reason: reason.rawValue), thenClose: true)
@@ -515,8 +614,10 @@ extension VisitCompanion {
     }
 
     /// 客人猫进门：从左边或右边屏幕外跳进来
-    private func admit(_ profile: CatProfile, link: VisitLink?, letter: String? = nil,
-                       style: VisitNoteStyle? = nil, version: Int = VisitService.protocolVersion) {
+    @discardableResult
+    func admit(_ profile: CatProfile, link: VisitLink?, letter: String? = nil,
+               style: VisitNoteStyle? = nil, imageData: Data? = nil,
+               version: Int = VisitService.protocolVersion, recordVisit: Bool = true) -> UUID {
         var roam = RoamDirector()
         roam.goOutNow()
         let window = RoamWindow()
@@ -531,16 +632,26 @@ extension VisitCompanion {
                               noteStyle: effectiveStyle, version: version)
         // 名片上写着的伤：来的时候就带着
         visitor.injuries = Set((profile.injuries ?? []).compactMap(FightInjury.init(rawValue:)))
-        notebook.guestArrived(profile, at: Date())
+        if cleanedLetter != nil, let imageData, let image = VisitLetterImage.image(from: imageData) {
+            visitor.letterImage = image
+            visitor.letterImageData = imageData
+        }
+        if recordVisit {
+            notebook.guestArrived(profile, at: Date())
+            lookbook.remember(profile, as: profile.displayName, at: Date())
+            lookbook.save()
+        }
         if let cleanedLetter {
-            mailbox.receive(from: profile.displayName, text: cleanedLetter, at: Date())
+            mailbox.receive(from: profile.displayName, text: cleanedLetter, at: Date(),
+                            imageData: visitor.letterImageData)
             if effectiveStyle == .envelope {
                 let content = VisitBubbleContent(
                     header: "「\(profile.displayName)」带话",
                     text: cleanedLetter,
                     showReplyButton: true,
                     showDismissButton: true,
-                    style: .openedLetter
+                    style: .openedLetter,
+                    image: visitor.letterImage
                 )
                 let bubble = makeVisitorBubble(for: visitor.id, content: content)
                 bubble.setOpenProgress(0)
@@ -548,6 +659,7 @@ extension VisitCompanion {
             }
         }
         visitors.append(visitor)
+        return visitor.id
     }
 
     /// 这位客人家里有事、或者断了：请它回去
@@ -600,6 +712,7 @@ extension VisitCompanion {
         bubble.update(content: content)
         bubble.onReply = { [weak self] in self?.requestReply(visitorID: visitorID) }
         bubble.onDismiss = { [weak self] in self?.dismissVisitorBubble(visitorID: visitorID) }
+        bubble.onImageClick = { [weak self] in self?.showLetterImage(visitorID: visitorID) }
         return bubble
     }
 
@@ -619,6 +732,18 @@ extension VisitCompanion {
         let visitor = visitors[index]
         onRequestReply?(ActiveVisitorInfo(id: visitor.id, name: visitor.profile.displayName,
                                           note: visitor.letter, hasReplied: false))
+    }
+
+    /// 放大看客人带来的图（点信封里的图、全屏信纸上的图、客人猫菜单里的「看图片」）：也算看到带话了
+    func showLetterImage(visitorID: UUID) {
+        guard let index = visitors.firstIndex(where: { $0.id == visitorID }),
+              let image = visitors[index].letterImage else { return }
+        if visitors[index].letter != nil && !visitors[index].readAckSent {
+            visitors[index].readAckSent = true
+            visitors[index].link?.send(.read)
+        }
+        VisitImageViewer.shared.show(image, data: visitors[index].letterImageData,
+                                     from: visitors[index].profile.displayName)
     }
 
     private func dismissVisitorBubble(visitorID: UUID) {
@@ -668,6 +793,12 @@ extension VisitCompanion {
     /// 小猫藏起来了：每帧的循环停了，客人猫画不出来也走不动。自家猫叫回来，客人当场送走（告诉对方它走了）
     func sendEveryoneHome() {
         answerKnock(open: false, reason: .hidden)
+        cancelClaw()
+        // 每帧的循环停了：战书作废，笼子收起来（猫等下次显示时由 updateSnatch 放下来）
+        cancelArenaRequests()
+        endArena()
+        // 每帧的循环要停了：拎到一半的飞爪先收起来（猫等下次显示时由 updateSnatch 放下来）
+        snatchWindow?.orderOut(nil)
         recall(force: true)
         pendingGuests.values.forEach { $0.link.close() }
         pendingGuests.removeAll()
@@ -704,6 +835,8 @@ extension VisitCompanion {
         }
         homeReply?.bubble.applyWindowLevelAndBehavior()
         knockRequest?.bubble.applyWindowLevelAndBehavior()
+        clawWindow?.applyWindowLevelAndBehavior()
+        snatchWindow?.applyWindowLevelAndBehavior()
     }
 
     /// 给在场且没在离开的客人猫也喂一条小鱼干（不额外扣主猫今天的 6 条上限）

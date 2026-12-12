@@ -28,6 +28,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let focus = FocusCompanion()
     /// 踢飞文件：Finder 右键「CoolCat 小猫踢飞（移到废纸篓）」，小猫跑过去一脚把它踢出屏幕
     private let fileKick = FileKickCompanion()
+    /// 机械飞爪的暗号（按住 ⌘⇧ 连按 5 下 O）
+    private var clawUnlock = ClawUnlockGesture()
     /// 串门：和局域网里同事的小猫互相串门
     private let visits = VisitCompanion()
     /// 串门带话 / 回话输入弹窗
@@ -147,6 +149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         engine.onKeyDown = { [weak self] key in
             DispatchQueue.main.async {
                 self?.overlayWindow.catView.physics.triggerKeyDown(key)
+                self?.checkClawUnlock(key)
                 // 踢之前按 Esc：不踢了，文件放回原处
                 if key == .escape { self?.fileKick.cancel() }
                 // 只认在终端/IDE 里、且没按修饰键的按键：在 Slack 里按回车、⌘1 切标签、⌘⇧3 截图都不算回应 Claude
@@ -462,6 +465,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         feedItem.target = self
         menu.addItem(feedItem)
 
+        let focusModeItem = NSMenuItem(title: "🎯 专注模式", action: #selector(toggleFocusModeFromMenu), keyEquivalent: "")
+        focusModeItem.target = self
+        focusModeItem.state = settings.focusMode ? .on : .off
+        focusModeItem.toolTip = CatSettings.focusModeHint
+        menu.addItem(focusModeItem)
         menu.addItem(focusMenuItem())
         let kickItem = NSMenuItem(title: "👟 小猫踢飞文件（移到废纸篓）…", action: #selector(kickFileFromMenu),
                                   keyEquivalent: "")
@@ -614,7 +622,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         // 送牌路上你打字了：你已经在回应了，这次等待不再送
         if roam.delivering && keyIdle < 0.4 && !demo { signEpisodeDone = true }
-        guard CatSettings.shared.agentSign, !signEpisodeDone, !physics.isInMeeting,
+        // 专注模式：守在键盘前挥爪提醒，不跑过去（预览照样跑；陪番茄钟时本来就不在键盘前，照常醒来去举牌）
+        let staysAtKeyboard = CatSettings.shared.focusMode && focus.timer.phase != .focusing
+        guard CatSettings.shared.agentSign, demo || !staysAtKeyboard, !signEpisodeDone, !physics.isInMeeting,
               demo || keyIdle >= 3 || roam.delivering else { return nil }
         if now - lastFrontScan > 0.5 {
             let wasNone = frontWindow == nil && !roam.delivering
@@ -741,7 +751,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let settings = CatSettings.shared
         let physics = overlayWindow.catView.physics
         guard let homeScreen = overlayWindow.screen ?? NSScreen.main else { return }
-        let (screen, holdKick) = roamScreen(home: homeScreen)
+        // 八角笼摆在座位那块屏幕上：打着的时候漫游世界也用那块（在别的屏幕上溜达时被拎进笼子，散场掉在那块屏幕上）
+        let (screen, holdKick) = visits.isInArena ? (homeScreen, false) : roamScreen(home: homeScreen)
         let k = settings.scale
         let home = overlayWindow.frame
         let visible = screen.visibleFrame
@@ -779,13 +790,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // 同事的猫来串门：自家猫放下手头的事去陪它玩一会儿，你在打字就玩够一会儿回座位，过一阵又惦记着去玩
         let canPlay = settings.visits && !physics.isInMeeting && !physics.agentNeedsYou && !fileKick.isBusy
             && focus.timer.phase != .focusing && !visits.isOut && physics.feedAge == nil
-        let playing = visits.updatePlaydate(now: now, canPlay: canPlay, userBusy: keyIdle < 2)
+        // 专注模式：不自己跳下座位陪客人玩（点了「打一架」照样冲过去）
+        let playing = visits.updatePlaydate(now: now, canPlay: canPlay, autoPlay: canPlay && !settings.focusMode,
+                                            userBusy: keyIdle < 2)
         let playmate = playing && screen == homeScreen
             ? visits.playmateForHost(near: roam.isHome ? CGPoint(x: home.midX, y: home.minY) : roam.pos) : nil
         // 好几个文件时从近到远：离小猫（在座位上就是座位）最近的先踢
         let catSpot = roam.isHome ? CGPoint(x: home.midX, y: home.minY) : roam.pos
         let kickTarget = holdKick ? nil : fileKick.kickTarget(for: "home", surfaces: roamSurfaces, floor: floor,
                                                               scale: k * CatRenderer.walkerArtScale, from: catSpot)
+        // 同事的飞爪来抓自家猫：先推飞爪（拎出屏幕的那一帧 exitEdge 才定下来，漫游世界要用新的）
+        let seat = CGPoint(x: home.minX + CatPhysics.seatAnchor.x * k, y: home.maxY - CatPhysics.seatAnchor.y * k)
+        updateSnatch(now: now, screen: screen, seat: seat, k: k)
+        updateArena(now: now, homeScreen: homeScreen, pointScale: k)
+        visits.stepRingside(now: now, screen: homeScreen, unit: k * CatRenderer.walkerArtScale)
+        // 体力：在座位上歇着回得快，出门溜达回得慢
+        MyStamina.shared.tick(resting: roam.isHome)
+        overlayWindow.catView.physics.combatBadge = CombatBadge(power: MyCombatPower.shared.value,
+                                                                stamina: MyStamina.shared.value)
         let world = RoamWorld(
             floor: floor,
             windowTops: roamSurfaces,
@@ -801,7 +823,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // 串门时什么时候回来由串门那边决定（上面已经按开会、agent 等你叫回来了）
             mustStayHome: holdKick || (kickTarget != nil || visits.exitEdge != nil || playmate != nil ? false
                 : (signTarget != nil || focusSpot != nil ? physics.isInMeeting : physics.prefersStayingHome)),
-            wanderAllowed: settings.roaming && !physics.agentNeedsYou && focus.timer.phase != .focusing,
+            wanderAllowed: settings.roaming && !settings.focusMode && !physics.agentNeedsYou && focus.timer.phase != .focusing,
             needsAttention: physics.agentNeedsYou,
             // 走路速度、跳跃距离跟着侧身小猫的体型放大
             scale: k * CatRenderer.walkerArtScale,
@@ -847,7 +869,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 // 自己出门溜达（不是送牌、陪专注、踢文件、串门叫出去的）：偶尔顺路去同事家串个门
                 let plainWander = signTarget == nil && focusSpot == nil && kickTarget == nil && visits.exitEdge == nil
                     && playmate == nil
-                if settings.visits && plainWander && Double.random(in: 0..<1) < 0.2 { visits.visitSomeone() }
+                if settings.visits && !settings.focusMode && plainWander && Double.random(in: 0..<1) < 0.2 {
+                    visits.visitSomeone()
+                }
             case .wentVisiting: visits.catWentAway()
             case .backFromVisit, .greeted: break
             case .arrivedHome: physics.landBackInSeat()
@@ -898,6 +922,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             floor: hostWorld.floor,
             screenBounds: homeScreen.visibleFrame
         )
+        // 飞爪先推：挂在爪子上的客人猫这一帧的位置要在摆客人窗口之前定下来，不然慢一帧
+        stepGrabClaw(now: now, homeScreen: homeScreen, host: hostWorld,
+                     catFeet: catHere ? roam.pos : hostWorld.seat, time: physics.time)
         visits.stepVisitors(dt: dt, host: hostWorld, home: homeCat, time: physics.time, coop: coop) { profile, note in
             physics.showVisitNotice(note != nil ? "💌 「\(profile.displayName)」来带话啦" : "👋 「\(profile.displayName)」来串门啦")
         }
@@ -968,6 +995,79 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: - 番茄钟
 
     // MARK: - 踢飞文件
+
+    // MARK: - 机械飞爪
+
+    /// 被抓的一方：同事的飞爪从屏幕顶飞下来揪住自家猫（在座位上就从座位上拎走），拎出屏幕顶就算去对方家了
+    private func updateSnatch(now: CFTimeInterval, screen: NSScreen, seat: CGPoint, k: CGFloat) {
+        let unit = k * CatRenderer.walkerArtScale
+        guard visits.trip?.state == .snatched else {
+            // 拎到一半不拎了（叫回来了、断了）：松爪，猫掉下来自己回家（八角笼里的猫由 updateArena 拎着，不归这里管）
+            if visits.snatchRig != nil || (roam.isCarried && !visits.isInArena) {
+                visits.snatchRig = nil
+                visits.snatchWindow?.orderOut(nil)
+                roam.dropFromClaw()
+            }
+            return
+        }
+        let rig: ClawRig
+        if let existing = visits.snatchRig {
+            rig = existing
+        } else {
+            let feet = roam.isHome ? seat : roam.pos
+            rig = ClawRig(mission: .snatch, start: now, top: screen.frame.maxY,
+                          target: ClawRig.grip(forFeet: feet, facing: roam.facing, unit: unit),
+                          offscreen: ClawRig.offscreenMargin(unit: unit))
+            visits.snatchRig = rig
+        }
+        let frame = rig.frame(at: now)
+        let window = visits.snatchWindow ?? ClawWindow()
+        visits.snatchWindow = window
+        window.show(frame, unit: unit, time: overlayWindow.catView.physics.time)
+        if frame.holding {
+            if roam.isHome { overlayWindow.catView.physics.catAway = true }
+            roam.hang(at: ClawRig.feet(hangingFrom: frame.tip, facing: roam.facing, unit: unit))
+        }
+        if rig.isDone(at: now) {
+            let edge: RoamEdge = Bool.random() ? .left : .right
+            roam.carriedAway(edge: edge)
+            visits.snatchLifted(edge: edge)
+            visits.snatchRig = nil
+            window.orderOut(nil)
+        }
+    }
+
+    // MARK: - 八角笼约架
+
+    /// 约架开打：自家猫被「拎」进笼子（漫游里藏起来，笼子窗口里画），散场时从笼子里的位置掉下来自己回家
+    private func updateArena(now: CFTimeInterval, homeScreen: NSScreen, pointScale: CGFloat) {
+        switch visits.stepArena(now: now, screen: homeScreen, unit: pointScale * CatRenderer.walkerArtScale) {
+        case .none:
+            break
+        case .hold(let feet):
+            if roam.isHome { overlayWindow.catView.physics.catAway = true }
+            roam.hang(at: feet)
+        case .release(let feet):
+            roam.hang(at: feet)
+            roam.dropFromClaw()
+        }
+    }
+
+    /// 抓的一方：飞爪从自家猫头顶出发，拎着抓来的猫回来，松爪丢在自家猫旁边（客人猫都在座位那块屏幕上）
+    private func stepGrabClaw(now: CFTimeInterval, homeScreen: NSScreen, host: RoamWorld, catFeet: CGPoint,
+                              time: CGFloat) {
+        // 漫游世界的 scale 已经是侧身小猫的画布单位（k × walkerArtScale），别再乘一遍
+        let unit = host.scale
+        let floor = host.floor
+        let launch = CGPoint(x: catFeet.x, y: catFeet.y + (ClawRig.gripAboveFeet + 110) * unit)
+        // 丢在自家猫靠屏幕中间那一侧，离开一段好冲上去打
+        let side: CGFloat = catFeet.x > (floor.minX + floor.maxX) / 2 ? -1 : 1
+        let margin = 90 * unit
+        let dropX = min(max(catFeet.x + side * 230 * unit, floor.minX + margin), floor.maxX - margin)
+        let drop = CGPoint(x: dropX, y: floor.y + (ClawRig.gripAboveFeet + 130) * unit)
+        visits.stepClaw(now: now, scene: ClawScene(unit: unit, top: homeScreen.frame.maxY, launchSpot: launch,
+                                                   dropSpot: drop, time: time))
+    }
 
     /// 这一帧小猫在哪块屏幕上活动：平时在座位那块；要踢的文件在别的屏幕上时去那块。
     /// 正在另一块屏幕上溜达时先不去（holdKick：叫它回座位，回来了再从座位跳过去）
@@ -1042,6 +1142,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if !self.isPetVisible { return .hidden }
             return self.overlayWindow.catView.physics.isInMeeting ? .meeting : nil
         }
+        // 飞爪来抓自家猫：手头有正事（agent 等你、番茄钟、踢文件、在喂鱼）时抓不走
+        visits.snatchBlocker = { [weak self] in
+            guard let self else { return nil }
+            let physics = self.overlayWindow.catView.physics
+            if physics.agentNeedsYou || self.fileKick.isBusy || self.focus.timer.phase == .focusing
+                || physics.feedAge != nil {
+                return .away
+            }
+            return nil
+        }
         applyVisitSettings()
         setupVisitDebugFlags()
     }
@@ -1063,6 +1173,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// 串门的调试参数：演示客人、送信、逗猫、指定去谁家
     private func setupVisitDebugFlags() {
+        // `--claw-demo`（调试用）：启动 2 秒后放飞爪抓一只演示猫「阿橘」回来揍（不走网络）
+        if CommandLine.arguments.contains("--claw-demo") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.visits.demoClaw() }
+        }
         // `--visit-demo`（调试用）：启动 2 秒后假装来了一只同事的猫（不走网络）
         if CommandLine.arguments.contains("--visit-demo") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.visits.demoVisitor() }
@@ -1121,13 +1235,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// 写带话：一句话（最多 40 个字），可选信封气泡 / 全屏大信纸 / 加急连弹三种样式
+    /// 写带话：一句话（最多 40 个字），可选信封气泡 / 全屏大信纸 / 加急连弹三种样式；对方够新还能附一张图
     private func presentVisitCompose(for peer: VisitNetwork.Peer) {
         visitCompose.present(
-            mode: .note(peerID: peer.id, peerName: peer.name, initialStyle: .envelope),
-            onSubmit: { [weak self] text, style in
+            mode: .note(peerID: peer.id, peerName: peer.name, initialStyle: .envelope,
+                        allowsImage: peer.acceptsLetterImages),
+            onSubmit: { [weak self] text, style, image in
                 guard let self else { return }
-                if !self.visits.visit(peer, letter: text, style: style) {
+                if !self.visits.visit(peer, letter: text, style: style, image: image) {
                     self.overlayWindow.catView.physics.showNotice(
                         CatSettings.shared.visitDoorMode.staysHome ? "🙈 不合群中，小猫不出门" : "🏠 小猫正在外面串门，回来再去吧"
                     )
@@ -1139,7 +1254,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func presentVisitReply(for info: VisitCompanion.ActiveVisitorInfo) {
         visitCompose.present(
             mode: .reply(visitorID: info.id, guestName: info.name, incomingNote: info.note),
-            onSubmit: { [weak self] text, _ in
+            onSubmit: { [weak self] text, _, _ in
                 guard let self else { return }
                 if !self.visits.reply(to: info.id, text: text) {
                     self.overlayWindow.catView.physics.showNotice("「\(info.name)」已经先回家啦")
@@ -1180,8 +1295,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 doorItem.state = CatSettings.shared.visitDoorMode == door ? .on : .off
             }
             submenu.addItem(.separator())
+            // 战斗力、体力：约架前心里有个数
+            let stamina = MyStamina.shared.value
+            _ = add("⚔️ 战斗力 \(MyCombatPower.shared.value)/\(CombatPower.maximum) · ⚡ 体力 \(stamina)/\(Stamina.maximum)"
+                    + (Stamina.isTired(stamina) ? "（累趴了，歇会儿或喂条小鱼干）" : ""), nil)
+            MyFishJar.shared.refill()
+            let allowance = MyFishJar.allowance
+            _ = add("🐟 鱼干罐 \(MyFishJar.shared.value) 条（围观八角笼时押注用，每天不到 \(allowance) 条补到 \(allowance) 条）",
+                    nil)
+            if let watch = visits.ringside {
+                let names = "「\(watch.challenger.displayName)」vs「\(watch.challenged.displayName)」"
+                _ = add("👀 正在围观\(names)", nil)
+            }
+            if let bout = visits.arenaBout {
+                _ = add("🥊 正在八角笼里和「\(bout.match.opponent.displayName)」打…", nil)
+            } else if let pending = visits.arenaChallenge {
+                _ = add("🥊 战书已送到「\(pending.peerName)」，等它应战…", nil)
+            }
             if let left = visits.leashedLeft {
                 _ = add("🪢 小猫在同事家被拴住了，还有 \(VisitorLeash.countdown(left))", nil)
+            } else if let knock = visits.knocking {
+                // 还在门口敲门：猫没进对方家，说清楚在等开门，可以不等了
+                let what = knock.hasLetter ? "叼着带话在" : "在"
+                let wait = knock.answering ? "，等主人开门…" : "…"
+                _ = add("🔔 \(what)「\(knock.hostName)」家门口敲门\(wait)", nil)
+                _ = add("不等了，叫小猫回来", #selector(recallFromMenu))
             } else if visits.isOut {
                 _ = add("叫小猫回来", #selector(recallFromMenu))
             } else if CatSettings.shared.visitDoorMode.staysHome {
@@ -1192,6 +1330,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 for peer in visits.peers {
                     if !peer.canVisit {
                         _ = add("\(peer.door.icon) 「\(peer.name)」\(peer.door.peerStatus)", nil)
+                        if peer.door != .antisocial {
+                            addClawItem(for: peer, to: submenu)
+                            addChallengeItem(for: peer, to: submenu)
+                        }
                     } else {
                         // 记仇 😾 / 吃过鱼 🐟×n：小猫自己挑去谁家时会照这个
                         let go = peer.canKnock ? "🚪 去「\(peer.name)」家敲门" : "去「\(peer.name)」家串门"
@@ -1199,6 +1341,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                 #selector(visitFromMenu(_:)), object: peer.id)
                         _ = add(peer.acceptsLetters ? "　💌 给「\(peer.name)」带话…" : "　💌 「\(peer.name)」的版本太旧，收不了带话",
                                 peer.acceptsLetters ? #selector(noteFromMenu(_:)) : nil, object: peer.id)
+                        addClawItem(for: peer, to: submenu)
+                        addChallengeItem(for: peer, to: submenu)
                     }
                 }
             }
@@ -1221,7 +1365,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let time = DateFormatter()
             time.dateFormat = "HH:mm"
             for letter in letters {
-                _ = add("　\(time.string(from: letter.date))「\(letter.from)」：\(letter.text)", nil)
+                let title = "　\(time.string(from: letter.date))「\(letter.from)」：\(letter.text)"
+                // 附了图的那条能点：放大看、另存
+                if let data = letter.imageData {
+                    // 点了才解码：菜单每次打开都重建，别把几张图都解一遍
+                    submenu.addItem(VisitActionItem(title: title + "　🖼 看图", enabled: true) {
+                        guard let image = VisitLetterImage.image(from: data) else { return }
+                        VisitImageViewer.shared.show(image, data: data, from: letter.from)
+                    })
+                } else {
+                    _ = add(title, nil)
+                }
             }
         }
         submenu.addItem(.separator())
@@ -1266,6 +1420,65 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         visits.visit(peer)
+    }
+
+    /// 暗号（按住 ⌘⇧ 连按 5 下 O）：打开 / 藏起机械飞爪
+    private func checkClawUnlock(_ key: PhysicalKey) {
+        let held = InputEngine.shared.activeKeys.union([key])
+        guard clawUnlock.keyDown(key, held: held, now: CACurrentMediaTime()) else { return }
+        let settings = CatSettings.shared
+        settings.clawUnlocked.toggle()
+        overlayWindow.catView.physics.showVisitNotice(settings.clawUnlocked
+            ? "🦾 机械飞爪已解锁：在「🏠 串门」里点同事就能抓"
+            : "🦾 机械飞爪藏起来了")
+    }
+
+    /// 「🦾 机械飞爪」：把同事的猫抓过来揍一顿（对方版本旧就抓个分身）；没用暗号解锁时不出现
+    private func addClawItem(for peer: VisitNetwork.Peer, to submenu: NSMenu) {
+        guard CatSettings.shared.clawUnlocked else { return }
+        var title = peer.clawAware ? "　🦾 机械飞爪：把「\(peer.name)」抓过来揍一顿"
+            : "　🦾 机械飞爪：抓「\(peer.name)」的分身来揍（对方版本旧）"
+        let blocker = visits.clawBlocker(for: peer)
+        if let blocker { title += "（\(blocker)）" }
+        let entry = NSMenuItem(title: title, action: blocker == nil ? #selector(clawFromMenu(_:)) : nil,
+                               keyEquivalent: "")
+        entry.target = self
+        entry.representedObject = peer.id
+        entry.isEnabled = blocker == nil
+        submenu.addItem(entry)
+    }
+
+    /// 「🥊 下战书」：约对方进八角笼打一架（两边屏幕同时直播）；胜率、赢输涨跌写在标题里
+    private func addChallengeItem(for peer: VisitNetwork.Peer, to submenu: NSMenu) {
+        let mine = MyCombatPower.shared.value
+        let theirs = peer.power ?? CombatPower.initial
+        let chance = visits.challengeOdds(for: peer)
+        let odds = Int((chance * 100).rounded())
+        let win = CombatPower.describe(delta: CombatPower.delta(.challenger, won: true, chance: chance))
+        let lose = CombatPower.describe(delta: CombatPower.delta(.challenger, won: false, chance: chance))
+        var title = "　🥊 向「\(peer.name)」下战书（⚔️ 你 \(mine) vs 它 \(theirs) · 胜率 \(odds)% · 赢 \(win) / 输 \(lose)）"
+        let blocker = visits.challengeBlocker(for: peer)
+        if let blocker { title = "　🥊 向「\(peer.name)」下战书（\(blocker)）" }
+        let entry = NSMenuItem(title: title, action: blocker == nil ? #selector(challengeFromMenu(_:)) : nil,
+                               keyEquivalent: "")
+        entry.target = self
+        entry.representedObject = peer.id
+        entry.isEnabled = blocker == nil
+        submenu.addItem(entry)
+    }
+
+    @objc private func challengeFromMenu(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String, let peer = visits.peers.first(where: { $0.id == id }) else {
+            return
+        }
+        visits.challenge(peer)
+    }
+
+    @objc private func clawFromMenu(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String, let peer = visits.peers.first(where: { $0.id == id }) else {
+            return
+        }
+        visits.grab(peer)
     }
 
     @objc private func noteFromMenu(_ sender: NSMenuItem) {
@@ -1374,6 +1587,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         item.submenu = menu
         return item
     }
+
+    @objc private func toggleFocusModeFromMenu() { setFocusMode(!CatSettings.shared.focusMode) }
 
     @objc private func startFocusFromMenu(_ sender: NSMenuItem) {
         focus.startFocus(minutes: sender.tag > 0 ? sender.tag : FocusTimer.choices[0])
@@ -2077,6 +2292,21 @@ extension AppDelegate: SettingsHost {
         // 被拴着叫不回来：说清楚它松了绳才回家
         let leashed = door.staysHome && visits.leashedLeft != nil
         overlayWindow.catView.physics.showNotice(leashed ? "🙈 不合群模式：小猫被拴着呢，松了绳就回家，之后不再出门" : door.notice)
+    }
+
+    /// 专注模式开关（菜单、设置里）：打开时在外面串门的叫回来（被拴着就等松了绳），冒个气泡
+    func setFocusMode(_ on: Bool) {
+        guard on != CatSettings.shared.focusMode else { return }
+        CatSettings.shared.focusMode = on
+        let notice: String
+        if !on {
+            notice = "🎯 专注模式关了"
+        } else if visits.recall() {
+            notice = "🎯 专注模式：小猫守在键盘前陪你"
+        } else {
+            notice = "🎯 专注模式：小猫被拴着呢，松了绳就回来守着键盘"
+        }
+        overlayWindow.catView.physics.showNotice(notice)
     }
 
     /// 局域网出了什么问题（没权限……）；nil = 正常

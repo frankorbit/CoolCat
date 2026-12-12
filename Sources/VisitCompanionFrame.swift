@@ -5,24 +5,34 @@ import QuartzCore
 
 extension VisitCompanion {
     /// 每帧：超时检查
+    /// 出门这一趟各个阶段等太久了：算了
+    private func checkTripTimeout(_ current: Trip, now: CFTimeInterval) {
+        let waited = now - current.since
+        switch current.state {
+        case .knocking where waited > (current.answering ? Self.answerTimeout : Self.knockTimeout):
+            if !current.link.didConnect {
+                tripEnded(notice: Self.unreachableNotice(host: current.hostName))
+            } else {
+                tripEnded(notice: current.answering ? VisitBusyReason.noAnswer.notice(host: current.hostName)
+                                                    : "「\(current.hostName)」没开门，下次再去")
+            }
+        case .going where waited > Self.goingTimeout:
+            recall()
+        // 被拴住了：拴到点再多等 90 秒（松开后还要跑出对方的屏幕）
+        case .away where now > max(current.since + Self.awayTimeout, (current.leashedUntil ?? 0) + 90):
+            recall(force: true)
+        // 飞爪拎到一半没了下文（每帧的循环停了）：不拎了，告诉对方
+        case .snatched where waited > ClawRig.descend + ClawRig.grip + ClawRig.lift + 6:
+            recall(force: true)
+        default:
+            break
+        }
+    }
+
     func tick(now: CFTimeInterval) {
         // 身上的伤到点好了
         if MyInjuries.shared.state.healIfDue(at: Date()) { onNotice?("🩹 伤好了，绷带拆掉啦") }
-        if let current = trip {
-            let waited = now - current.since
-            switch current.state {
-            case .knocking where waited > (current.answering ? Self.answerTimeout : Self.knockTimeout):
-                tripEnded(notice: current.answering ? VisitBusyReason.noAnswer.notice(host: current.hostName)
-                                                    : "「\(current.hostName)」没开门，下次再去")
-            case .going where waited > Self.goingTimeout:
-                recall()
-            // 被拴住了：拴到点再多等 90 秒（松开后还要跑出对方的屏幕）
-            case .away where now > max(current.since + Self.awayTimeout, (current.leashedUntil ?? 0) + 90):
-                recall(force: true)
-            default:
-                break
-            }
-        }
+        if let current = trip { checkTripTimeout(current, now: now) }
         // 有猫在敲门，一直没点开不开：告诉对方没人应门
         if let request = knockRequest, now - request.guest.since > Self.answerWindow {
             answerKnock(open: false, reason: .noAnswer)
@@ -52,7 +62,10 @@ extension VisitCompanion {
         var left: [Visitor] = []
         for index in visitors.indices {
             let events = stepVisitor(index, dt: dt, host: host, home: home, time: time, coop: coop)
-            if events.contains(.greeted) { onGreet(visitors[index].profile, visitors[index].letter) }
+            // 飞爪抓来的不算来串门，不冒「来串门啦」
+            if events.contains(.greeted) && !visitors[index].clawed {
+                onGreet(visitors[index].profile, visitors[index].letter)
+            }
             for event in events {
                 switch event {
                 case .landed:
@@ -119,6 +132,8 @@ extension VisitCompanion {
         // 问你开不开门的气泡：猫在屏幕边上、出门了就摆在座位上，免得看不见
         let followsCat = anchor.edgeAlpha >= 0.95
         stepKnockRequest(dt: dt, anchor: followsCat ? anchor : seat, above: followsCat ? homeReply?.bubble : nil)
+        stepArenaInvite(dt: dt, anchor: followsCat ? anchor : seat,
+                        above: knockRequest?.bubble ?? (followsCat ? homeReply?.bubble : nil))
         stepTripNote(elapsed: dt, anchor: roam.isHome ? noteSeat : anchor, seat: noteSeat, catIsHome: roam.isHome,
                      yieldToReply: homeReply != nil || knockRequest != nil)
         guard var current = homeReply else { return }
@@ -282,7 +297,7 @@ extension VisitCompanion {
             look: look,
             base: fightLook != nil ? fight?.guestFeet : current.leash?.stake,
             tagSuffix: tag,
-            clickable: !current.leaving && fightLook == nil,
+            clickable: !current.leaving && fightLook == nil && !current.roam.isCarried,
             santaHat: coop.santaHat,
             pawSnow: current.pawSnow,
             kickTime: current.roam.kickPose?.t ?? 0,
@@ -407,9 +422,12 @@ extension VisitCompanion {
             if let urgent = current.urgentOverlay { urgent.dismiss(); current.urgentOverlay = nil }
             if current.noteOverlay == nil, let screen = targetScreen {
                 let overlay = VisitNoteOverlay(sender: current.profile.displayName, text: letter,
-                                               canReply: current.reply == nil)
+                                               canReply: current.reply == nil, image: current.letterImage)
                 overlay.onAcknowledge = { [weak self] in self?.dismissNotePresentation(visitorID: visitorID) }
                 overlay.onReply = { [weak self] in self?.replyFromOverlay(visitorID: visitorID) }
+                if current.letterImage != nil {
+                    overlay.onImageClick = { [weak self] in self?.showLetterImage(visitorID: visitorID) }
+                }
                 overlay.present(on: screen)
                 current.window.orderFrontRegardless()
                 current.noteOverlay = overlay

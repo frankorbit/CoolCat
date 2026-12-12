@@ -1,10 +1,12 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 // MARK: - Compose Mode
 
 enum VisitComposeMode {
-    case note(peerID: String, peerName: String, initialStyle: VisitNoteStyle = .envelope)
+    /// allowsImage：对方版本够新，收得了带话附图
+    case note(peerID: String, peerName: String, initialStyle: VisitNoteStyle = .envelope, allowsImage: Bool = false)
     case reply(visitorID: UUID, guestName: String, incomingNote: String?)
 }
 
@@ -14,10 +16,15 @@ enum VisitComposeMode {
 final class VisitComposeController: NSObject, NSWindowDelegate {
     private var panel: NSPanel?
     private var onCloseCallback: (() -> Void)?
+    private let attachment = VisitComposeAttachment()
+    private lazy var pasteWatcher = VisitComposePasteWatcher(attachment: attachment)
 
-    func present(mode: VisitComposeMode, onSubmit: @escaping (String, VisitNoteStyle) -> Void, onClose: (() -> Void)? = nil) {
+    /// - Parameter onSubmit: 写的话（只附了图时可能是空串）、样式、附的图
+    func present(mode: VisitComposeMode, onSubmit: @escaping (String, VisitNoteStyle, NSImage?) -> Void,
+                 onClose: (() -> Void)? = nil) {
         finishCloseCallback()
         onCloseCallback = onClose
+        attachment.image = nil
 
         let hostPanel: NSPanel
         if let existing = panel {
@@ -41,8 +48,9 @@ final class VisitComposeController: NSObject, NSWindowDelegate {
 
         let view = VisitComposeView(
             mode: mode,
-            onSubmit: { [weak self] text, style in
-                self?.closeAndNotify(after: { onSubmit(text, style) })
+            attachment: attachment,
+            onSubmit: { [weak self] text, style, image in
+                self?.closeAndNotify(after: { onSubmit(text, style, image) })
             },
             onCancel: { [weak self] in
                 self?.dismiss()
@@ -67,6 +75,7 @@ final class VisitComposeController: NSObject, NSWindowDelegate {
 
         NSApp.activate(ignoringOtherApps: true)
         hostPanel.makeKeyAndOrderFront(nil)
+        if case .note(_, _, _, true) = mode { pasteWatcher.start(for: hostPanel) }
     }
 
     func dismiss() {
@@ -85,6 +94,8 @@ final class VisitComposeController: NSObject, NSWindowDelegate {
     }
 
     private func finishCloseCallback() {
+        pasteWatcher.stop()
+        attachment.image = nil
         let cb = onCloseCallback
         onCloseCallback = nil
         cb?()
@@ -95,18 +106,21 @@ final class VisitComposeController: NSObject, NSWindowDelegate {
 
 private struct VisitComposeView: View {
     let mode: VisitComposeMode
-    let onSubmit: (String, VisitNoteStyle) -> Void
+    @ObservedObject var attachment: VisitComposeAttachment
+    let onSubmit: (String, VisitNoteStyle, NSImage?) -> Void
     let onCancel: () -> Void
 
     @State private var text = ""
     @State private var focusTrigger = 1
     @State private var selectedStyle: VisitNoteStyle
 
-    init(mode: VisitComposeMode, onSubmit: @escaping (String, VisitNoteStyle) -> Void, onCancel: @escaping () -> Void) {
+    init(mode: VisitComposeMode, attachment: VisitComposeAttachment,
+         onSubmit: @escaping (String, VisitNoteStyle, NSImage?) -> Void, onCancel: @escaping () -> Void) {
         self.mode = mode
+        self.attachment = attachment
         self.onSubmit = onSubmit
         self.onCancel = onCancel
-        if case .note(_, _, let initialStyle) = mode {
+        if case .note(_, _, let initialStyle, _) = mode {
             _selectedStyle = State(initialValue: initialStyle)
         } else {
             _selectedStyle = State(initialValue: .envelope)
@@ -137,8 +151,15 @@ private struct VisitComposeView: View {
         }
     }
 
+    /// 只附了图、没写字也能发（带话写成「给你带了一张图」）
     private var primaryDisabled: Bool {
-        cleanedText == nil
+        cleanedText == nil && attachment.image == nil
+    }
+
+    /// 写带话、而且对方收得了图
+    private var allowsImage: Bool {
+        if case .note(_, _, _, let allows) = mode { return allows }
+        return false
     }
 
     var body: some View {
@@ -164,6 +185,8 @@ private struct VisitComposeView: View {
                     .foregroundColor(.secondary)
             }
 
+            imageSection
+
             presetSection
 
             HStack {
@@ -175,16 +198,17 @@ private struct VisitComposeView: View {
                     .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(.horizontal, 18)
-        .padding(.top, 26)
-        .padding(.bottom, 16)
+        .padding(EdgeInsets(top: 26, leading: 18, bottom: 16, trailing: 18))
         .frame(width: 396)
+        .onDrop(of: [UTType.image, UTType.fileURL], isTargeted: nil) { providers in
+            allowsImage && VisitComposeImageRow.acceptDrop(providers, into: attachment)
+        }
     }
 
     @ViewBuilder
     private var headerSection: some View {
         switch mode {
-        case .note(_, let peerName, _):
+        case .note(_, let peerName, _, _):
             VStack(alignment: .leading, spacing: 3) {
                 Text("让「\(CatProfile.mine.displayName)」给「\(peerName)」带话")
                     .font(.system(size: 13.5, weight: .semibold))
@@ -252,6 +276,14 @@ private struct VisitComposeView: View {
         }
     }
 
+    /// 写带话时的「附图」一行（回话不附图）
+    @ViewBuilder
+    private var imageSection: some View {
+        if !isReplyMode {
+            VisitComposeImageRow(attachment: attachment, allowsImage: allowsImage) { focusTrigger += 1 }
+        }
+    }
+
     private var presetSection: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack {
@@ -315,84 +347,7 @@ private struct VisitComposeView: View {
     }
 
     private func submitIfAllowed() {
-        guard let cleanedText else { return }
-        onSubmit(cleanedText, selectedStyle)
-    }
-}
-
-// MARK: - AppKit TextField (macOS 11+ & IME Safe)
-
-private struct AutoFocusTextField: NSViewRepresentable {
-    @Binding var text: String
-    let placeholder: String
-    let focusTrigger: Int
-    let onSubmit: () -> Void
-    let onCancel: () -> Void
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(parent: self)
-    }
-
-    func makeNSView(context: Context) -> NSTextField {
-        let field = NSTextField()
-        field.delegate = context.coordinator
-        field.bezelStyle = .roundedBezel
-        field.placeholderString = placeholder
-        field.usesSingleLineMode = true
-        field.lineBreakMode = .byTruncatingTail
-        field.font = .systemFont(ofSize: 12.5)
-        field.stringValue = text
-        return field
-    }
-
-    func updateNSView(_ field: NSTextField, context: Context) {
-        context.coordinator.parent = self
-        let hasMarked = (field.currentEditor() as? NSTextView)?.hasMarkedText() ?? false
-        if !hasMarked && field.stringValue != text {
-            field.stringValue = text
-        }
-        if context.coordinator.lastFocusTrigger != focusTrigger {
-            context.coordinator.lastFocusTrigger = focusTrigger
-            DispatchQueue.main.async {
-                guard let window = field.window else { return }
-                window.makeFirstResponder(field)
-                if let editor = field.currentEditor() as? NSTextView {
-                    let end = (editor.string as NSString).length
-                    editor.setSelectedRange(NSRange(location: end, length: 0))
-                }
-            }
-        }
-    }
-
-    final class Coordinator: NSObject, NSTextFieldDelegate {
-        var parent: AutoFocusTextField
-        var lastFocusTrigger = 0
-
-        init(parent: AutoFocusTextField) {
-            self.parent = parent
-        }
-
-        func controlTextDidChange(_ obj: Notification) {
-            guard let field = obj.object as? NSTextField else { return }
-            if let editor = field.currentEditor() as? NSTextView, editor.hasMarkedText() {
-                return
-            }
-            if field.stringValue.count > VisitLetter.maxLength {
-                field.stringValue = String(field.stringValue.prefix(VisitLetter.maxLength))
-            }
-            parent.text = field.stringValue
-        }
-
-        func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-            if commandSelector == #selector(NSResponder.insertNewline(_:)) {
-                parent.onSubmit()
-                return true
-            }
-            if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
-                parent.onCancel()
-                return true
-            }
-            return false
-        }
+        guard !primaryDisabled else { return }
+        onSubmit(cleanedText ?? "", selectedStyle, allowsImage ? attachment.image : nil)
     }
 }
