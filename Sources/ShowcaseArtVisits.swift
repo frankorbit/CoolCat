@@ -192,8 +192,8 @@ extension ShowcaseArt {
         let panels = [
             VisitPanel(rect: CGRect(x: 40, y: 40, width: 440, height: 380),
                        title: english ? "Write a line" : "写一句话，叼着信出门",
-                       subtitle: english ? "Type up to 24 characters or tap a saved phrase"
-                        : "最多 24 个字，常用带话点一下就填好",
+                       subtitle: english ? "Type up to \(VisitLetter.maxLength) characters or tap a saved phrase"
+                           : "最多 \(VisitLetter.maxLength) 个字，常用带话点一下就填好",
                        colors: (rgb(0xFFF6E0), rgb(0xFFEDE3))),
             VisitPanel(rect: CGRect(x: 500, y: 40, width: 740, height: 380),
                        title: english ? "It fills their whole screen" : "同事那边整块屏幕铺开一张大信纸",

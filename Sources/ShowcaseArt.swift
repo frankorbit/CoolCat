@@ -58,7 +58,7 @@ enum ShowcaseArt {
             idle(p, frames: 60)
             return nil
         },
-        Scene(title: "🎙 会议模式", subtitle: "开麦戴耳麦，打字太吵会「嘘」你",
+        Scene(title: "🎙 会议模式", subtitle: "开会戴耳麦，打字太吵会「嘘」你",
               coat: .shorthair, eye: .referenceHazel, accessory: .none,
               background: (rgb(0xD9F2E4), rgb(0xB8E3CB))) { p in
             CatSettings.shared.meetingMode = true
@@ -125,11 +125,14 @@ enum ShowcaseArt {
                      settings.keyboardNoiseReminder, settings.lifeNight, settings.keyHabitReactions,
                      settings.musicVisualizer, settings.musicDance, settings.keyboardTheme)
         let savedPet = settings.customPetID
+        let savedPersistence = settings.persistChanges
+        settings.persistChanges = false
         defer {
             (settings.coatTheme, settings.eyeTheme, settings.accessory, settings.meetingMode,
              settings.keyboardNoiseReminder, settings.lifeNight, settings.keyHabitReactions,
              settings.musicVisualizer, settings.musicDance, settings.keyboardTheme) = saved
             settings.customPetID = savedPet
+            settings.persistChanges = savedPersistence
         }
         settings.musicVisualizer = true
         settings.musicDance = true
@@ -635,6 +638,7 @@ enum ShowcaseArt {
     /// 按场景准备一只猫（装扮、毛色都在这里切换）
     private static func makeCat(_ scene: Scene) -> (CatPhysics, CGPoint?) {
         let settings = CatSettings.shared
+        PetLibrary.shared.select(nil)
         settings.coatTheme = scene.coat
         settings.eyeTheme = scene.eye
         settings.accessory = scene.accessory
@@ -718,7 +722,7 @@ enum ShowcaseArt {
         ctx.setFillColor(rgb(0xFAFAFC).cgColor)
         ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
         text("CoolCat 特色功能", at: CGPoint(x: margin, y: 30), size: 30, weight: .heavy, color: rgb(0x1D1D24), in: ctx)
-        text("全部由 CoreGraphics 程序化绘制，弹簧物理驱动，\(4 + PetLibrary.builtIns.count) 只猫咪通用",
+        text("键盘、鼠标和音乐互动，\(4 + PetLibrary.builtIns.count) 只猫咪通用",
              at: CGPoint(x: margin + 268, y: 42), size: 14, weight: .regular, color: rgb(0x7A7D88), in: ctx)
 
         for (i, scene) in featureScenes.enumerated() {
@@ -788,7 +792,7 @@ enum ShowcaseArt {
         ctx.setFillColor(NSColor(calibratedWhite: 1, alpha: 0.12).cgColor)
         ctx.addPath(CGPath(roundedRect: pill, cornerWidth: 14, cornerHeight: 14, transform: nil))
         ctx.fillPath()
-        text("macOS 桌面小猫 · Swift", at: CGPoint(x: left + 14, y: 97), size: 13, weight: .semibold,
+        text("macOS  ·  Windows  ·  26 只猫", at: CGPoint(x: left + 14, y: 97), size: 13, weight: .semibold,
              color: NSColor(calibratedWhite: 1, alpha: 0.85), in: ctx)
         text("CoolCat", at: CGPoint(x: left - 4, y: 132), size: 84, weight: .black, color: .white, in: ctx)
         text("会听歌、会开会、会盯 Claude Code 的桌面小猫", at: CGPoint(x: left, y: 240), size: 24, weight: .semibold,

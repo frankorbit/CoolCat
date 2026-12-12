@@ -8,7 +8,7 @@ files=()
 for file in Sources/*.swift; do
     if [[ "$file" != Sources/main.swift ]]; then files+=("$file"); fi
 done
-swiftc -j6 -swift-version 5 -suppress-warnings "${files[@]}" tests/breed-atlas/main.swift -o "$work/check" \
+swiftc -j6 -swift-version 5 -suppress-warnings "${files[@]}" tests/breed-atlas/*.swift -o "$work/check" \
     -framework AppKit -framework CoreGraphics -framework QuartzCore -framework IOKit -framework CoreAudio \
     -framework CoreMediaIO -framework Accelerate -framework ApplicationServices -framework SwiftUI -framework QuickLookThumbnailing
 COOLCAT_BUILTIN_PETS_DIR="$PWD/Resources/pets" COOLCAT_DEFAULTS_SUITE=CoolCat.Atlas.$$ COOLCAT_DATA_DIR="$work/data" "$work/check" "${1:-$work}"

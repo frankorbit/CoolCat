@@ -9,9 +9,9 @@ let library = PetLibrary.shared
 let options = CoatOption.all
 precondition(options.count == 26 && Set(options).count == 26)
 
-func surface(columns: Int, rows: Int) -> CGContext {
+func surface(columns: Int, rows: Int, rowHeight: Int = 171) -> CGContext {
     let width = 380 * columns
-    let height = 342 * rows
+    let height = 2 * rowHeight * rows
     guard let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                               space: CGColorSpaceCreateDeviceRGB(),
                               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
@@ -301,6 +301,7 @@ func checkPlume(_ input: CatRenderer.WalkerPose, rig: CatRig) {
 
 let desk = surface(columns: 7, rows: 4)
 let walk = surface(columns: 7, rows: 4)
+let atlas = surface(columns: 7, rows: 4, rowHeight: atlasRowHeight)
 let comparison = surface(columns: 8, rows: 7)
 let sit = surface(columns: 7, rows: 4)
 let rest = surface(columns: 6, rows: 6)
@@ -346,6 +347,7 @@ for (index, option) in options.enumerated() {
     pose.gaze.yaw = 0.13
     let pair = index % 4 * 2 + (index >= 24 ? 2 : 0)
     render(walk, column: column, row: row, pose: pose)
+    drawAtlasEntry(in: atlas, pose: pose, name: pet.name, column: column, row: row)
     render(comparison, column: pair + 1, row: index / 4, pose: pose)
     precondition(CatRenderer.pet?.id == pet.id)
     checkNapEntry(pose, id: pet.id)
@@ -384,6 +386,9 @@ for (index, option) in options.enumerated() {
 try save(comparison, "Comparison")
 try save(desk, "Desk")
 try save(walk, "Walk")
+try save(atlas, "Atlas")
+try save(beatChart(english: false), "beat-snap")
+try save(beatChart(english: true), "beat-snap.en")
 try save(sit, "Sit")
 try save(rest, "Rest")
 try save(nap, "Nap")
