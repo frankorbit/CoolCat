@@ -1,0 +1,24 @@
+{
+  "accent" : "#354761",
+  "eye" : "#44CC97",
+  "id" : "russian-blue",
+  "main" : "#788BA5",
+  "name" : "俄罗斯蓝猫",
+  "secondary" : "#D9E3EB",
+  "shape" : {
+    "bodyWidth" : 0.91,
+    "curlyWhiskers" : false,
+    "earFlare" : 0,
+    "earSize" : 1.29,
+    "earStyle" : "pointed",
+    "eyeScale" : 1.09,
+    "fluffy" : false,
+    "headShape" : "wedge",
+    "headSize" : 0.915,
+    "headWidth" : 1.04,
+    "limbWidth" : 0.98,
+    "tailWidth" : 1.12,
+    "wavyCoat" : false
+  },
+  "style" : "solid"
+}

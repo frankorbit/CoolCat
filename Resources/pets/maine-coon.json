@@ -1,0 +1,24 @@
+{
+  "accent" : "#422B26",
+  "eye" : "#D8A337",
+  "id" : "maine-coon",
+  "main" : "#895A38",
+  "name" : "缅因猫",
+  "secondary" : "#EBC798",
+  "shape" : {
+    "bodyWidth" : 1.3,
+    "curlyWhiskers" : false,
+    "earFlare" : 0,
+    "earSize" : 1.43,
+    "earStyle" : "pointed",
+    "eyeScale" : 1.09,
+    "fluffy" : true,
+    "headShape" : "round",
+    "headSize" : 1,
+    "headWidth" : 1.19,
+    "limbWidth" : 1.3,
+    "tailWidth" : 1.8,
+    "wavyCoat" : false
+  },
+  "style" : "tabby"
+}

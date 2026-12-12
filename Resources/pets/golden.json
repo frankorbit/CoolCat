@@ -1,15 +1,24 @@
 {
-  "accent": "#B98A4C",
-  "eye": "#6FB86A",
-  "id": "golden",
-  "main": "#DDB070",
-  "name": "金渐层",
-  "secondary": "#F1D9A8",
-  "shape": {
-    "bodyWidth": 1.08,
-    "earSize": 0.9,
-    "fluffy": true,
-    "headWidth": 1.06
+  "accent" : "#995827",
+  "eye" : "#45A570",
+  "id" : "golden",
+  "main" : "#E2A25B",
+  "name" : "金渐层",
+  "secondary" : "#FFE8BC",
+  "shape" : {
+    "bodyWidth" : 1.24,
+    "curlyWhiskers" : false,
+    "earFlare" : 0,
+    "earSize" : 0.8,
+    "earStyle" : "round",
+    "eyeScale" : 1,
+    "fluffy" : false,
+    "headShape" : "round",
+    "headSize" : 1,
+    "headWidth" : 1.35,
+    "limbWidth" : 1.37,
+    "tailWidth" : 1.68,
+    "wavyCoat" : false
   },
-  "style": "solid"
+  "style" : "solid"
 }

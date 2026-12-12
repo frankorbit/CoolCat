@@ -1,0 +1,24 @@
+{
+  "accent" : "#A84621",
+  "eye" : "#B55724",
+  "id" : "exotic-shorthair",
+  "main" : "#F3AD5E",
+  "name" : "加菲猫",
+  "secondary" : "#FFE0AE",
+  "shape" : {
+    "bodyWidth" : 1.36,
+    "curlyWhiskers" : false,
+    "earFlare" : 0,
+    "earSize" : 0.62,
+    "earStyle" : "round",
+    "eyeScale" : 1,
+    "fluffy" : false,
+    "headShape" : "round",
+    "headSize" : 1,
+    "headWidth" : 1.45,
+    "limbWidth" : 1.47,
+    "tailWidth" : 1.63,
+    "wavyCoat" : false
+  },
+  "style" : "tabby"
+}

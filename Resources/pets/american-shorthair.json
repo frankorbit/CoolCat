@@ -1,0 +1,24 @@
+{
+  "accent" : "#423C40",
+  "eye" : "#B96A23",
+  "id" : "american-shorthair",
+  "main" : "#C9C7CE",
+  "name" : "美短",
+  "secondary" : "#FFFBF4",
+  "shape" : {
+    "bodyWidth" : 1.13,
+    "curlyWhiskers" : false,
+    "earFlare" : 0,
+    "earSize" : 1.12,
+    "earStyle" : "pointed",
+    "eyeScale" : 1,
+    "fluffy" : false,
+    "headShape" : "round",
+    "headSize" : 1,
+    "headWidth" : 1.22,
+    "limbWidth" : 1.24,
+    "tailWidth" : 1.43,
+    "wavyCoat" : false
+  },
+  "style" : "tabby"
+}

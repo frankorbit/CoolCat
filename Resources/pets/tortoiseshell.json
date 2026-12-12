@@ -1,0 +1,24 @@
+{
+  "accent" : "#201A23",
+  "eye" : "#E39B36",
+  "id" : "tortoiseshell",
+  "main" : "#382C2D",
+  "name" : "玳瑁猫",
+  "secondary" : "#CF874A",
+  "shape" : {
+    "bodyWidth" : 1.08,
+    "curlyWhiskers" : false,
+    "earFlare" : 0,
+    "earSize" : 1.06,
+    "earStyle" : "pointed",
+    "eyeScale" : 1,
+    "fluffy" : false,
+    "headShape" : "round",
+    "headSize" : 1,
+    "headWidth" : 1.18,
+    "limbWidth" : 1.15,
+    "tailWidth" : 1.37,
+    "wavyCoat" : false
+  },
+  "style" : "solid"
+}

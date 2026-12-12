@@ -45,6 +45,8 @@ tests/windows-core/
 
 ## 进度
 
+**猫咪图鉴更新**　Windows 从 [内置配置](../Resources/pets/) 生成 `BuiltInPets.hpp`。设置页显示四只经典猫和 22 只其他猫，顺序与 [macOS 图鉴](appearance-v2/README.md) 一致。下表记录原版移植结果。新版 macOS 的原画、步态、颈饰和爬窗动作尚未移植到 Windows，原版的逐像素结果不涵盖这些变化。
+
 全部六期都已移植完、在 Mac 上通过对比测试、CI 上 MSVC 能编过；还没在真 Windows 上实测（见文末「实测清单」）。
 
 | 期 | 内容 | 状态 |
@@ -64,7 +66,7 @@ tests/windows-core/
 
 - **1a 地基**：`core/` 和 `win/` 分层；画布接口 + GDI+ 实现 + Mac 上的 CoreGraphics 测试实现；Windows 最低版本升到 10 1809；CI 在 macOS 上跑 `tests/windows-core`。
 - **1b 渲染器**：翻译 `CatRenderer.swift` 的桌面猫部分（键盘、鼠标、尾巴、身体轮廓、毛色花纹、耳朵、眼睛、萌系脸、胡须、前爪、悬浮键帽、闪光），连同它读的 `CatPhysics` 状态；和 Swift 版逐像素对比。
-- **1c 品种**：`PetSpec`、内置 9 只猫（`Resources/pets/*.json`，打进 exe 资源）、自定义 JSON 猫、名字牌。
+- **1c 品种**：`PetSpec`、内置品种配置（`Resources/pets/*.json`，由 `scripts/generate-builtin-pets.py` 生成 C++ 头文件）、自定义 JSON 猫、名字牌。
 - **1d 装扮与亲密度**：`CatAccessories`、`CatBond`（亲密度等级、解锁装扮、每日问候、礼物、蹭蹭）、喂小鱼干。
 - **1e 生活小事**：`LifeCompanion`（睡帽、早上咖啡、电量情绪、休息提醒）、`CatProps`、`KeyHabits`、`Holiday`（圣诞帽、雪、礼物）。
 - **1f 设置窗口**：挪到全部功能移植完之后做（见「第六期」）。设置窗口横跨所有功能（串门、番茄钟、音乐都有选项），最后一次做齐；在那之前桌面猫的选项都在右键 / 托盘菜单里。

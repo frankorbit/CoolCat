@@ -1,13 +1,24 @@
 {
-  "accent": "#6F747C",
-  "eye": "#E2B04A",
-  "id": "scottish-fold",
-  "main": "#C9CDD3",
-  "name": "折耳猫",
-  "secondary": "#F6F4F0",
-  "shape": {
-    "earStyle": "folded",
-    "headWidth": 1.08
+  "accent" : "#665452",
+  "eye" : "#DB903C",
+  "id" : "scottish-fold",
+  "main" : "#B8B1AE",
+  "name" : "折耳猫",
+  "secondary" : "#FCF1DF",
+  "shape" : {
+    "bodyWidth" : 1.21,
+    "curlyWhiskers" : false,
+    "earFlare" : 0,
+    "earSize" : 0.62,
+    "earStyle" : "folded",
+    "eyeScale" : 1,
+    "fluffy" : false,
+    "headShape" : "round",
+    "headSize" : 1,
+    "headWidth" : 1.34,
+    "limbWidth" : 1.36,
+    "tailWidth" : 1.53,
+    "wavyCoat" : false
   },
-  "style": "tabby"
+  "style" : "tabby"
 }

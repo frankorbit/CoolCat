@@ -1,0 +1,26 @@
+{
+  "accent" : "#393347",
+  "eye" : "#F1A135",
+  "id" : "british-bicolor",
+  "main" : "#757994",
+  "name" : "英短蓝白",
+  "secondary" : "#FFFAF5",
+  "shape" : {
+    "bodyWidth" : 1.24,
+    "curlyWhiskers" : false,
+    "earFlare" : 0,
+    "earSize" : 0.8,
+    "earStyle" : "round",
+    "eyeScale" : 1,
+    "fluffy" : false,
+    "headShape" : "round",
+    "headSize" : 1,
+    "headWidth" : 1.34,
+    "limbWidth" : 1.42,
+    "tailWidth" : 1.78,
+    "wavyCoat" : false
+  },
+  "style" : "bicolor",
+  "whiteFace" : true,
+  "whiteLegs" : true
+}

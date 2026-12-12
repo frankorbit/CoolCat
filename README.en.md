@@ -99,12 +99,14 @@ A santa hat and gifts in December; all winter, snow slowly piles up on window to
   <img src="assets/coolcat/snowpack.en.png" alt="Snow on window tops: paw prints, paw shakes, snow sliding off a dragged window" />
 </p>
 
-### 🐱 14 cats — or draw your own
+### 🐱 Pick one of 26 cats or design your own
 
-The classic black, Siamese, shorthair and orange-white, plus orange tabby, Dragon Li, tuxedo, calico, British Blue, Scottish Fold, Ragdoll, white, golden and Devon Rex. Describe a new cat in JSON and one `CoolCat ctl` command adds it — colleagues see it when it visits. [More →](#-command-line--custom-cats)
+Open **Settings → Appearance** to pick a cat. The British Blue has a round face and thick paws, the Siamese has a slender frame, and the Maine Coon curls a plumed tail around itself when it naps. The image below shows all 26 cats rendered by the macOS app.
+
+You can also describe a cat in JSON and add it with `CoolCat ctl`. Colleagues see your design when your cat visits. [Learn more →](#-command-line--custom-cats)
 
 <p align="center">
-  <img src="assets/coolcat/cats.en.png" alt="14 cats, plus custom cats drawn from JSON" />
+  <img src="docs/appearance-v2/atlas.png" alt="All 26 built-in cats walking in the macOS app" />
 </p>
 
 ### ⌨️ Everyday life at the keyboard
@@ -317,7 +319,7 @@ For beat diagnostics, launch with `open -a CoolCat --args --beat-log <file>` to 
 
 ### Windows
 
-Windows 10 1809 or later (64-bit) — download `CoolCat-Windows-x64.exe` from Releases and run it. Same features as on macOS: the desk cat, 14 cats plus custom ones, roaming, visits between Mac and Windows colleagues (notes, pictures, pranks, fights, the notebook), Claude Code / Codex signs, the pomodoro, meeting mode, kicking the files selected in Explorer, and dancing to the beat with headphones on. Menus live on the tray icon and the cat's right-click menu; the settings window has the same panes as on macOS. The cat's physics, artwork and visit protocol are translated file by file from the Swift sources into C++ (`windows/src/core`) and checked against the Swift version pixel by pixel and line by line on a Mac (`scripts/check-windows-core.sh`); Windows-only code lives in `windows/src/win`. See [docs/windows-port-plan.md](docs/windows-port-plan.md) for the plan and the API mapping.
+Windows 10 1809 or later (64-bit) — download `CoolCat-Windows-x64.exe` from Releases and run it. Windows shares the 26-cat catalog and uses its own existing artwork and animations. It supports custom cats, roaming, visits between Mac and Windows colleagues (notes, pictures, pranks, fights, the notebook), Claude Code / Codex signs, the pomodoro, meeting mode, kicking the files selected in Explorer, and dancing to the beat with headphones on. Menus live on the tray icon and the cat's right-click menu; the settings window has the same panes as on macOS. The cat's physics, artwork and visit protocol are translated file by file from the Swift sources into C++ (`windows/src/core`) and checked against the Swift version pixel by pixel and line by line on a Mac (`scripts/check-windows-core.sh`); Windows-only code lives in `windows/src/win`. See [docs/windows-port-plan.md](docs/windows-port-plan.md) for the plan and the API mapping.
 
 ```bat
 :: from an "x64 Native Tools Command Prompt for VS"

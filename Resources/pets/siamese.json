@@ -1,0 +1,24 @@
+{
+  "accent" : "#341E20",
+  "eye" : "#6FBCFC",
+  "id" : "siamese",
+  "main" : "#51352A",
+  "name" : "暹罗",
+  "secondary" : "#FAE8CF",
+  "shape" : {
+    "bodyWidth" : 0.88,
+    "curlyWhiskers" : false,
+    "earFlare" : 0,
+    "earSize" : 1.36,
+    "earStyle" : "pointed",
+    "eyeScale" : 1.09,
+    "fluffy" : false,
+    "headShape" : "wedge",
+    "headSize" : 0.915,
+    "headWidth" : 1.08,
+    "limbWidth" : 0.94,
+    "tailWidth" : 1.12,
+    "wavyCoat" : false
+  },
+  "style" : "colorpoint"
+}

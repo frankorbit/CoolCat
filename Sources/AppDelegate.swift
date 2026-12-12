@@ -827,6 +827,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             needsAttention: physics.agentNeedsYou,
             // 走路速度、跳跃距离跟着侧身小猫的体型放大
             scale: k * CatRenderer.walkerArtScale,
+            gait: CatRig.roamGait(),
             screenTop: visible.maxY,
             // 光标逗猫：只看小猫这块屏幕上的光标；设置里关了就当没有
             cursor: settings.cursorPlay && screen.frame.contains(NSEvent.mouseLocation) ? NSEvent.mouseLocation : nil,
@@ -963,7 +964,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 ?? ((visits.isCarryingLetter && roam.visiting) || visits.isCarryingHomeReply ? .letter : nil),
             runBlend: roam.runBlend, moveBlend: roam.moveBlend,
             crouchProgress: roam.crouchProgress, landProgress: roam.landProgress,
-            skidding: roam.isSkidding, turnScale: roam.turnScale,
+            skidding: roam.isSkidding, turnScale: roam.turnScale, pivot: roam.pivot,
+            gaze: roam.gaze,
             focusLeft: roam.isFocusNapping ? focus.fractionLeft : nil,
             kickTime: roam.kickPose?.t ?? 0, kickAngle: roam.kickPose?.angle ?? 0
         )

@@ -1,0 +1,24 @@
+{
+  "accent" : "#62361F",
+  "eye" : "#54CED3",
+  "id" : "caramel-devon",
+  "main" : "#98613A",
+  "name" : "焦糖重点德文",
+  "secondary" : "#F8DEB9",
+  "shape" : {
+    "bodyWidth" : 0.78,
+    "curlyWhiskers" : true,
+    "earFlare" : 0.62,
+    "earSize" : 1.46,
+    "earStyle" : "pointed",
+    "eyeScale" : 1.12,
+    "fluffy" : false,
+    "headShape" : "wedge",
+    "headSize" : 0.94,
+    "headWidth" : 1.05,
+    "limbWidth" : 0.89,
+    "tailWidth" : 0.84,
+    "wavyCoat" : true
+  },
+  "style" : "colorpoint"
+}

@@ -101,6 +101,16 @@ struct RoamWorld {
     var needsAttention = false
     /// 屏幕点 / 画布点：所有速度、距离都跟着小猫尺寸缩放
     var scale: CGFloat = 1
+    struct Gait {
+        /// 同一只爪子连续两次落地之间前进的画布距离。
+        var walkStride: CGFloat = 44
+        /// 需要原地换脚时，完整掉头用时。其他猫继续边走边转。
+        var pivotDuration: CGFloat = 0
+        /// 坐下时的头部中心相对脚底的高度，供视线和互动定位使用。
+        var seatedHeadHeight: CGFloat = 80
+    }
+
+    var gait = Gait()
     /// 可用区域顶部（菜单栏下沿）：侧边偷看时别探到菜单栏里
     var screenTop: CGFloat = 10_000
     /// 光标（屏幕坐标）；nil = 不在这块屏上，或者设置里关了「光标逗猫」
@@ -396,6 +406,26 @@ struct RoamDirector {
     private(set) var runBlend: CGFloat = 0
     private(set) var moveBlend: CGFloat = 0
     private(set) var turnScale: CGFloat = 1
+    /// 只在转向正面前保留入弯时的步态，避免减速时支撑脚滑回默认站位。
+    struct Pivot {
+        let phase: CGFloat
+        let moving: CGFloat
+        let running: CGFloat
+    }
+
+    private(set) var pivot: Pivot?
+    private var glance = RoamGlance()
+    var gaze: RoamGaze {
+        // 转身中点会翻转局部坐标，先淡出偏移，让头部领转接管。
+        let weight = abs(turnScale)
+        let gaze = glance.gaze
+        return RoamGaze(
+            yaw: 1 + (gaze.yaw - 1) * weight,
+            tilt: gaze.tilt * weight,
+            pupils: CGVector(dx: gaze.pupils.dx * weight, dy: gaze.pupils.dy * weight)
+        )
+    }
+
     /// 这次在积雪上连着走了多久（抖完爪子清零）
     private var snowWalk: CGFloat = 0
     /// 这一趟在雪里一共走了多久（甩完身子清零）
@@ -728,9 +758,30 @@ struct RoamDirector {
 
     mutating func update(dt: CGFloat, world: RoamWorld) -> [RoamEvent] {
         var events = step(dt: dt, world: world)
+        updateGaze(elapsed: dt, world: world)
         events += pendingEvents
         pendingEvents.removeAll()
         return events
+    }
+
+    private mutating func updateGaze(elapsed: CGFloat, world: RoamWorld) {
+        guard !isHome, !isAwayVisiting else {
+            glance = RoamGlance()
+            return
+        }
+        // 追逐、表演和任务沿用自己的朝向。只读取原始光标，避免把玩伴当成鼠标。
+        let busy = isPlaying || isHunting || romping || kicking || delivering || keepingCompany ||
+            knockGoal != nil || greetingSit || world.holdStill || world.playmate != nil
+        // 以头部中心相对脚底的近似位置计算，屏幕纵轴和画布纵轴相反。
+        let pointer = world.cursor.map { cursor in
+            let scale = max(0.01, world.scale)
+            let sitting = pose == .sit
+            return CGVector(
+                dx: (cursor.x - pos.x) * facing / scale - (sitting ? 2 : 27),
+                dy: (pos.y - cursor.y) / scale + (sitting ? world.gait.seatedHeadHeight : 76)
+            )
+        }
+        glance.update(elapsed: elapsed, pose: busy ? nil : pose, pointer: pointer)
     }
 
     private mutating func step(dt: CGFloat, world input: RoamWorld) -> [RoamEvent] {
@@ -882,11 +933,7 @@ struct RoamDirector {
         case .walk(let toX, let run):
             let dx = toX - pos.x
             let dist = abs(dx)
-            let newFacing: CGFloat = dx >= 0 ? 1 : -1
-            if newFacing != facing {
-                currentSpeed *= 0.25
-                facing = newFacing
-            }
+            guard prepareStride(dx: dx, gait: world.gait) else { break }
             let distCanvas = dist / max(0.01, k)
             let targetSpeed: CGFloat
             let accel: CGFloat
@@ -911,8 +958,8 @@ struct RoamDirector {
             }
             let step = min(dist, currentSpeed * k * dt)
             pos.x += step * facing
-            // 飞奔步幅约 88 点（~2.7 次轻快大跳/秒），走路步幅约 44 点
-            gaitPhase += step / ((run ? 88 : 44) * k) * .pi * 2
+            // 按实际走过的距离推进相位，起停、换挡和缩放时都保持相位连续。
+            gaitPhase += step / ((run ? 88 : world.gait.walkStride) * k) * .pi * 2
             if let id = surfaceID, world.snowySurfaces.contains(id) {
                 snowWalk += dt
                 snowTrip += dt
@@ -948,6 +995,8 @@ struct RoamDirector {
                 if j.toWall {
                     // 抓住了窗框侧边：接着往上爬；半路上要回家了就直接松爪掉下来
                     if let climb = wallJumpClimb, !returning {
+                        pos = CGPoint(x: climb.wall.x, y: climb.y)
+                        facing = climb.wall.windowOnRight ? 1 : -1
                         activity = .climb(climb)
                     } else {
                         surfaceID = nil
@@ -979,8 +1028,8 @@ struct RoamDirector {
             climb.wall = wall
             let step = Self.climbSpeed * k * dt
             climb.y += step
-            // 一个攀爬周期约爬 48 点：每秒倒腾三四下，不像在原地刨
-            gaitPhase += step / (48 * k) * .pi * 2
+            // 步相与爪子支撑期共用同一个行程，缩放后落爪位置仍固定在窗边。
+            gaitPhase += step / (Self.climbStride * k) * .pi * 2
             facing = wall.windowOnRight ? 1 : -1
             pos = CGPoint(x: wall.x, y: min(climb.y, wall.top))
             if climb.y >= wall.top {
@@ -1156,18 +1205,38 @@ struct RoamDirector {
                 planActivity(world: world)
             }
         }
-        updateBlends(dt: dt)
+        updateBlends(dt: dt, gait: world.gait)
         return events
     }
 
-    private mutating func updateBlends(dt: CGFloat) {
+    /// 原地转身时，支撑脚站稳后再往新方向加速。
+    private mutating func prepareStride(dx deltaX: CGFloat, gait: RoamWorld.Gait) -> Bool {
+        let direction: CGFloat = deltaX >= 0 ? 1 : -1
+        if direction != facing {
+            currentSpeed *= 0.25
+            facing = direction
+        }
+        guard gait.pivotDuration > 0, turnScale != facing, abs(deltaX) >= 0.5 else { return true }
+        currentSpeed = 0
+        return false
+    }
+
+    private mutating func updateBlends(dt: CGFloat, gait: RoamWorld.Gait) {
         let currentPose = pose
-        let targetRun: CGFloat = currentPose == .run ? min(1, max(0.35, currentSpeed / Self.runSpeed)) : 0
+        let pivoting = gait.pivotDuration > 0 && turnScale != facing && (currentPose == .walk || currentPose == .run)
+        let targetRun: CGFloat = currentPose == .run && !pivoting ? min(1, max(0.35, currentSpeed / Self.runSpeed)) : 0
         let isMovingPose = currentPose == .walk || currentPose == .run || currentPose == .stalk
         let targetMove: CGFloat = (isMovingPose && currentSpeed > 2) ? min(1, currentSpeed / (Self.walkSpeed * 0.6)) : 0
+        if pivoting, turnScale * facing < 0 {
+            if pivot == nil { pivot = Pivot(phase: gaitPhase, moving: moveBlend, running: runBlend) }
+        } else {
+            pivot = nil
+        }
         runBlend += (targetRun - runBlend) * min(1, 1 - exp(-11 * dt))
         moveBlend += (targetMove - moveBlend) * min(1, 1 - exp(-12 * dt))
-        let turnStep = (runBlend > 0.35 ? 14 : 9.5) * dt
+        let defaultRate: CGFloat = runBlend > 0.35 ? 14 : 9.5
+        let turnRate = pivoting ? (currentPose == .run ? 3 : 2) / gait.pivotDuration : defaultRate
+        let turnStep = turnRate * dt
         if turnScale < facing {
             turnScale = min(facing, turnScale + turnStep)
         } else if turnScale > facing {
@@ -1431,9 +1500,10 @@ struct RoamDirector {
     }
 
     /// 爬的速度（画布点/秒，乘 scale）
-    static let climbSpeed: CGFloat = 170
+    static let climbSpeed: CGFloat = 128
+    static let climbStride: CGFloat = 64
 
-    /// 正在爬：窗口在小猫的右边（true）还是左边；不在爬时 nil（画的时候把小猫转 90 度）
+    /// 正在爬：窗口在小猫的右边（true）还是左边；不在爬时 nil
     var climbWallOnRight: Bool? {
         if case .climb(let c) = activity { return c.wall.windowOnRight }
         return nil
@@ -1451,7 +1521,7 @@ struct RoamDirector {
 
     /// 先走到窗框旁边（窗口外侧）
     private mutating func startClimb(_ wall: RoamWall, from here: RoamSurface, k: CGFloat, run: Bool = false) {
-        let standX = wall.x + (wall.windowOnRight ? -16 : 16) * k
+        let standX = wall.x + (wall.windowOnRight ? -44 : 44) * k
         let climb = Climb(wall: wall, y: max(wall.minY, here.y))
         if abs(standX - pos.x) > 1 {
             activity = .walk(toX: standX, run: run)
@@ -1466,14 +1536,18 @@ struct RoamDirector {
     private mutating func beginClimb(_ climb: Climb, world: RoamWorld) {
         let k = world.scale
         facing = climb.wall.windowOnRight ? 1 : -1
+        // 站立锚点在脚底，攀爬锚点在胸腹之间，换姿时让后爪留在地面以上。
+        var grip = climb
+        grip.y = min(climb.wall.top, climb.y + 82 * k)
         if climb.y > pos.y + 8 * k {
-            var jump = makeJump(from: pos, to: CGPoint(x: climb.wall.x, y: climb.y), surface: nil, k: k)
+            let landing = CGPoint(x: climb.wall.x - facing * 40 * k, y: climb.y)
+            var jump = makeJump(from: pos, to: landing, surface: nil, k: k)
             jump.toWall = true
-            wallJumpClimb = climb
+            wallJumpClimb = grip
             activity = .crouch(duration: 0.28, then: jump)
         } else {
-            pos.x = climb.wall.x
-            activity = .climb(climb)
+            pos = CGPoint(x: grip.wall.x, y: grip.y)
+            activity = .climb(grip)
         }
     }
 
@@ -2188,6 +2262,7 @@ struct RoamDirector {
         currentSpeed = 0
         runBlend = 0
         moveBlend = 0
+        pivot = nil
         pos = world.seat
         surfaceID = nil
         let k = world.scale
@@ -2580,6 +2655,7 @@ struct RoamDirector {
         currentSpeed = 0
         runBlend = 0
         moveBlend = 0
+        pivot = nil
         snowWalk = 0
         snowTrip = 0
         returning = false
@@ -2606,5 +2682,79 @@ struct RoamDirector {
         greetingSit = false
         cooldown = 60 + CGFloat(random() * 60)
         checkTimer = 5
+    }
+}
+
+// MARK: - 漫游视线
+
+/// 朝向和瞳孔偏移使用猫面朝右时的局部坐标，渲染时随身体一起镜像。
+struct RoamGaze {
+    var yaw: CGFloat = 1
+    var tilt: CGFloat = 0
+    var pupils: CGVector = .zero
+}
+
+/// 视线只改变头部，不能消耗路线规划的随机序列，也不驱动步态。
+struct RoamGlance {
+    private(set) var gaze = RoamGaze()
+    private var delay: CGFloat?
+    private var remaining: CGFloat = 0
+    private var tilt: CGFloat = 0
+    private var wasWalking = false
+
+    mutating func update(
+        elapsed: CGFloat,
+        pose: RoamPose?,
+        pointer: CGVector?,
+        random: () -> CGFloat = { CGFloat.random(in: 0 ..< 1) }
+    ) {
+        let walking = pose == .walk
+        let resting = pose == .sit || pose == .stand
+        var target = RoamGaze()
+        if walking || resting {
+            target.yaw = walking ? 0.74 : 1
+            if let pointer, hypot(pointer.dx, pointer.dy) < 150 {
+                remaining = 0
+                let horizontal = max(-1, min(1, pointer.dx / 85))
+                let vertical = max(-1, min(1, pointer.dy / 85))
+                target.yaw = 0.46 + horizontal * 0.46
+                target.pupils = CGVector(dx: horizontal * 0.28, dy: vertical * 0.25)
+            } else {
+                advance(elapsed: elapsed, walking: walking, random: random)
+                if remaining > 0 {
+                    target.yaw = 0.12
+                    target.tilt = tilt
+                }
+            }
+        } else {
+            remaining = 0
+        }
+        wasWalking = walking
+
+        // 瞳孔先到，头部稍后跟上。跑跳时更快收回视线。
+        let head = 1 - exp(-elapsed * (walking || resting ? 9 : 22))
+        let eyes = 1 - exp(-elapsed * 18)
+        gaze.yaw += (target.yaw - gaze.yaw) * head
+        gaze.tilt += (target.tilt - gaze.tilt) * head
+        gaze.pupils.dx += (target.pupils.dx - gaze.pupils.dx) * eyes
+        gaze.pupils.dy += (target.pupils.dy - gaze.pupils.dy) * eyes
+    }
+
+    private mutating func advance(elapsed: CGFloat, walking: Bool, random: () -> CGFloat) {
+        // 跨短步段累计慢走时间，停下只抽一次，避免按帧数放大触发概率。
+        if remaining > 0 {
+            remaining = max(0, remaining - elapsed)
+            return
+        }
+        if walking {
+            let wait = (delay ?? (3 + random() * 5)) - elapsed
+            delay = wait
+            guard wait <= 0 else { return }
+            delay = nil
+        } else {
+            guard wasWalking, random() < 0.35 else { return }
+        }
+        remaining = 1 + random()
+        tilt = (random() < 0.5 ? -1 : 1) * (walking ? 0.095 : 0.16)
     }
 }

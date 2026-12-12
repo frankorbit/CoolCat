@@ -399,10 +399,18 @@ final class CatPhysics {
 
     // Rest positions
     static let seatAnchor = CGPoint(x: 184, y: 226)
-    static let leftPawRest = CGPoint(x: 164, y: 235)
-    static let rightPawRest = CGPoint(x: 204, y: 235)
+    static var leftPawRest: CGPoint {
+        CatRig.usesDesk ? CGPoint(x: 161, y: 218) : CGPoint(x: 164, y: 235)
+    }
+
+    static var rightPawRest: CGPoint {
+        CatRig.usesDesk ? CGPoint(x: 207, y: 218) : CGPoint(x: 204, y: 235)
+    }
+
     static let hindFootRest = CGPoint(x: 214, y: 234)
-    static let mouseBaseCenter = CGPoint(x: 78, y: 258)
+    static var mouseBaseCenter: CGPoint {
+        CatRig.usesDesk ? CGPoint(x: 94, y: 232) : CGPoint(x: 78, y: 258)
+    }
 
     // Springs
     var leftPaw = Spring2D(leftPawRest)

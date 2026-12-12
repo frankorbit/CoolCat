@@ -1,0 +1,24 @@
+{
+  "accent" : "#10121D",
+  "eye" : "#B5E553",
+  "id" : "classic-black",
+  "main" : "#242738",
+  "name" : "小黑猫",
+  "secondary" : "#44495F",
+  "shape" : {
+    "bodyWidth" : 1.04,
+    "curlyWhiskers" : false,
+    "earFlare" : 0,
+    "earSize" : 1.13,
+    "earStyle" : "pointed",
+    "eyeScale" : 1.09,
+    "fluffy" : false,
+    "headShape" : "round",
+    "headSize" : 0.965,
+    "headWidth" : 1.14,
+    "limbWidth" : 1.19,
+    "tailWidth" : 1.35,
+    "wavyCoat" : false
+  },
+  "style" : "solid"
+}

@@ -775,7 +775,14 @@ enum CustomPetPreviewRenderer {
 
                 ctx.saveGState()
                 let feet = CGPoint(x: CGFloat(cellW) / 2, y: groundY)
-                ctx.translateBy(x: feet.x - CatRenderer.walkerFeet.x, y: feet.y - CatRenderer.walkerFeet.y)
+                if normalized.usesBreedRig {
+                    // 和漫游窗口使用相同的脚底锚点与屏幕比例。
+                    ctx.translateBy(x: feet.x, y: feet.y)
+                    ctx.scaleBy(x: CatRenderer.walkerArtScale, y: CatRenderer.walkerArtScale)
+                    ctx.translateBy(x: -CatRenderer.walkerFeet.x, y: -CatRenderer.walkerFeet.y)
+                } else {
+                    ctx.translateBy(x: feet.x - CatRenderer.walkerFeet.x, y: feet.y - CatRenderer.walkerFeet.y)
+                }
                 CatRenderer.drawWalker(in: ctx, pose: item.1)
                 ctx.restoreGState()
 

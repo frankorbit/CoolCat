@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CoolCat · 猫咪造型对照</title>
+<style>
+* { box-sizing: border-box }
+body { margin: 0; color: #213b37; background: #faf9f6; font: 15px/1.5 system-ui, sans-serif }
+main { max-width: 1060px; margin: auto; padding: 30px 24px }
+header, nav, footer, .group { display: flex; align-items: center; gap: 12px; flex-wrap: wrap }
+header, nav, footer { justify-content: space-between }
+h1 { font-size: 25px; margin: 0; letter-spacing: .03em }
+small, footer { font-size: 13px; color: #556862 }
+nav { margin: 20px 0; gap: 10px }
+.group { gap: 2px; background: #ebece7; border-radius: 11px; padding: 3px }
+button { color: inherit; background: transparent; border: 0; font: inherit; border-radius: 8px; padding: 6px 14px; cursor: pointer }
+button[aria-pressed=true] { background: #28564e; color: white }
+button:focus-visible { outline: 3px solid #d07833 }
+label { cursor: pointer; display: flex; gap: 5px; align-items: center }
+input { accent-color: #28564e; width: 17px; height: 17px }
+section { display: grid; gap: 14px; grid-template-columns: repeat(3,minmax(0,1fr)) }
+article { text-align: center }
+figure { margin: 0; background: #eeefeb; display: grid; justify-items: center; gap: 1px; overflow: hidden; border-radius: 16px }
+.pose { aspect-ratio: 1; width: min(100%,var(--size)); overflow: hidden; border-radius: min(10px,4%) }
+img { width: 300%; display: block; transform: translateX(calc(-100% * var(--pose) / 3)) }
+.gray img { filter: grayscale(1) }
+h2 { font-size: 17px; margin: 0 0 8px }
+p { margin: 10px 0; font-size: 14px; color: #566a65 }
+a { color: inherit; text-underline-offset: 4px }
+footer { margin-top: 18px; border-top: 1px solid #d9ded9; padding-top: 14px }
+@media (max-width:640px) {
+  main { padding: 16px 10px }
+  button { padding: 7px 9px; font-size: 14px }
+  section { gap: 5px }
+  h2 { font-size: 15px }
+  p { font-size: 12px }
+  figure { border-radius: 8px }
+}
+</style>
+<main>
+<header><h1>CoolCat · 猫咪造型对照</h1><small>第一版概念稿　/　静态预览</small></header>
+<nav aria-label="对照选项">
+<div class="group" role="group" aria-label="姿势" id="pose">
+<button>坐姿</button><button>侧身</button><button>打字</button><button id="walk">斜脸走路</button><button>全部</button>
+</div>
+<div class="group" role="group" aria-label="每格尺寸" id="size">
+<button>84 px</button><button>160 px</button><button>放大</button>
+</div>
+<label><input type="checkbox" id="gray">灰度</label>
+</nav>
+<section aria-label="品种对照"></section>
+<footer><span>尺寸指每格的显示宽度，受窗口宽度限制。点击品种名查看原三姿势稿。</span><a href="walk.png">斜脸走路原图</a><a href="prompts.md">生成记录</a></footer>
+</main>
+<script>
+const cats = [
+  ['british-blue', '英短蓝猫', '圆脸铜眼 · 宽胸短腿 · 粗尾'],
+  ['siamese', '暹罗', '楔形脸 · 杏仁眼 · 细长尾'],
+  ['ragdoll', '双色布偶', '倒 V 白斑 · 白围脖 · 蓬尾']
+]
+const section = document.querySelector('section')
+const poses = [...document.querySelectorAll('#pose button')]
+const sizes = [...document.querySelectorAll('#size button')]
+const allPoses = poses.length - 1
+const walk = document.querySelector('#walk')
+for (const [column, [id, name, features]] of cats.entries()) {
+  const pictures = poses.slice(0,allPoses).map((pose,i) => {
+    // 走路稿按品种横排，原三姿势稿按动作横排。
+    const [sheet, tile] = pose === walk ? ['walk', column] : [id, i]
+    return '<div class="pose" style="--pose:'+tile+'"><img src="'+sheet+'.png" alt="'+name+pose.textContent+'"></div>'
+  }).join('')
+  section.insertAdjacentHTML('beforeend','<article><h2><a href="'+id+'.png">'+name+'</a></h2><figure>'+pictures+'</figure><p>'+features+'</p></article>')
+}
+function connect(buttons, initial, change) {
+  function select(index) {
+    buttons.forEach((button,i) => button.setAttribute('aria-pressed', String(index === i)))
+    change(index)
+  }
+  buttons.forEach((button,i) => button.addEventListener('click', () => select(i)))
+  select(initial)
+}
+connect(poses, location.hash === '#walk' ? poses.indexOf(walk) : allPoses, index => {
+  document.querySelectorAll('figure').forEach(figure => {
+    Array.from(figure.children).forEach((item,i) => item.hidden = index !== allPoses && i !== index)
+  })
+})
+connect(sizes, 1, index => section.style.setProperty('--size',['84px','160px','100%'][index]))
+const gray = document.querySelector('#gray')
+gray.onchange = () => section.classList.toggle('gray',gray.checked)
+gray.onchange()
+</script>
+</html>

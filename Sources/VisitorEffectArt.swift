@@ -16,6 +16,7 @@ extension CatRenderer.WalkerPose {
         landProgress = 0
         skidding = false
         turnScale = nil
+        gaze = RoamGaze()
         peekEdge = nil
         peekReveal = 0
         sink = 0
@@ -35,7 +36,9 @@ extension RoamView {
     private var headPoint: CGPoint {
         let feet = CatRenderer.walkerFeet
         switch pose.pose {
-        case .sit: return CGPoint(x: feet.x + pose.facing * 2, y: feet.y - 80)
+        case .sit:
+            let height = CatRig.roamGait(for: visitor).seatedHeadHeight
+            return CGPoint(x: feet.x + pose.facing * 2, y: feet.y - height)
         case .stalk, .crouch: return CGPoint(x: feet.x + pose.facing * 27, y: feet.y - 60)
         default: return CGPoint(x: feet.x + pose.facing * 27, y: feet.y - 68)
         }
