@@ -280,7 +280,7 @@ enum FightPreview {
         ]
         let floorY = panel.maxY - 50
         let step = (panel.width - 40) / CGFloat(cells.count)
-        let scale: CGFloat = 1.12
+        let scale: CGFloat = 0.76
         let font = NSFont.systemFont(ofSize: 13, weight: .semibold)
         for (index, cell) in cells.enumerated() {
             let centerX = panel.minX + 20 + step * (CGFloat(index) + 0.5)

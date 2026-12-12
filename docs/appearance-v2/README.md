@@ -35,7 +35,9 @@ python3 scripts/generate-builtin-pets.py --check
 open "$output"
 ```
 
-更新图鉴时，先检查输出，再用 `Walk.png` 替换本文的 `atlas.png`。修改内置 JSON 后运行 `python3 scripts/generate-builtin-pets.py` 同步 Windows 资源，并核对两端的品种顺序。
+更新图鉴时，检查带品种名的 `Atlas.png`，再用它替换本文的 `atlas.png`。`Walk.png` 仍保留无文字版本，便于检查动作。测试还会根据 `BeatShape.hit` 生成中英文节拍图 `beat-snap.png` 和 `beat-snap.en.png`，供项目首页使用。
+
+修改内置 JSON 后运行 `python3 scripts/generate-builtin-pets.py` 同步 Windows 资源，并核对两端的品种顺序。
 
 ## 早期造型参考
 

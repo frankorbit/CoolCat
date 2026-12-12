@@ -106,7 +106,7 @@ Open **Settings → Appearance** to pick a cat. The British Blue has a round fac
 You can also describe a cat in JSON and add it with `CoolCat ctl`. Colleagues see your design when your cat visits. [Learn more →](#-command-line--custom-cats)
 
 <p align="center">
-  <img src="docs/appearance-v2/atlas.png" alt="All 26 built-in cats walking in the macOS app" />
+  <img src="docs/appearance-v2/atlas.png" alt="All 26 built-in cats walking in the macOS app, labeled by breed" />
 </p>
 
 ### ⌨️ Everyday life at the keyboard
@@ -287,7 +287,7 @@ Turn it off under *Settings → Appearance → Holiday*; *Preview 30 s* shows it
   <img src="assets/coolcat/beat-snap.en.png" alt="Hit curves: arrive fast, stop on the beat" />
 </p>
 
-- **On the beat** — nods, bounces, head-bangs and raised paws arrive fast and stop dead on the beat, then ease back, instead of a constant sine sway. Measured through the actual dance springs, the peak lands right on the beat.
+- **On the beat** — nods, bounces and raised paws accelerate just before the beat, stop on it and ease back. The chart compares the two target curves at 120 BPM before spring smoothing.
 - **Feels the bar** — the downbeat is found from kick-drum weight per beat position; beat 1 is accented and moves change at bar starts.
 - **Soft when unsure** — while the tempo is still being found it only does calm sways; once the tempo is stable it dances rhythmic moves, kept soft until the phase locks and snappy after. Songs in 6/8 or with a triplet feel no longer flip between 140, 93 and 70 BPM readings.
 - **Tap-along calibration** — Bluetooth headphones often misreport their latency. In *Settings → Music → Beat calibration*, play a song with a clear kick and tap space on the beat 12 times; the offset is measured, applied and remembered per output device. A slider and a beat light let you fine-tune by eye.
