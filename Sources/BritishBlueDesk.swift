@@ -101,3 +101,16 @@ extension CatRig {
         ctx.restoreGState()
     }
 }
+
+extension KeyboardLayout {
+    /// 将按键映射到当前猫的键盘，逻辑层的键位表无需依赖绘制资源。
+    static func canvasPoint(u column: CGFloat, v row: CGFloat) -> CGPoint {
+        if CatRig.usesDesk { return CatRig.keyPoint(column: 1 - column, row: 1 - row) }
+        return screenQuadPoint(su: 1 - column, sv: 1 - row)
+    }
+
+    static func canvasPoint(for key: PhysicalKey) -> CGPoint {
+        let center = lookup[key.visualKey]?.normalizedCenter ?? CGPoint(x: 0.5, y: 0.5)
+        return canvasPoint(u: center.x, v: center.y)
+    }
+}
