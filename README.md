@@ -99,12 +99,14 @@ Finder 里右键文件选「CoolCat 小猫踢飞（移到废纸篓）」（Windo
   <img src="assets/coolcat/snowpack.png" alt="窗口顶积雪：脚印、抖爪子、拖动窗口雪滑落" />
 </p>
 
-### 🐱 14 只猫，还能自己画一只
+### 🐱 26 只内置猫，还能自己画一只
 
-经典的小黑猫、暹罗、美短、橘白，加上大橘、狸花、奶牛、三花、英短蓝、折耳、布偶、小白、金渐层、德文卷毛；写一份 JSON，`CoolCat ctl` 一条命令就多一只，串门时同事那边也画得出来。[详细说明 →](#-命令行与自定义猫)
+在「设置 → 外观」里选一只猫。英短蓝猫脸圆、爪子厚，暹罗身形修长，缅因猫打盹时会把蓬松的大尾巴拢到身前。下面是 macOS 版实际画出的 26 只猫。[查看品种与动作说明](docs/appearance-v2/README.md)
+
+想自己配色、捏脸？用 JSON 写一份外观设定，再用 `CoolCat ctl` 添加。串门时，同事也能看到你设计的猫。[详细说明 →](#-命令行与自定义猫)
 
 <p align="center">
-  <img src="assets/coolcat/cats.png" alt="14 只猫咪，还能用 JSON 自己画一只" />
+  <img src="docs/appearance-v2/atlas.png" alt="macOS 版 26 只内置猫的漫游姿势" />
 </p>
 
 ### ⌨️ 坐在键盘前的日常
@@ -333,7 +335,7 @@ scripts/package-macos.sh
 
 ### Windows 版
 
-Windows 10 1809 及以上（64 位），直接下载 Release 里的 `CoolCat-Windows-x64.exe` 双击运行即可。功能和 macOS 版一样：桌面猫、14 只猫和自定义猫、满屏漫游、和 Mac / Windows 同事互相串门（带话、附图、捉弄、打架、小本本）、Claude Code / Codex 举牌、番茄钟、会议模式、踢飞资源管理器里选中的文件、戴耳机跟着鼓点跳。菜单在托盘图标和右键小猫里，设置窗口和 macOS 版的分页一样。猫的物理、画法、串门协议都由 macOS 版的 Swift 逐文件翻成 C++（`windows/src/core`），在 Mac 上和 Swift 版逐像素、逐行对比测试（`scripts/check-windows-core.sh`）；Windows 专用的部分在 `windows/src/win`。移植计划和对照表见 [docs/windows-port-plan.md](docs/windows-port-plan.md)。
+Windows 10 1809 及以上（64 位），直接下载 Release 里的 `CoolCat-Windows-x64.exe` 双击运行即可。Windows 版共用 26 只猫的品种列表，沿用 Windows 原有的绘制和动作。支持自定义猫、满屏漫游、和 Mac / Windows 同事互相串门（带话、附图、捉弄、打架、小本本）、Claude Code / Codex 举牌、番茄钟、会议模式、踢飞资源管理器里选中的文件、戴耳机跟着鼓点跳。菜单在托盘图标和右键小猫里，设置窗口和 macOS 版的分页一样。猫的物理、画法、串门协议都由 macOS 版的 Swift 逐文件翻成 C++（`windows/src/core`），在 Mac 上和 Swift 版逐像素、逐行对比测试（`scripts/check-windows-core.sh`）；Windows 专用的部分在 `windows/src/win`。移植计划和对照表见 [docs/windows-port-plan.md](docs/windows-port-plan.md)。
 
 ```bat
 :: 在「x64 Native Tools Command Prompt for VS」里
