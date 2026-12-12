@@ -714,6 +714,16 @@ final class CoatThumbnails {
 
     func image(for option: CoatOption) -> CGImage? {
         if let cached = cache[option] { return cached }
+        let spec: PetSpec?
+        switch option {
+        case .classic(let coat): spec = PetLibrary.shared.classicSpec(coat)
+        case .pet(let id): spec = PetLibrary.shared.pet(id: id)
+        }
+        if let blue = CatRig(spec) {
+            let image = blue.thumbnail()
+            cache[option] = image
+            return image
+        }
         let settings = CatSettings.shared
         let saved = (settings.coatTheme, settings.eyeTheme, settings.customPetID, settings.accessory)
         defer { (settings.coatTheme, settings.eyeTheme, settings.customPetID, settings.accessory) = saved }

@@ -1,0 +1,26 @@
+{
+  "accent" : "#BD5D28",
+  "eye" : "#C8752B",
+  "id" : "orange-white",
+  "main" : "#F2A14D",
+  "name" : "橘白",
+  "secondary" : "#FFF8EF",
+  "shape" : {
+    "bodyWidth" : 1.12,
+    "curlyWhiskers" : false,
+    "earFlare" : 0,
+    "earSize" : 1.12,
+    "earStyle" : "pointed",
+    "eyeScale" : 1,
+    "fluffy" : false,
+    "headShape" : "round",
+    "headSize" : 1,
+    "headWidth" : 1.19,
+    "limbWidth" : 1.19,
+    "tailWidth" : 1.43,
+    "wavyCoat" : false
+  },
+  "style" : "bicolor",
+  "whiteFace" : true,
+  "whiteLegs" : true
+}

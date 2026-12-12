@@ -1,0 +1,24 @@
+{
+  "accent" : "#D78A59",
+  "eye" : "#B96A34",
+  "id" : "cream-munchkin",
+  "main" : "#F9CF9C",
+  "name" : "奶油小短腿",
+  "secondary" : "#FFEBD0",
+  "shape" : {
+    "bodyWidth" : 1.14,
+    "curlyWhiskers" : false,
+    "earFlare" : 0,
+    "earSize" : 0.82,
+    "earStyle" : "pointed",
+    "eyeScale" : 1,
+    "fluffy" : true,
+    "headShape" : "round",
+    "headSize" : 1,
+    "headWidth" : 1.31,
+    "limbWidth" : 1.31,
+    "tailWidth" : 1.62,
+    "wavyCoat" : false
+  },
+  "style" : "tabby"
+}

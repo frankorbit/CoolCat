@@ -21,4 +21,8 @@ swiftc -swift-version 5 -suppress-warnings -module-cache-path "$CHECK_DIR/cache"
  -framework AppKit -framework CoreGraphics -framework QuartzCore -framework IOKit -framework CoreAudio \
  -framework CoreMediaIO -framework Accelerate -framework ApplicationServices -framework SwiftUI \
  -framework QuickLookThumbnailing
-"$CHECK_DIR/check" "${1:-$CHECK_DIR}"
+# 旧画法只在缺少内置资源时启用，单独校验它和当前图鉴两条路径。
+mkdir -p "$CHECK_DIR/fallback"
+COOLCAT_BUILTIN_PETS_DIR="$CHECK_DIR/fallback" COOLCAT_DEFAULTS_SUITE="CoolCat.Fallback.$$" \
+    COOLCAT_DATA_DIR="$CHECK_DIR/data" "$CHECK_DIR/check" "${1:-$CHECK_DIR}"
+bash "$ROOT/scripts/check-breed-atlas.sh" "${1:-$CHECK_DIR}/atlas"

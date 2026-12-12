@@ -1,9 +1,26 @@
 {
-  "accent": "#232326",
-  "eye": "#E9C84A",
-  "id": "tuxedo",
-  "main": "#232326",
-  "name": "奶牛猫",
-  "secondary": "#F7F5F0",
-  "style": "bicolor"
+  "accent" : "#14141B",
+  "eye" : "#F6C145",
+  "id" : "tuxedo",
+  "main" : "#262430",
+  "name" : "奶牛猫",
+  "secondary" : "#FFFBF6",
+  "shape" : {
+    "bodyWidth" : 1.13,
+    "curlyWhiskers" : false,
+    "earFlare" : 0,
+    "earSize" : 1.1,
+    "earStyle" : "pointed",
+    "eyeScale" : 1,
+    "fluffy" : false,
+    "headShape" : "round",
+    "headSize" : 1,
+    "headWidth" : 1.18,
+    "limbWidth" : 1.23,
+    "tailWidth" : 1.46,
+    "wavyCoat" : false
+  },
+  "style" : "bicolor",
+  "whiteFace" : true,
+  "whiteLegs" : true
 }

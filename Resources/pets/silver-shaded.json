@@ -1,0 +1,24 @@
+{
+  "accent" : "#939298",
+  "eye" : "#42AD87",
+  "id" : "silver-shaded",
+  "main" : "#EAE8E7",
+  "name" : "银渐层",
+  "secondary" : "#FFFFFB",
+  "shape" : {
+    "bodyWidth" : 1.24,
+    "curlyWhiskers" : false,
+    "earFlare" : 0,
+    "earSize" : 0.8,
+    "earStyle" : "round",
+    "eyeScale" : 1,
+    "fluffy" : false,
+    "headShape" : "round",
+    "headSize" : 1,
+    "headWidth" : 1.35,
+    "limbWidth" : 1.37,
+    "tailWidth" : 1.65,
+    "wavyCoat" : false
+  },
+  "style" : "solid"
+}

@@ -1,14 +1,17 @@
 {
-  "accent": "#6E7887",
-  "eye": "#E8A13A",
+  "accent": "#271D2B",
+  "eye": "#F29E3B",
   "id": "british-blue",
-  "main": "#8C97A6",
+  "main": "#7D7C90",
   "name": "英短蓝猫",
-  "secondary": "#A9B2BE",
+  "secondary": "#565062",
   "shape": {
-    "bodyWidth": 1.12,
+    "bodyWidth": 1.24,
     "earSize": 0.8,
-    "headWidth": 1.16
+    "earStyle": "round",
+    "headWidth": 1.34,
+    "limbWidth": 1.42,
+    "tailWidth": 1.78
   },
   "style": "solid"
 }

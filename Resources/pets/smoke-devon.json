@@ -1,0 +1,26 @@
+{
+  "accent" : "#332F36",
+  "eye" : "#E49B46",
+  "id" : "smoke-devon",
+  "main" : "#655F66",
+  "name" : "烟灰双色德文",
+  "secondary" : "#FFF9F5",
+  "shape" : {
+    "bodyWidth" : 0.78,
+    "curlyWhiskers" : true,
+    "earFlare" : 0.62,
+    "earSize" : 1.46,
+    "earStyle" : "pointed",
+    "eyeScale" : 1.12,
+    "fluffy" : false,
+    "headShape" : "wedge",
+    "headSize" : 0.94,
+    "headWidth" : 1.05,
+    "limbWidth" : 0.89,
+    "tailWidth" : 0.84,
+    "wavyCoat" : true
+  },
+  "style" : "bicolor",
+  "whiteFace" : true,
+  "whiteLegs" : true
+}

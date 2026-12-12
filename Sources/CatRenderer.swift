@@ -17,12 +17,12 @@ enum CatRenderer {
     }
     // MARK: Custom Pet
 
-    /// 当前自定义宠物：每次 draw 开头取一次（nil = 内置猫，走原来的配色，画面逐像素不变）
+    /// 每帧解析一次当前猫的外观。没有配置时保留通用画法。
     private(set) static var pet: PetSpec?
 
     /// 每帧开头：按当前选择取一次自定义宠物（主画面和漫游的侧身小猫共用）
     static func refreshActivePet(coat: CatCoatTheme) {
-        pet = PetLibrary.shared.active.flatMap { $0.style.baseCoat == coat ? $0 : nil }
+        pet = PetLibrary.shared.renderedSpec(for: coat)
     }
 
     /// 正在画的是串门来的客人猫：毛色、瞳色、品种、装扮都换成它的（只在画它的那一下有效，不碰你自己的设置）
@@ -50,7 +50,7 @@ enum CatRenderer {
             refreshActivePet(coat: coat)
             return
         }
-        let resolved = look.petSpec ?? look.petID.flatMap { PetLibrary.shared.pet(id: $0) }
+        let resolved = CatRig.resolve(look, coat: coat)
         pet = resolved.flatMap { $0.style.baseCoat == coat ? $0 : nil }
     }
     /// 身体宽度系数（自定义体型）
@@ -179,22 +179,32 @@ enum CatRenderer {
         let siameseLift: CGFloat = (CatSettings.shared.coatTheme == .siamese) ? -3.0 : 0.0
         let headCenter = CGPoint(x: cx + physics.bodyTilt.value * 42, y: 124 + siameseLift + physics.headOffsetY.value + breath)
 
+        let british = CatRig.usesDesk
+        if british, let spec = PetLibrary.shared.renderedSpec(for: CatSettings.shared.coatTheme) {
+            let center = CatRig.center(physics, seatX: cx, breath: breath)
+            let local = CGPoint(x: p.x - center.x, y: p.y - center.y - (CatRig(spec)?.shortDrop ?? 0))
+                .applying(CGAffineTransform(rotationAngle: -physics.headTilt.value))
+            let scale = CatRig.deskHeadScale(for: spec)
+            let point = CGPoint(x: local.x / scale.width, y: local.y / scale.height)
+            if CatRig(spec)?.headPath(.init(physics)).contains(point) == true { return .head }
+        }
+
         // Head hit ellipse (strictly on the cat's head — never overlaps keyboard)
         let hdx = (p.x - headCenter.x) / 44.0
         let hdy = (p.y - headCenter.y) / 38.0
-        if hdx * hdx + hdy * hdy <= 1.0 {
+        if !british, hdx * hdx + hdy * hdy <= 1.0 {
             return .head
         }
 
         // Torso + keyboard area hit check
-        let bdx = (p.x - cx) / 58.0
+        let bdx = (p.x - cx) / 58
         let bdy = (p.y - 196.0) / 56.0
         if bdx * bdx + bdy * bdy <= 1.0 {
             return .body
         }
 
         // Mini keyboard & mouse area (allows dragging by grabbing keyboard too)
-        let kbRect = CGRect(x: 58, y: 232, width: 236, height: 64)
+        let kbRect = british ? CatRig.deskBounds : CGRect(x: 58, y: 232, width: 236, height: 64)
         if kbRect.contains(p) {
             return .body
         }
@@ -221,11 +231,9 @@ enum CatRenderer {
             drawSpectrumWall(in: ctx, physics: physics)
         }
 
-        // 1. Mini White Mouse (left of keyboard)
-        drawMouse(in: ctx, physics: physics, theme: settings.keyboardTheme)
-
-        // 2. Mini Angled 65% Mechanical Keyboard + Dynamic Keycap Glow
-        drawKeyboard(in: ctx, physics: physics, theme: settings.keyboardTheme, eyeTheme: settings.eyeTheme, showLegends: settings.showKeyLegends)
+        // 英短的键盘靠近胸前，在身体之上、前爪之下单独绘制。
+        let blue = CatRig(pet, eye: settings.eyeTheme)
+        drawDevices(in: ctx, physics: physics, blue: blue, behindBody: true)
 
         // 小猫出门溜达了：座位空着，只画键盘、鼠标、按键气泡和授权提示
         if physics.catAway {
@@ -244,69 +252,8 @@ enum CatRenderer {
         // 2b. 冬天的小雪：飘在小猫身后
         drawSnow(in: ctx, snow: physics.snow)
 
-        // 3. Cat Tail (behind body)
-        drawTail(in: ctx, seatX: seatX, seatY: seatY, physics: physics, coat: coat)
-
-        // 4. 3D-Projected Ears (behind crown silhouette so Siamese seal-point ears emerge cleanly from cream skull!)
-        let siameseLift: CGFloat = (coat == .siamese) ? -3.0 : 0.0
-        let headCenter = CGPoint(
-            x: seatX + physics.bodyTilt.value * 36 + physics.headYaw.value * 7.5,
-            y: 126 + siameseLift + physics.headOffsetY.value + physics.headPitch.value * 4.8 + breath * 1.1
-                - (1 - headSize) * 40   // 小脑袋往上抬，露出细脖子
-        )
-        drawEarsLayer(in: ctx, center: headCenter, physics: physics, coat: coat)
-
-        // 4b. 转头时远侧耳机罩被脑袋挡住，先画在头后面
-        let headphones = max(0, physics.headphonesOn.value)
-        if headphones > 0.01 {
-            drawHeadphones(in: ctx, center: headCenter, physics: physics, coat: coat, eyeTheme: settings.eyeTheme, layer: .back)
-        }
-
-        // 5. Unified C1-Continuous Head + Neck + Pear Torso Silhouette + Siamese 2.5D Face Mask
-        let neck = drawUnifiedSilhouette(
-            in: ctx,
-            seatX: seatX,
-            seatY: seatY,
-            headCenter: headCenter,
-            breath: breath,
-            physics: physics,
-            coat: coat
-        )
-
-        // 5b. 亲密度装扮：项圈 / 围巾（贴合实际脖子轮廓，压在前爪下）
-        drawNeckAccessory(in: ctx, center: headCenter, neck: neck, physics: physics)
-
-        // 6. Hind Foot (3rd simultaneous key easter egg!)
-        if physics.hindFootActive.value > 0.03 {
-            drawHindFoot(in: ctx, seatX: seatX, seatY: seatY, physics: physics, coat: coat)
-        }
-
-        // 7. 2.5D Turning Head Features: Luminous Eyes & Whiskers
-        drawHeadFeatures(in: ctx, center: headCenter, physics: physics, eyeTheme: settings.eyeTheme, coat: coat)
-
-        // 7b. 头梁 + 近侧耳机罩盖在头上
-        if headphones > 0.01 {
-            drawHeadphones(in: ctx, center: headCenter, physics: physics, coat: coat, eyeTheme: settings.eyeTheme, layer: .front)
-        }
-
-        // 7b2. 亲密度装扮：墨镜 / 蝴蝶结
-        drawShades(in: ctx, center: headCenter, physics: physics)
-        drawBow(in: ctx, center: headCenter, physics: physics)
-
-        // 7c. 头上的小配件：KPM 皇冠、狂删冒汗
-        if physics.crownPop.value > 0.02 || physics.sweatTimer > 0 {
-            drawHeadAccessories(in: ctx, center: headCenter, physics: physics)
-        }
-        // 7d. 深夜睡帽（皇冠戴着时让位）
-        if physics.crownPop.value < 0.3 {
-            drawNightCap(in: ctx, center: headCenter, physics: physics)
-        }
-
-        // 7e. 小猫送的礼物（在桌面上，被前爪推出来）
-        drawGift(in: ctx, physics: physics)
-
-        // 8. Front Arms / Paws (over torso & keyboard/mouse with crisp separation outlines / Siamese chocolate socks!)
-        drawFrontPaws(in: ctx, seatX: seatX, seatY: seatY, breath: breath, physics: physics, coat: coat)
+        let headCenter = drawSeatedCat(in: ctx, physics: physics, seat: CGPoint(x: seatX, y: seatY),
+                                       breath: breath, blue: blue)
 
         // 8a. 爪子捧着的咖啡 / 奶瓶 / 水杯，电量小图标
         drawHeldProp(in: ctx, physics: physics)
@@ -384,6 +331,113 @@ enum CatRenderer {
         }
 
         ctx.restoreGState()
+    }
+
+    private static func drawDevices(in ctx: CGContext, physics: CatPhysics, blue: CatRig?, behindBody: Bool) {
+        guard behindBody == (blue == nil || physics.catAway) else { return }
+        let settings = CatSettings.shared
+        drawMouse(in: ctx, physics: physics, theme: settings.keyboardTheme)
+        if let blue {
+            blue.drawKeyboard(in: ctx, physics: physics, settings: settings)
+        } else {
+            drawKeyboard(in: ctx, physics: physics, theme: settings.keyboardTheme,
+                         eyeTheme: settings.eyeTheme, showLegends: settings.showKeyLegends)
+        }
+    }
+
+    private static func drawSeatedCat(
+        in ctx: CGContext, physics: CatPhysics, seat: CGPoint, breath: CGFloat, blue: CatRig?
+    ) -> CGPoint {
+        let settings = CatSettings.shared
+        let coat = settings.coatTheme
+        let seatX = seat.x
+        let seatY = seat.y
+        // 3. Cat Tail (behind body)
+        if blue == nil { drawTail(in: ctx, seatX: seatX, seatY: seatY, physics: physics, coat: coat) }
+
+        // 4. 3D-Projected Ears (behind crown silhouette so Siamese seal-point ears emerge cleanly from cream skull!)
+        let siameseLift: CGFloat = (coat == .siamese) ? -3.0 : 0.0
+        let headCenter = blue.map { rig -> CGPoint in
+            var head = CatRig.center(physics, seatX: seatX, breath: breath)
+            head.y += rig.shortDrop
+            return head
+        } ?? CGPoint(
+            x: seatX + physics.bodyTilt.value * 36 + physics.headYaw.value * 7.5,
+            y: 126 + siameseLift + physics.headOffsetY.value + physics.headPitch.value * 4.8 + breath * 1.1
+                - (1 - headSize) * 40   // 小脑袋往上抬，露出细脖子
+        )
+        if blue == nil { drawEarsLayer(in: ctx, center: headCenter, physics: physics, coat: coat) }
+
+        // 4b. 转头时远侧耳机罩被脑袋挡住，先画在头后面
+        let headphones = max(0, physics.headphonesOn.value)
+        if headphones > 0.01 {
+            drawHeadphones(in: ctx, center: headCenter, physics: physics, coat: coat,
+                           eyeTheme: settings.eyeTheme, layer: .back)
+        }
+
+        // 5. Unified C1-Continuous Head + Neck + Pear Torso Silhouette + Siamese 2.5D Face Mask
+        let neck = blue?.drawBody(in: ctx, seat: seat, center: headCenter, physics: physics) ?? drawUnifiedSilhouette(
+            in: ctx,
+            seatX: seatX,
+            seatY: seatY,
+            headCenter: headCenter,
+            breath: breath,
+            physics: physics,
+            coat: coat
+        )
+
+        // 5b. 亲密度装扮：项圈 / 围巾（贴合实际脖子轮廓，压在前爪下）
+        let collar = CGPoint(x: headCenter.x, y: headCenter.y + (blue == nil ? 0 : 8))
+        drawNeckAccessory(in: ctx, center: collar, neck: neck, physics: physics)
+
+        drawDevices(in: ctx, physics: physics, blue: blue, behindBody: false)
+
+        // 6. Hind Foot (3rd simultaneous key easter egg!)
+        if physics.hindFootActive.value > 0.03 {
+            drawHindFoot(in: ctx, seatX: seatX, seatY: seatY, physics: physics, coat: coat)
+        }
+
+        // 7. 2.5D Turning Head Features: Luminous Eyes & Whiskers
+        if let blue {
+            blue.drawDeskHead(in: ctx, center: headCenter, physics: physics)
+        } else {
+            drawHeadFeatures(in: ctx, center: headCenter, physics: physics, eyeTheme: settings.eyeTheme, coat: coat)
+        }
+
+        // 7b. 头梁 + 近侧耳机罩盖在头上
+        if headphones > 0.01 {
+            drawHeadphones(in: ctx, center: headCenter, physics: physics, coat: coat,
+                           eyeTheme: settings.eyeTheme, layer: .front)
+        }
+
+        drawSeatedDecor(in: ctx, center: headCenter, physics: physics)
+
+        // 7e. 小猫送的礼物（在桌面上，被前爪推出来）
+        drawGift(in: ctx, physics: physics)
+
+        // 8. Front Arms / Paws (over torso & keyboard/mouse with crisp separation outlines / Siamese chocolate socks!)
+        if let blue {
+            blue.drawForelegs(in: ctx, physics: physics, seat: seat)
+        } else {
+            drawFrontPaws(in: ctx, seatX: seatX, seatY: seatY, breath: breath, physics: physics, coat: coat)
+        }
+
+        return headCenter
+    }
+
+    private static func drawSeatedDecor(in ctx: CGContext, center headCenter: CGPoint, physics: CatPhysics) {
+        // 7b2. 亲密度装扮：墨镜 / 蝴蝶结
+        drawShades(in: ctx, center: headCenter, physics: physics)
+        drawBow(in: ctx, center: headCenter, physics: physics)
+
+        // 7c. 头上的小配件：KPM 皇冠、狂删冒汗
+        if physics.crownPop.value > 0.02 || physics.sweatTimer > 0 {
+            drawHeadAccessories(in: ctx, center: headCenter, physics: physics)
+        }
+        // 7d. 深夜睡帽（皇冠戴着时让位）
+        if physics.crownPop.value < 0.3 {
+            drawNightCap(in: ctx, center: headCenter, physics: physics)
+        }
     }
 
     // MARK: - Mini White Mouse
@@ -2088,7 +2142,12 @@ enum CatRenderer {
         let pal = headphonePalette(coat, eyeTheme: eyeTheme)
         let k = headSize
         let wedge = pet?.shape.headShape == .wedge
-        let headScale: CGFloat = wedge ? 1 : CGFloat(pet?.shape.headWidth ?? 1)
+        let headScale: CGFloat
+        if let pet, pet.usesBreedRig {
+            headScale = CatRig.deskHeadScale(for: pet).width * 50 / (43 * k)
+        } else {
+            headScale = wedge ? 1 : CGFloat(pet?.shape.headWidth ?? 1)
+        }
         let cheekShift = yaw * 3.0
         let crownDrop = pitch * 2.0
         let sideX: CGFloat = (wedge ? 44.5 : 43.0) * headScale
@@ -2738,7 +2797,7 @@ enum CatRenderer {
 
     // MARK: - Geometry & Color Helpers
 
-    private static func keycapLegend(_ key: PhysicalKey) -> String {
+    static func keycapLegend(_ key: PhysicalKey) -> String {
         switch key {
         case .escape: return "ESC"
         case .tab: return "⇥"
@@ -2774,7 +2833,7 @@ enum CatRenderer {
         )
     }
 
-    private static func roundedQuadPath(
+    static func roundedQuadPath(
         tl: CGPoint, tr: CGPoint, br: CGPoint, bl: CGPoint, radius: CGFloat
     ) -> CGPath {
         let p = CGMutablePath()
@@ -2800,7 +2859,7 @@ enum CatRenderer {
         )
     }
 
-    private static func drawRadialGlow(in ctx: CGContext, center: CGPoint, radius: CGFloat, color: NSColor) {
+    static func drawRadialGlow(in ctx: CGContext, center: CGPoint, radius: CGFloat, color: NSColor) {
         let cs = CGColorSpaceCreateDeviceRGB()
         let colors = [color.cgColor, color.withAlphaComponent(0.0).cgColor] as CFArray
         let locs: [CGFloat] = [0.0, 1.0]

@@ -1,0 +1,24 @@
+{
+  "accent" : "#9A4C41",
+  "eye" : "#69D5A1",
+  "id" : "sphynx",
+  "main" : "#EAA185",
+  "name" : "斯芬克斯无毛",
+  "secondary" : "#FFD1A8",
+  "shape" : {
+    "bodyWidth" : 0.74,
+    "curlyWhiskers" : false,
+    "earFlare" : 0.62,
+    "earSize" : 1.62,
+    "earStyle" : "pointed",
+    "eyeScale" : 1.12,
+    "fluffy" : false,
+    "headShape" : "wedge",
+    "headSize" : 0.94,
+    "headWidth" : 1,
+    "limbWidth" : 0.84,
+    "tailWidth" : 0.65,
+    "wavyCoat" : false
+  },
+  "style" : "solid"
+}

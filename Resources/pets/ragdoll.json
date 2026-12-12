@@ -1,13 +1,26 @@
 {
-  "accent": "#5E5463",
-  "eye": "#5FA8F0",
-  "id": "ragdoll",
-  "main": "#7E7280",
-  "name": "布偶猫",
-  "secondary": "#F7F2EC",
-  "shape": {
-    "bodyWidth": 1.06,
-    "tailWidth": 1.12
+  "accent" : "#4F3943",
+  "eye" : "#439EEF",
+  "id" : "ragdoll",
+  "main" : "#846B72",
+  "name" : "海双布偶",
+  "secondary" : "#FFF8F0",
+  "shape" : {
+    "bodyWidth" : 1.24,
+    "curlyWhiskers" : false,
+    "earFlare" : 0,
+    "earSize" : 1,
+    "earStyle" : "pointed",
+    "eyeScale" : 1.09,
+    "fluffy" : true,
+    "headShape" : "round",
+    "headSize" : 1,
+    "headWidth" : 1.19,
+    "limbWidth" : 1.32,
+    "tailWidth" : 1.8,
+    "wavyCoat" : false
   },
-  "style": "colorpoint"
+  "style" : "colorpoint",
+  "whiteFace" : true,
+  "whiteLegs" : true
 }

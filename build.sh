@@ -19,6 +19,10 @@ if [ -d "$ROOT/Resources/pets" ]; then
     cp "$ROOT/Resources/pets/"*.json "$RES_DIR/pets/"
 fi
 
+mkdir -p "$RES_DIR/characters" "$RES_DIR/rigs"
+cp "$ROOT/Resources/characters/breed-art.png" "$ROOT/Resources/characters/breed-seated.png" "$RES_DIR/characters/"
+cp "$ROOT/Resources/rigs/breeds.json" "$RES_DIR/rigs/"
+
 if [ -f "$ROOT/Resources/AppIcon.icns" ]; then
     cp "$ROOT/Resources/AppIcon.icns" "$RES_DIR/AppIcon.icns"
 else
@@ -157,6 +161,23 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/FightBrawlArt.swift"
     "$ROOT/Sources/FightBrawlParts.swift"
     "$ROOT/Sources/FightPreview.swift"
+    "$ROOT/Sources/BreedArt.swift"
+    "$ROOT/Sources/BreedNap.swift"
+    "$ROOT/Sources/BreedNapTail.swift"
+    "$ROOT/Sources/BreedNapPlume.swift"
+    "$ROOT/Sources/BreedSeat.swift"
+    "$ROOT/Sources/BreedArtMotion.swift"
+    "$ROOT/Sources/Breed.swift"
+    "$ROOT/Sources/BreedPortrait.swift"
+    "$ROOT/Sources/BreedCoat.swift"
+    "$ROOT/Sources/BreedMotion.swift"
+    "$ROOT/Sources/BreedTail.swift"
+    "$ROOT/Sources/BreedFlank.swift"
+    "$ROOT/Sources/BritishBlue.swift"
+    "$ROOT/Sources/BritishBlueBody.swift"
+    "$ROOT/Sources/BritishBlueDesk.swift"
+    "$ROOT/Sources/BritishBlueGait.swift"
+    "$ROOT/Sources/BritishBlueWalker.swift"
     "$ROOT/Sources/CatRenderer.swift"
     "$ROOT/Sources/CoatPatterns.swift"
     "$ROOT/Sources/OverlayWindow.swift"

@@ -1,0 +1,24 @@
+{
+  "accent" : "#512C20",
+  "eye" : "#31BC79",
+  "id" : "bengal",
+  "main" : "#D78A34",
+  "name" : "孟加拉豹猫",
+  "secondary" : "#FAD188",
+  "shape" : {
+    "bodyWidth" : 0.95,
+    "curlyWhiskers" : false,
+    "earFlare" : 0,
+    "earSize" : 1.15,
+    "earStyle" : "pointed",
+    "eyeScale" : 1.09,
+    "fluffy" : false,
+    "headShape" : "wedge",
+    "headSize" : 0.915,
+    "headWidth" : 1.1,
+    "limbWidth" : 1.01,
+    "tailWidth" : 1.09,
+    "wavyCoat" : false
+  },
+  "style" : "tabby"
+}

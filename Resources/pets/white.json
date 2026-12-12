@@ -1,10 +1,25 @@
 {
-  "accent": "#D9D3C9",
-  "eye": "#7FC4F2",
-  "eye2": "#E8B64A",
-  "id": "white",
-  "main": "#F4F1EB",
-  "name": "小白",
-  "secondary": "#FFFFFF",
-  "style": "solid"
+  "accent" : "#D2C2BB",
+  "eye" : "#5DBBFA",
+  "eye2" : "#E6A041",
+  "id" : "white",
+  "main" : "#FFFBF6",
+  "name" : "异瞳小白",
+  "secondary" : "#FFFFFF",
+  "shape" : {
+    "bodyWidth" : 1.07,
+    "curlyWhiskers" : false,
+    "earFlare" : 0,
+    "earSize" : 1.1,
+    "earStyle" : "pointed",
+    "eyeScale" : 1,
+    "fluffy" : false,
+    "headShape" : "round",
+    "headSize" : 0.965,
+    "headWidth" : 1.17,
+    "limbWidth" : 1.09,
+    "tailWidth" : 1.34,
+    "wavyCoat" : false
+  },
+  "style" : "solid"
 }

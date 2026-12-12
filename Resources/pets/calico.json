@@ -1,10 +1,27 @@
 {
-  "accent": "#2E2A28",
-  "eye": "#D9A43B",
-  "id": "calico",
-  "main": "#E39A4F",
-  "name": "三花",
-  "secondary": "#FAF6EE",
-  "style": "bicolor",
-  "tricolor": true
+  "accent" : "#382729",
+  "eye" : "#D5882D",
+  "id" : "calico",
+  "main" : "#E69544",
+  "name" : "三花",
+  "secondary" : "#FFF9F1",
+  "shape" : {
+    "bodyWidth" : 1.1,
+    "curlyWhiskers" : false,
+    "earFlare" : 0,
+    "earSize" : 1.09,
+    "earStyle" : "pointed",
+    "eyeScale" : 1,
+    "fluffy" : false,
+    "headShape" : "round",
+    "headSize" : 1,
+    "headWidth" : 1.22,
+    "limbWidth" : 1.16,
+    "tailWidth" : 1.44,
+    "wavyCoat" : false
+  },
+  "style" : "bicolor",
+  "tricolor" : true,
+  "whiteFace" : true,
+  "whiteLegs" : true
 }

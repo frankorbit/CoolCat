@@ -1,14 +1,24 @@
 {
-  "accent": "#C0702F",
-  "eye": "#7BC96F",
-  "id": "orange-tabby",
-  "main": "#E9A15B",
-  "name": "大橘",
-  "secondary": "#FBF3E6",
-  "shape": {
-    "bodyWidth": 1.14,
-    "headWidth": 1.1,
-    "tailWidth": 1.1
+  "accent" : "#C1642C",
+  "eye" : "#BD7224",
+  "id" : "orange-tabby",
+  "main" : "#F3AE57",
+  "name" : "大橘",
+  "secondary" : "#FFE4AC",
+  "shape" : {
+    "bodyWidth" : 1.29,
+    "curlyWhiskers" : false,
+    "earFlare" : 0,
+    "earSize" : 0.8,
+    "earStyle" : "pointed",
+    "eyeScale" : 1,
+    "fluffy" : false,
+    "headShape" : "round",
+    "headSize" : 1,
+    "headWidth" : 1.27,
+    "limbWidth" : 1.36,
+    "tailWidth" : 1.64,
+    "wavyCoat" : false
   },
-  "style": "tabby"
+  "style" : "tabby"
 }

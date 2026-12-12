@@ -441,7 +441,8 @@ enum KeyboardLayout {
     /// Convert logical keyboard (u, v) into 360x320 canvas coordinates,
     /// rotated 180° so the keyboard faces the cat (Spacebar at top closest to cat, Esc at bottom-right!).
     static func canvasPoint(u: CGFloat, v: CGFloat) -> CGPoint {
-        screenQuadPoint(su: 1.0 - u, sv: 1.0 - v)
+        if CatRig.usesDesk { return CatRig.keyPoint(column: 1 - u, row: 1 - v) }
+        return screenQuadPoint(su: 1.0 - u, sv: 1.0 - v)
     }
 
     static func canvasPoint(for key: PhysicalKey) -> CGPoint {

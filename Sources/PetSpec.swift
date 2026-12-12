@@ -266,7 +266,7 @@ enum PetLibraryError: LocalizedError {
     }
 }
 
-/// 可选的猫：内置的 4 只经典猫（不走 PetSpec，画面和以前逐像素一致）+ 内置新猫 + 外部自定义 JSON 猫。
+/// 可选的猫：内置的 4 只经典猫（保留原选项，独立加载外观）+ 内置新猫 + 外部自定义 JSON 猫。
 final class PetLibrary {
     static let shared = PetLibrary()
 
@@ -283,11 +283,17 @@ final class PetLibrary {
         dataDirectoryURL.appendingPathComponent("pets", isDirectory: true)
     }
 
-    /// 保持既有 10 只内置猫在设置页与展示图里的顺序；新增内置猫按 id 排在后面
-    private static let defaultBuiltInOrder = [
-        "orange-tabby", "dragon-li", "tuxedo", "calico", "british-blue",
-        "scottish-fold", "ragdoll", "white", "golden", "devon-rex",
-    ]
+    /// 经典四种保留自选瞳色和原来的设置键，图鉴不重复列出。
+    private var classicSpecs: [CatCoatTheme: PetSpec] = [:]
+
+    func classicSpec(_ coat: CatCoatTheme) -> PetSpec? {
+        classicSpecs[coat]
+    }
+
+    func renderedSpec(for coat: CatCoatTheme) -> PetSpec? {
+        if let active { return active.style.baseCoat == coat ? active : nil }
+        return classicSpecs[coat]
+    }
 
     /// 定位仓库源码里的 Resources/pets 目录（用于 CLI `--target builtin` 或未打包运行）
     static func findRepoBuiltInDirectory(startingAt path: String = FileManager.default.currentDirectoryPath) -> URL? {
@@ -339,7 +345,7 @@ final class PetLibrary {
     var all: [PetSpec] { builtInPets + customPets }
 
     func isBuiltIn(id: String) -> Bool {
-        builtInPets.contains { $0.id == id }
+        builtInPets.contains { $0.id == id } || classicSpecs.values.contains { $0.id == id }
     }
 
     func customFileURL(id: String) -> URL {
@@ -371,14 +377,20 @@ final class PetLibrary {
     }
 
     func reloadBuiltInPets() {
+        classicSpecs.removeAll()
         guard let dir = Self.builtInDirectoryURL else {
             builtInPets = []
             activeCache = nil
             return
         }
         let (loaded, _) = Self.loadSpecs(in: dir)
-        let orderIndex = Dictionary(uniqueKeysWithValues: Self.defaultBuiltInOrder.enumerated().map { ($1, $0) })
-        builtInPets = loaded.sorted { a, b in
+        let orderIndex = Dictionary(uniqueKeysWithValues: CatBreed.allCases.enumerated().map { ($1.rawValue, $0) })
+        let extras = loaded.filter { spec in
+            guard let classic = spec.breedArt?.classic, spec.style.baseCoat == classic else { return true }
+            classicSpecs[classic] = spec
+            return false
+        }
+        builtInPets = extras.sorted { a, b in
             let ia = orderIndex[a.id] ?? Int.max
             let ib = orderIndex[b.id] ?? Int.max
             return ia != ib ? ia < ib : a.id < b.id
@@ -387,7 +399,8 @@ final class PetLibrary {
     }
 
     func reloadCustomPets() {
-        let (loaded, fileMap) = Self.loadSpecs(in: Self.customDirectoryURL, excluding: Set(builtInPets.map(\.id)))
+        let reserved = Set((builtInPets + classicSpecs.values).map(\.id))
+        let (loaded, fileMap) = Self.loadSpecs(in: Self.customDirectoryURL, excluding: reserved)
         customPets = loaded
         customFileURLs = fileMap
         activeCache = nil

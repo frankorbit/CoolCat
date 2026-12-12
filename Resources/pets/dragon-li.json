@@ -1,13 +1,24 @@
 {
-  "accent": "#3E352B",
-  "eye": "#C9D85A",
-  "id": "dragon-li",
-  "main": "#9C8A6E",
-  "name": "狸花猫",
-  "secondary": "#EFE6D6",
-  "shape": {
-    "earSize": 1.1,
-    "headWidth": 0.96
+  "accent" : "#48332A",
+  "eye" : "#9BA444",
+  "id" : "dragon-li",
+  "main" : "#B18B61",
+  "name" : "狸花猫",
+  "secondary" : "#F2D7AD",
+  "shape" : {
+    "bodyWidth" : 1.14,
+    "curlyWhiskers" : false,
+    "earFlare" : 0,
+    "earSize" : 1.1,
+    "earStyle" : "pointed",
+    "eyeScale" : 1.09,
+    "fluffy" : false,
+    "headShape" : "wedge",
+    "headSize" : 0.915,
+    "headWidth" : 1.19,
+    "limbWidth" : 1.19,
+    "tailWidth" : 1.09,
+    "wavyCoat" : false
   },
-  "style": "tabby"
+  "style" : "tabby"
 }

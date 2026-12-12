@@ -1,24 +1,24 @@
 {
-  "accent": "#2A2527",
-  "eye": "#4C6787",
-  "id": "devon-rex",
-  "main": "#2A2527",
-  "name": "德文卷毛",
-  "secondary": "#FBF8F4",
-  "shape": {
-    "bodyWidth": 0.64,
-    "curlyWhiskers": true,
-    "earFlare": 0.62,
-    "earSize": 1.65,
-    "eyeScale": 0.94,
-    "headShape": "wedge",
-    "headSize": 0.84,
-    "headWidth": 1.0,
-    "limbWidth": 0.68,
-    "tailWidth": 0.78,
-    "wavyCoat": true
+  "accent" : "#CB956B",
+  "eye" : "#69BCE4",
+  "id" : "devon-rex",
+  "main" : "#F7DEB7",
+  "name" : "德文卷毛",
+  "secondary" : "#FFF1DB",
+  "shape" : {
+    "bodyWidth" : 0.78,
+    "curlyWhiskers" : true,
+    "earFlare" : 0.62,
+    "earSize" : 1.46,
+    "earStyle" : "pointed",
+    "eyeScale" : 1.12,
+    "fluffy" : false,
+    "headShape" : "wedge",
+    "headSize" : 0.94,
+    "headWidth" : 1.05,
+    "limbWidth" : 0.89,
+    "tailWidth" : 0.84,
+    "wavyCoat" : true
   },
-  "style": "bicolor",
-  "whiteFace": true,
-  "whiteLegs": true
+  "style" : "solid"
 }
