@@ -237,7 +237,7 @@ extension BreedArt {
         return RestingBack(line: line, fill: fill, mask: mask, weight: weight)
     }
 
-    private var flankMask: CGPath {
+    var flankMask: CGPath {
         let leg = guide.legs
         let tail = guide.tail
         let mask = CGMutablePath()

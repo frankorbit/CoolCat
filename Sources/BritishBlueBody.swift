@@ -85,7 +85,7 @@ extension CatRig {
             .rotated(by: tilt)
             .scaledBy(x: 0.95 * build * (1 + (1 - squash) * 0.45), y: (1.16 - shortDrop / 90) * squash)
         if let art {
-            art.seated.typing(in: ctx, feet: base, center: center, rig: self)
+            art.seated.typing(in: ctx, feet: base, center: center, tilt: physics?.headTilt.value ?? 0, rig: self)
         } else {
             drawVectorBody(in: ctx, transform: transform, center: center, sway: sway)
         }
@@ -100,13 +100,18 @@ extension CatRig {
     }
 
     /// 漫游坐下时收回前爪，尾巴绕在身后侧。脚底仍对齐漫游落点。
-    func drawRestingBody(in ctx: CGContext, feet: CGPoint, center: CGPoint, time: CGFloat) {
+    func drawRestingBody(in ctx: CGContext, feet: CGPoint, center: CGPoint, time: CGFloat, tilt: CGFloat) {
         let unit = CatRenderer.walkerArtScale
         ctx.saveGState()
         ctx.translateBy(x: feet.x, y: feet.y)
         if let art {
             ctx.scaleBy(x: 1 / unit, y: 1 / unit)
-            art.seated.body(in: ctx, feet: .zero, center: CGPoint(x: 0, y: (center.y - feet.y) * unit))
+            art.seated.body(
+                in: ctx,
+                feet: .zero,
+                center: CGPoint(x: (center.x - feet.x) * unit, y: (center.y - feet.y) * unit),
+                tilt: tilt
+            )
             ctx.restoreGState()
             return
         }

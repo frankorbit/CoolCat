@@ -1,10 +1,11 @@
 import AppKit
 
-/// 正面原画使用独立的眼位和下颌线，动作仍由头部和躯干各自的锚点驱动。
+/// 坐姿原画在颈部共用一条接合线，头部刚性转动，肩部随动，脚底保持水平。
 struct BreedSeat {
     private let texture: CGImage
     let bounds: CGRect
-    private let jaw: CGPath
+    let collar: CGRect
+    private let joinY: CGFloat
     let eyes: CGPoint
     let span: CGFloat
     let lids: [NSColor]
@@ -26,24 +27,31 @@ struct BreedSeat {
         lids = [axis - offset, axis + offset].map {
             pixels.colorAt(x: Int($0 - box.minX), y: row)?.usingColorSpace(.sRGB) ?? .gray
         }
-        let width = values[7]
-        let cheek = values[8]
-        let chin = values[9]
-        let deep = chin - cheek > 35
-        let line = CGMutablePath()
-        line.begin(box.minX, box.minY)
-        line.edge(box.minX, cheek)
-        line.edge(axis - width, cheek)
-        line.addCurve(to: CGPoint(x: axis, y: chin),
-                      control1: CGPoint(x: axis - width * 0.83, y: chin - 7),
-                      control2: CGPoint(x: axis - width * 0.44, y: chin - (deep ? 19 : 0)))
-        line.addCurve(to: CGPoint(x: axis + width, y: cheek),
-                      control1: CGPoint(x: axis + width * 0.44, y: chin - (deep ? 19 : 0)),
-                      control2: CGPoint(x: axis + width * 0.83, y: chin - 7))
-        line.edge(box.maxX, cheek)
-        line.edge(box.maxX, box.minY)
-        line.closeSubpath()
-        jaw = line
+        // 长毛猫的下颌控制点延伸到胸前毛尖，颈饰应落在脸颊下方。
+        let neckY = values[9] - values[8] > 35 ? values[8] + 5 : values[9] + 2
+        joinY = neckY + 4
+        guard neckY > eyes.y, joinY < box.maxY,
+              let width = Self.neckRange(pixels, axis: Int(axis - box.minX), row: Int(neckY - box.minY))
+        else { return nil }
+        collar = CGRect(x: (CGFloat(width.lowerBound) + box.minX - axis) * unit,
+                        y: (neckY - eyes.y) * unit, width: CGFloat(width.count) * unit, height: 0)
+    }
+
+    /// 从胸口向外找连续毛缘，避开旁边翘起的尾巴和零散胡须。只在载入原画时测量。
+    private static func neckRange(_ image: NSBitmapImageRep, axis: Int, row: Int) -> Range<Int>? {
+        guard (0 ..< image.pixelsHigh).contains(row) else { return nil }
+        func edge(_ step: Int) -> Int {
+            var column = axis
+            while (0 ..< image.pixelsWide).contains(column) {
+                guard (image.colorAt(x: column, y: row)?.alphaComponent ?? 0) > 0.5 else { break }
+                column += step
+            }
+            return column
+        }
+        let start = edge(-1) + 1
+        let end = edge(1)
+        guard start < end else { return nil }
+        return start ..< end
     }
 
     private func draw(in ctx: CGContext) {
@@ -53,21 +61,58 @@ struct BreedSeat {
         ctx.draw(texture, in: CGRect(origin: .zero, size: bounds.size))
     }
 
-    func body(in ctx: CGContext, feet: CGPoint, center: CGPoint) {
+    func body(in ctx: CGContext, feet: CGPoint, center: CGPoint, tilt: CGFloat = 0) {
+        let upper = CGAffineTransform(translationX: center.x, y: center.y)
+            .rotated(by: tilt).scaledBy(x: unit, y: unit).translatedBy(x: -eyes.x, y: -eyes.y)
         ctx.saveGState()
         defer { ctx.restoreGState() }
-        ctx.translateBy(x: feet.x, y: feet.y)
-        ctx.scaleBy(x: unit, y: (feet.y - center.y) / (bounds.maxY - eyes.y))
-        ctx.translateBy(x: -eyes.x, y: -bounds.maxY)
-        ctx.addRect(bounds)
-        var overlap = CGAffineTransform(translationX: 0, y: -6)
-        ctx.addPath(jaw.copy(using: &overlap) ?? jaw)
-        ctx.clip(using: .evenOdd)
+        let anchor = CGPoint(x: eyes.x, y: bounds.maxY).applying(upper)
+        if tilt == 0, abs(anchor.x - feet.x) < 0.001, abs(anchor.y - feet.y) < 0.001 {
+            ctx.concatenate(upper)
+            draw(in: ctx)
+            return
+        }
+        // 内部拼接边使用相同顶点和整像素覆盖，避免两个半透明边叠在一起透出桌面。
+        ctx.setShouldAntialias(false)
+        ctx.saveGState()
+        ctx.concatenate(upper)
+        ctx.clip(to: CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: joinY - bounds.minY))
+        draw(in: ctx)
+        ctx.restoreGState()
+
+        let height = bounds.maxY - joinY
+        let step = bounds.width / 4
+        for index in 0 ..< 4 {
+            let column = bounds.minX + CGFloat(index) * step
+            let left = CGPoint(x: column, y: joinY).applying(upper)
+            let right = CGPoint(x: column + step, y: joinY).applying(upper)
+            let base = CGPoint(x: feet.x + (column - eyes.x) * unit, y: feet.y)
+            let end = CGPoint(x: base.x + step * unit, y: feet.y)
+            let tile = CGRect(x: column, y: joinY, width: step, height: height)
+            triangle(in: ctx, origin: left, across: right, down: base, source: tile)
+            triangle(in: ctx, origin: end, across: base, down: right,
+                     source: CGRect(x: tile.maxX, y: tile.maxY, width: -step, height: -height))
+        }
+    }
+
+    private func triangle(in ctx: CGContext, origin: CGPoint, across: CGPoint, down: CGPoint, source: CGRect) {
+        // 右下半片从右下角反向采样，必须保留宽高的符号。
+        let width = source.size.width
+        let height = source.size.height
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        ctx.addLines(between: [origin, across, down])
+        ctx.closePath()
+        ctx.clip()
+        ctx.concatenate(CGAffineTransform(a: (across.x - origin.x) / width, b: (across.y - origin.y) / width,
+                                          c: (down.x - origin.x) / height, d: (down.y - origin.y) / height,
+                                          tx: origin.x, ty: origin.y))
+        ctx.translateBy(x: -source.origin.x, y: -source.origin.y)
         draw(in: ctx)
     }
 
     /// 原画里收好的两只前爪必须从键盘场景移除，否则伸手时会多出脚趾。
-    func typing(in ctx: CGContext, feet: CGPoint, center: CGPoint, rig: CatRig) {
+    func typing(in ctx: CGContext, feet: CGPoint, center: CGPoint, tilt: CGFloat, rig: CatRig) {
         let shoulder = 36 * rig.build
         let toe = 28 * rig.limb
         let top = feet.y - 70 + rig.shortDrop
@@ -77,11 +122,13 @@ struct BreedSeat {
         panel.arcTo(feet.x, top - 9, feet.x + shoulder, top + 6)
         panel.arcTo(feet.x + shoulder + 3, top + 35, feet.x + toe, feet.y + 2)
         panel.closeSubpath()
-        body(in: ctx, feet: feet, center: center)
+        body(in: ctx, feet: feet, center: center, tilt: tilt)
         ctx.saveGState()
         ctx.addPath(panel)
         ctx.clip()
-        let tint = rig.breed.bib || rig.breed == .silverTabby ? rig.light : rig.fur
+        // 奶牛猫胸前的白色毛尖止于前腿上方，保留原画的白斑轮廓。
+        let pale = (rig.breed.bib && rig.breed != .tuxedo) || rig.breed == .silverTabby
+        let tint = pale ? rig.light : rig.fur
         let colors = [tint.withAlphaComponent(0).cgColor, tint.cgColor, rig.shade.cgColor]
         let space = CGColorSpaceCreateDeviceRGB()
         if let ramp = CGGradient(colorsSpace: space, colors: colors as CFArray, locations: [0, 0.37, 1]) {
@@ -96,12 +143,8 @@ struct BreedSeat {
         ctx.saveGState()
         defer { ctx.restoreGState() }
         ctx.scaleBy(x: unit, y: unit)
-        ctx.translateBy(x: -eyes.x + 3 * face.yaw, y: -eyes.y + 2 * face.pitch)
-        ctx.addPath(jaw)
-        ctx.clip()
-        ctx.saveGState()
-        draw(in: ctx)
-        ctx.restoreGState()
+        // 头和身体已经一体绘制，此处只叠加表情。
+        ctx.translateBy(x: -eyes.x, y: -eyes.y)
         for (index, side) in [CGFloat(-1), 1].enumerated() {
             ctx.saveGState()
             ctx.translateBy(x: eyes.x + span * side, y: eyes.y)

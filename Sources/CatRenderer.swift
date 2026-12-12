@@ -387,8 +387,14 @@ enum CatRenderer {
         )
 
         // 5b. 亲密度装扮：项圈 / 围巾（贴合实际脖子轮廓，压在前爪下）
-        let collar = CGPoint(x: headCenter.x, y: headCenter.y + (blue == nil ? 0 : 8))
-        drawNeckAccessory(in: ctx, center: collar, neck: neck, physics: physics)
+        if let ruff = blue?.ruffCollar {
+            ruff.draw(in: ctx, center: headCenter, tilt: physics.headTilt.value,
+                      accessory: settings.accessory, swing: bellSwing(physics))
+        } else {
+            let fit = blue?.art?.seated.collar
+            let collar = CGPoint(x: headCenter.x, y: headCenter.y + (blue != nil && fit == nil ? 8 : 0))
+            drawNeckAccessory(in: ctx, center: collar, neck: neck, physics: physics, fit: fit)
+        }
 
         drawDevices(in: ctx, physics: physics, blue: blue, behindBody: false)
 

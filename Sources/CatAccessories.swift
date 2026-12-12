@@ -6,15 +6,23 @@ extension CatRenderer {
     // MARK: - Neck: Bell Collar & Scarf
 
     /// 脖子上的项圈或围巾：按实际脖子左右轮廓贴合，自然环绕在脖子外侧
-    static func drawNeckAccessory(in ctx: CGContext, center: CGPoint, neck: NeckSilhouette, physics: CatPhysics) {
+    static func drawNeckAccessory(
+        in ctx: CGContext,
+        center: CGPoint,
+        neck: NeckSilhouette,
+        physics: CatPhysics,
+        fit: CGRect? = nil
+    ) {
         let accessory = CatSettings.shared.accessory
         guard accessory == .bell || accessory == .scarf else { return }
         let isScarf = accessory == .scarf
-        let neckTilt = physics.headTilt.value * 0.5
+        let size = fit.map { min(1.17, max(0.68, $0.width / 68)) } ?? headSize
+        let neckTilt = physics.headTilt.value * (fit == nil ? 0.5 : 1)
         let cN = cos(neckTilt), sN = sin(neckTilt)
         let yawShift = physics.headYaw.value * 4
         let thickness: CGFloat = isScarf ? 11 : 5.2
-        let edgeY: CGFloat = neck.isWedge ? (isScarf ? 32.0 : 31.5) : (isScarf ? 25.5 : 23.5)
+        let legacy: CGFloat = neck.isWedge ? (isScarf ? 32.0 : 31.5) : (isScarf ? 25.5 : 23.5)
+        let edgeY = fit.map { $0.minY / size } ?? legacy
 
         func sampleNeckX(_ curve: (CGPoint, CGPoint, CGPoint, CGPoint)) -> CGFloat {
             let (p0, p1, p2, p3) = curve
@@ -46,8 +54,8 @@ extension CatRenderer {
             return bestX
         }
 
-        let leftX = sampleNeckX(neck.leftCurve)
-        let rightX = sampleNeckX(neck.rightCurve)
+        let leftX = fit.map { $0.minX / size } ?? sampleNeckX(neck.leftCurve)
+        let rightX = fit.map { $0.maxX / size } ?? sampleNeckX(neck.rightCurve)
         let midX = (leftX + rightX) * 0.5
         let halfW = max(14, (rightX - leftX) * 0.5)
         let dip = max(6.0, halfW * (isScarf ? 0.18 : 0.23))
@@ -72,7 +80,7 @@ extension CatRenderer {
         ctx.saveGState()
         ctx.translateBy(x: center.x, y: center.y)
         ctx.rotate(by: neckTilt)
-        ctx.scaleBy(x: headSize, y: headSize)
+        ctx.scaleBy(x: size, y: size)
 
         if isScarf {
             drawScarf(in: ctx, band: band, top: top, bottom: bottom, midX: midX, halfW: spanHalfW,
@@ -110,15 +118,19 @@ extension CatRenderer {
             ctx.addPath(band)
             ctx.strokePath()
 
-            drawBell(in: ctx, hang: CGPoint(x: midX + yawShift, y: edgeY + dip + thickness * 0.5), physics: physics)
+            drawBell(in: ctx, hang: CGPoint(x: midX + yawShift, y: edgeY + dip + thickness * 0.5),
+                     swing: bellSwing(physics))
         }
         ctx.restoreGState()
     }
 
-    private static func drawBell(in ctx: CGContext, hang: CGPoint, physics: CatPhysics) {
+    static func bellSwing(_ physics: CatPhysics) -> CGFloat {
         // 铃铛：挂在正前方，跟着身体晃（跳舞、打字时叮当晃）
-        let swing = sin(physics.time * 5.5) * 0.12 * physics.musicVibe
+        sin(physics.time * 5.5) * 0.12 * physics.musicVibe
             - physics.bodyShiftX.velocity * 0.004 + physics.headTilt.value * -0.4
+    }
+
+    static func drawBell(in ctx: CGContext, hang: CGPoint, swing: CGFloat) {
         ctx.saveGState()
         ctx.translateBy(x: hang.x, y: hang.y)
         ctx.rotate(by: max(-0.5, min(0.5, swing)))

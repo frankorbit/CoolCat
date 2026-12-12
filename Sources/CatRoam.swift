@@ -933,6 +933,8 @@ struct RoamDirector {
                 if j.toWall {
                     // 抓住了窗框侧边：接着往上爬；半路上要回家了就直接松爪掉下来
                     if let climb = wallJumpClimb, !returning {
+                        pos = CGPoint(x: climb.wall.x, y: climb.y)
+                        facing = climb.wall.windowOnRight ? 1 : -1
                         activity = .climb(climb)
                     } else {
                         surfaceID = nil
@@ -964,8 +966,8 @@ struct RoamDirector {
             climb.wall = wall
             let step = Self.climbSpeed * k * dt
             climb.y += step
-            // 一个攀爬周期约爬 48 点：每秒倒腾三四下，不像在原地刨
-            gaitPhase += step / (48 * k) * .pi * 2
+            // 步相与爪子支撑期共用同一个行程，缩放后落爪位置仍固定在窗边。
+            gaitPhase += step / (Self.climbStride * k) * .pi * 2
             facing = wall.windowOnRight ? 1 : -1
             pos = CGPoint(x: wall.x, y: min(climb.y, wall.top))
             if climb.y >= wall.top {
@@ -1434,9 +1436,10 @@ struct RoamDirector {
     }
 
     /// 爬的速度（画布点/秒，乘 scale）
-    static let climbSpeed: CGFloat = 170
+    static let climbSpeed: CGFloat = 128
+    static let climbStride: CGFloat = 64
 
-    /// 正在爬：窗口在小猫的右边（true）还是左边；不在爬时 nil（画的时候把小猫转 90 度）
+    /// 正在爬：窗口在小猫的右边（true）还是左边；不在爬时 nil
     var climbWallOnRight: Bool? {
         if case .climb(let c) = activity { return c.wall.windowOnRight }
         return nil
@@ -1454,7 +1457,7 @@ struct RoamDirector {
 
     /// 先走到窗框旁边（窗口外侧）
     private mutating func startClimb(_ wall: RoamWall, from here: RoamSurface, k: CGFloat, run: Bool = false) {
-        let standX = wall.x + (wall.windowOnRight ? -16 : 16) * k
+        let standX = wall.x + (wall.windowOnRight ? -44 : 44) * k
         let climb = Climb(wall: wall, y: max(wall.minY, here.y))
         if abs(standX - pos.x) > 1 {
             activity = .walk(toX: standX, run: run)
@@ -1469,14 +1472,18 @@ struct RoamDirector {
     private mutating func beginClimb(_ climb: Climb, world: RoamWorld) {
         let k = world.scale
         facing = climb.wall.windowOnRight ? 1 : -1
+        // 站立锚点在脚底，攀爬锚点在胸腹之间，换姿时让后爪留在地面以上。
+        var grip = climb
+        grip.y = min(climb.wall.top, climb.y + 82 * k)
         if climb.y > pos.y + 8 * k {
-            var jump = makeJump(from: pos, to: CGPoint(x: climb.wall.x, y: climb.y), surface: nil, k: k)
+            let landing = CGPoint(x: climb.wall.x - facing * 40 * k, y: climb.y)
+            var jump = makeJump(from: pos, to: landing, surface: nil, k: k)
             jump.toWall = true
-            wallJumpClimb = climb
+            wallJumpClimb = grip
             activity = .crouch(duration: 0.28, then: jump)
         } else {
-            pos.x = climb.wall.x
-            activity = .climb(climb)
+            pos = CGPoint(x: grip.wall.x, y: grip.y)
+            activity = .climb(grip)
         }
     }
 

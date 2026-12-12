@@ -136,7 +136,7 @@ extension CatRenderer {
 
     // MARK: Draw
 
-    /// 爬窗框时的画布锚点（窗框上爪子贴着的那一点）：小猫转 90 度后横着占画布，锚点挪到靠窗框的那一侧
+    /// 爬窗框时的画布锚点（窗框上爪子贴着的那一点）
     static func climbAnchor(wallOnRight: Bool) -> CGPoint {
         CGPoint(x: wallOnRight ? 182 : 8, y: 92)
     }
@@ -147,22 +147,7 @@ extension CatRenderer {
         refreshWalkerPet(coat: coat)
         let pal = walkerPalette(coat: coat, eyeTheme: look.eye)
         if pose.pose == .climb {
-            // 爬窗框：把走路的侧身小猫转 90 度，头朝上、爪子贴着窗框（facing > 0 = 窗框在右边）
-            let wallRight = pose.facing > 0
-            let anchor = climbAnchor(wallOnRight: wallRight)
-            ctx.saveGState()
-            ctx.translateBy(x: anchor.x, y: anchor.y)
-            if wallRight {
-                ctx.rotate(by: -.pi / 2)
-            } else {
-                ctx.rotate(by: .pi / 2)
-                ctx.scaleBy(x: -1, y: 1)
-            }
-            ctx.translateBy(x: -walkerFeet.x, y: -walkerFeet.y)
-            var climbing = pose
-            climbing.facing = 1
-            drawMovingWalker(in: ctx, pose: climbing, pal: pal)
-            ctx.restoreGState()
+            drawClimb(in: ctx, pose: pose, palette: pal)
             return
         }
         if pose.pose == .peek, let edge = pose.peekEdge {
@@ -404,9 +389,7 @@ extension CatRenderer {
             tilt = 0.09
             earPin = 0.24
         case .climb:
-            lift = 28.0 + sin(p * 2) * 1.1
-            scaleX = 1.08
-            scaleY = 0.94
+            return // 由 drawClimb 独立处理
         case .pawShake:
             tilt = -0.04 * sin(.pi * pose.shake)
         case .bodyShake:
@@ -432,7 +415,7 @@ extension CatRenderer {
         let shadowWidth = stride ? 148 * CatRig.Gait.breadth(for: pTurn) : (42 + 22 * pTurn) * widthK * scaleX
         drawMovingShadow(in: ctx, pose: pose, profile: pTurn, width: shadowWidth, airLift: airLift)
         drawRunEffects(in: ctx, feet: feet, centerY: ground - lift, u: u, runBlend: rBlend,
-                       skidding: pose.skidding, landProgress: lProg, isClimb: pose.pose == .climb)
+                       skidding: pose.skidding, landProgress: lProg)
         if let blue, stride {
             let scale = CatRig.Gait.scale
             let jump = CatRig.Jump(pose: pose)
@@ -570,14 +553,6 @@ extension CatRenderer {
             case .land where pose.skidding:
                 let dx: CGFloat = front ? (near ? 15 : 11) : (near ? 7 : 4)
                 return (CGPoint(x: joint.x + dx, y: groundY), front ? 0 : 0.2)
-            case .climb:
-                let c = sin(p + offset)
-                if front {
-                    let reach = 0.5 + 0.5 * c
-                    let lift = max(0, cos(p + offset)) * 5
-                    return (CGPoint(x: joint.x + 10 + reach * 28, y: groundY - lift), 0)
-                }
-                return (CGPoint(x: joint.x - 2 + c * 9, y: groundY), 0.8)
             case .stalk:
                 let phaseOff: CGFloat = front ? (near ? 0 : .pi) : (near ? 1.5 * .pi : 0.5 * .pi)
                 return walkStep(joint, phaseOffset: phaseOff, front: front, strideAmp: 5.5, liftH: 3.0)
@@ -661,7 +636,7 @@ extension CatRenderer {
         let sway = hunting ? sin(t * 18) * 6.5
             : sin(t * 3.0 + p * 0.45) * 5.5 + sin(t * 34 - 1.2) * 8.5 * shakeEnv
         let tailRoot = CGPoint(x: (-halfLen * 0.90 + wiggleX) * pTurn, y: -bodyH * 0.28 - wiggleUp)
-        let tailUp: CGFloat = pose.pose == .air ? 0.45 : (hunting ? 0.25 : (pose.pose == .climb ? 0.1 : 1))
+        let tailUp: CGFloat = pose.pose == .air ? 0.45 : (hunting ? 0.25 : 1)
         let w1 = sin(p - 0.5) * 6.0
         let w2 = sin(p - 1.6) * 8.0
         let standTip = CGPoint(x: (-halfLen - 17) * pTurn + sway * (0.18 + 0.17 * pTurn),
@@ -781,7 +756,7 @@ extension CatRenderer {
         // 头：Q 版 3/4 大头，转身时头领着身子先转过正面
         let nod = (pose.pose == .walk ? -sin(p * 2) * 1.1 * mBlend : 0) + rBlend * (-sin(2 * .pi * u) * 1.8)
         let baseHeadCenter: CGPoint
-        if hunting || pose.pose == .climb {
+        if hunting {
             baseHeadCenter = CGPoint(x: halfLen * 0.72 + 12, y: -bodyH - 8)
         } else {
             let baseHead = CGPoint(x: halfLen * 0.68 + 8, y: -bodyH - 16 + nod)
@@ -808,8 +783,7 @@ extension CatRenderer {
         drawWalkerNeckAccessory(in: ctx, back: neckBack, front: neckFront, control: neckControl,
                                 bellT: 0.50 + 0.34 * pTurn, tailT: 0.50 - 0.28 * pTurn,
                                 tailEnd: scarfTailEnd, tailControl: scarfTailControl,
-                                pose: pose, rBlend: rBlend, mBlend: mBlend,
-                                bellAngleBias: pose.pose == .climb ? 0.55 : 0)
+                                pose: pose, rBlend: rBlend, mBlend: mBlend)
         let bodyCTM = ctx.ctm
         let isStanding = pose.pose == .stand
         let danceBob = isStanding ? (pose.musicBeat.map { abs(sin($0)) * 2.2 } ?? 0) : 0
@@ -838,8 +812,7 @@ extension CatRenderer {
 
     /// 奔跑烟尘、速度微风线与急刹滑行小烟团
     private static func drawRunEffects(in ctx: CGContext, feet: CGPoint, centerY: CGFloat, u: CGFloat,
-                                       runBlend: CGFloat, skidding: Bool, landProgress: CGFloat, isClimb: Bool) {
-        guard !isClimb else { return }
+                                       runBlend: CGFloat, skidding: Bool, landProgress: CGFloat) {
         ctx.saveGState()
         if runBlend > 0.35 {
             let alpha = min(1, (runBlend - 0.35) / 0.65)
@@ -1815,14 +1788,37 @@ extension CatRenderer {
         let head = CGPoint(x: feet.x + 2, y: headY)
         let fuse: [CGPath]
         if let blue {
-            blue.drawRestingBody(in: ctx, feet: feet, center: head, time: pose.time)
+            let angle = tilt + pose.gaze.tilt + (pose.feedAge == nil ? 0 : 0.22)
+            blue.drawRestingBody(in: ctx, feet: feet, center: head, time: pose.time, tilt: angle)
             fuse = []
-            let back = CGPoint(x: feet.x - 32, y: headY + 25)
-            drawWalkerNeckAccessory(in: ctx, back: back, front: CGPoint(x: feet.x + 32, y: back.y),
-                                    control: CGPoint(x: feet.x, y: headY + 48), bellT: 0.61,
-                                    tailEnd: CGPoint(x: feet.x - 24, y: headY + 51),
-                                    tailControl: CGPoint(x: feet.x - 22, y: headY + 39),
-                                    pose: pose, rBlend: 0, mBlend: 0)
+            if let ruff = blue.ruffCollar {
+                ctx.saveGState()
+                ctx.translateBy(x: head.x, y: head.y)
+                ctx.scaleBy(x: 1 / walkerArtScale, y: 1 / walkerArtScale)
+                ruff.draw(in: ctx, center: .zero, tilt: angle, accessory: walkerLook.accessory, swing: -angle)
+                ctx.restoreGState()
+            } else if let fit = blue.art?.seated.collar {
+                ctx.saveGState()
+                ctx.translateBy(x: head.x, y: head.y)
+                ctx.rotate(by: angle)
+                let width = fit.width / walkerArtScale
+                let half = width / 2
+                let neckY = fit.minY / walkerArtScale
+                ctx.translateBy(x: fit.midX / walkerArtScale, y: neckY)
+                drawWalkerNeckAccessory(in: ctx, back: CGPoint(x: -half, y: 0), front: CGPoint(x: half, y: 0),
+                                        control: CGPoint(x: 0, y: width * 0.24), bellT: 0.5,
+                                        tailEnd: CGPoint(x: -half * 0.64, y: 26),
+                                        tailControl: CGPoint(x: -half * 0.55, y: 14),
+                                        pose: pose, rBlend: 0, mBlend: 0)
+                ctx.restoreGState()
+            } else {
+                let back = CGPoint(x: feet.x - 32, y: headY + 25)
+                drawWalkerNeckAccessory(in: ctx, back: back, front: CGPoint(x: feet.x + 32, y: back.y),
+                                        control: CGPoint(x: feet.x, y: headY + 48), bellT: 0.61,
+                                        tailEnd: CGPoint(x: feet.x - 24, y: headY + 51),
+                                        tailControl: CGPoint(x: feet.x - 22, y: headY + 39),
+                                        pose: pose, rBlend: 0, mBlend: 0)
+            }
         } else {
             fuse = [drawSittingBody(in: ctx, pose: pose, pal: pal, breathe: breathe, wk: wk)]
             let headR = walkerHeadRadius()
