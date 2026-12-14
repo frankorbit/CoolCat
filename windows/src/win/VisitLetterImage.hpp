@@ -408,8 +408,11 @@ struct VisitLetterImage {
     /// 公共层 DrawCanvasImage 的实现：整张图拉伸画进 rect（用户坐标、y 向下），用画布当前的 CTM、裁剪，乘上画布的全局透明度。
     /// 只在 ImageRenderScope 里有效（VisitLayeredSurface::render、NotebookWindow 都挂好了）
     static void drawImage(Canvas& ctx, const CanvasImage& image, Rect rect) {
+        drawBitmap(ctx, bitmap(image), rect);
+    }
+
+    static void drawBitmap(Canvas& ctx, Gdiplus::Bitmap* source, Rect rect, Rect src = {}) {
         Gdiplus::Graphics* graphics = visit_win::currentImageGraphics();
-        Gdiplus::Bitmap* source = bitmap(image);
         if (!graphics || !source || !(rect.width > 0) || !(rect.height > 0)) return;
         const float alpha = std::min(1.0f, std::max(0.0f, visit_win::CanvasAlphaPeek::of(ctx)));
         if (alpha <= 0.001f) return;
@@ -434,9 +437,9 @@ struct VisitLetterImage {
                                             {0, 0, 0, 0, 1}}};
             attributes.SetColorMatrix(&matrix);
         }
-        graphics->DrawImage(source, Gdiplus::RectF(rect.x, rect.y, rect.width, rect.height), 0, 0,
-                            static_cast<Gdiplus::REAL>(source->GetWidth()),
-                            static_cast<Gdiplus::REAL>(source->GetHeight()), Gdiplus::UnitPixel, &attributes);
+        if (src.width <= 0) src = {0, 0, static_cast<float>(source->GetWidth()), static_cast<float>(source->GetHeight())};
+        graphics->DrawImage(source, Gdiplus::RectF(rect.x, rect.y, rect.width, rect.height),
+                            src.x, src.y, src.width, src.height, Gdiplus::UnitPixel, &attributes);
         graphics->SetInterpolationMode(oldInterpolation);
         graphics->SetPixelOffsetMode(oldOffset);
         graphics->SetTransform(&saved);

@@ -671,7 +671,7 @@ enum ShowcaseArt {
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
         let para = NSMutableParagraphStyle()
         para.lineSpacing = 2
-        let str = NSAttributedString(string: string, attributes: [
+        let str = PaperArt.attributed(string: string, attributes: [
             .font: NSFont.systemFont(ofSize: size, weight: weight), .foregroundColor: color, .paragraphStyle: para
         ])
         if let maxWidth {

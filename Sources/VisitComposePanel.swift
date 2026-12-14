@@ -193,7 +193,7 @@ private struct VisitComposeView: View {
                 Spacer()
                 Button("取消", action: onCancel)
                     .keyboardShortcut(.cancelAction)
-                Button(primaryTitle, action: submitIfAllowed)
+                Button(action: submitIfAllowed) { PaperArt.label(primaryTitle) }
                     .disabled(primaryDisabled)
                     .keyboardShortcut(.defaultAction)
             }
@@ -212,7 +212,7 @@ private struct VisitComposeView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text("让「\(CatProfile.mine.displayName)」给「\(peerName)」带话")
                     .font(.system(size: 13.5, weight: .semibold))
-                Text(styleDescription)
+                PaperArt.label(styleDescription)
                     .font(.system(size: 11.5))
                     .foregroundColor(selectedStyle == .urgent ? Color(red: 0.85, green: 0.22, blue: 0.19) : .secondary)
             }
@@ -254,7 +254,7 @@ private struct VisitComposeView: View {
                     let active = selectedStyle == style
                     let tint = style == .urgent ? Color(red: 0.85, green: 0.22, blue: 0.19) : Color.accentColor
                     Button(action: { selectedStyle = style }) {
-                        Text(style.title)
+                        PaperArt.label(style.title)
                             .font(.system(size: 11.5, weight: active ? .semibold : .regular))
                             .lineLimit(1)
                             .padding(.horizontal, 10)
@@ -293,7 +293,7 @@ private struct VisitComposeView: View {
                 Spacer()
                 if !presets.isEmpty {
                     Button(action: pickRandomPreset) {
-                        Text("🎲 随机一句")
+                        PaperArt.label("🎲 随机一句")
                             .font(.system(size: 11.5))
                     }
                     .buttonStyle(PlainButtonStyle())

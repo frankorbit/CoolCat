@@ -109,7 +109,16 @@ extension CatRenderer {
     }
 
     private static func drawLetter(in ctx: CGContext, rect: CGRect, outline: CGColor) {
-        // 米白信封：两道折痕，正中一颗红心封口
+        if let image = PaperArt.asset("closed")?.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            ctx.saveGState()
+            ctx.translateBy(x: rect.minX, y: rect.maxY)
+            ctx.scaleBy(x: 1, y: -1)
+            ctx.interpolationQuality = .high
+            ctx.draw(image, in: CGRect(origin: .zero, size: rect.size))
+            ctx.restoreGState()
+            return
+        }
+        // 未打包资源时使用原来的矢量图。
         let body = CGPath(roundedRect: rect, cornerWidth: 1.2, cornerHeight: 1.2, transform: nil)
         ctx.setFillColor(rgb(0xFFF8EC).cgColor)
         ctx.addPath(body); ctx.fillPath()

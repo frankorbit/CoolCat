@@ -9,6 +9,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include <utility>
 #include <algorithm>
 #include <unistd.h>
 #include "KeyMap.hpp"
@@ -671,6 +672,42 @@ static GdkPixbuf* createCatTrayPixbuf() {
     return pb;
 }
 
+// Use the packaged artwork for our own menu markers. Keep the item and its signals intact.
+static void decoratePaperMenu(GtkWidget* menu) {
+    const std::pair<const char*, const char*> icons[] = {
+        {"🟢 ", "1f7e2"}, {"⚠️ ", "26a0"}, {" 🐾", "1f43e"},
+        {" 🐱", "1f431"}, {"🆕 ", "1f195"}, {"⏳ ", "23f3"}
+    };
+    GList* items = gtk_container_get_children(GTK_CONTAINER(menu));
+    for (GList* node = items; node; node = node->next) {
+        auto* item = GTK_WIDGET(node->data);
+        auto* label = gtk_bin_get_child(GTK_BIN(item));
+        if (!GTK_IS_LABEL(label)) continue;
+        std::string text = gtk_label_get_text(GTK_LABEL(label));
+        for (const auto& entry : icons) {
+            const std::string glyph(entry.first);
+            const auto pos = text.find(glyph);
+            if (pos == std::string::npos) continue;
+            const std::string path = std::string("/coolcat/paper/") + entry.second + ".png";
+            GdkPixbuf* icon = gdk_pixbuf_new_from_resource_at_scale(path.c_str(), 18, 18, TRUE, nullptr);
+            if (!icon) break;
+            text.erase(pos, glyph.size());
+            auto* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+            auto* pic = gtk_image_new_from_pixbuf(icon);
+            g_object_unref(icon);
+            g_object_ref(label);
+            gtk_container_remove(GTK_CONTAINER(item), label);
+            gtk_label_set_text(GTK_LABEL(label), text.c_str());
+            gtk_box_pack_start(GTK_BOX(box), pic, FALSE, FALSE, 0);
+            gtk_box_pack_start(GTK_BOX(box), label, FALSE, FALSE, 0);
+            g_object_unref(label);
+            gtk_container_add(GTK_CONTAINER(item), box);
+            break;
+        }
+    }
+    g_list_free(items);
+}
+
 static void showPopupMenu(LinuxApp& app, GdkEventButton* evt) {
     GtkWidget* menu = gtk_menu_new();
 
@@ -875,6 +912,7 @@ static void showPopupMenu(LinuxApp& app, GdkEventButton* evt) {
         gtk_main_quit();
     }));
 
+    decoratePaperMenu(menu);
     gtk_widget_show_all(menu);
     if (evt) {
         gtk_menu_popup_at_pointer(GTK_MENU(menu), (GdkEvent*)evt);

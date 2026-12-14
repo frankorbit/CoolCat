@@ -26,6 +26,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "PaperIcons.hpp"
 #include "../core/FightArt.hpp"
 #include "../core/FightBrawlArt.hpp"
 #include "../core/FightBrawlFX.hpp"
@@ -298,6 +299,8 @@ struct WinVisitPlatform {
         builder.append(menu, items);
         const POINT at = visit_win::toWindowsPoint(screenPoint);
         SetForegroundWindow(owner);
+        paper::MenuImages icons;
+        icons.attach(menu);
         const UINT cmd = static_cast<UINT>(TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, 0, owner,
                                                           nullptr));
         PostMessageW(owner, WM_NULL, 0, 0);

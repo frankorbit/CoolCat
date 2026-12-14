@@ -7,8 +7,12 @@ OUT="$ROOT/coolcat"
 echo "==> Building CoolCat for Linux (C++17 / GTK3 + Cairo + XInput2 + evdev)..."
 # Release builds run inside Debian 10 (glibc 2.28 / GCC 8, see .github/workflows/build.yml) so the
 # binary also starts on 统信 UOS 20 and 银河麒麟 V10, whose glibc is older than Ubuntu 22.04's.
+PAPER_DIR="$(mktemp -d)"
+trap 'rm -f "$PAPER_DIR/paper.c" "$PAPER_DIR/paper.o"; rmdir "$PAPER_DIR"' EXIT
+glib-compile-resources "$ROOT/paper.gresource.xml" --sourcedir="$ROOT/../Resources/PaperKit" --generate-source --target="$PAPER_DIR/paper.c"
+cc -c "$PAPER_DIR/paper.c" -o "$PAPER_DIR/paper.o" $(pkg-config --cflags gio-2.0)
 g++ -std=c++17 -O2 -Wall -Wextra \
-    "$ROOT/src/main.cpp" \
+    "$ROOT/src/main.cpp" "$PAPER_DIR/paper.o" \
     -o "$OUT" \
     $(pkg-config --cflags --libs gtk+-3.0 cairo x11 xi) \
     -lpthread

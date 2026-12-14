@@ -21,6 +21,7 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
+#include "PaperIcons.hpp"
 
 namespace coolcat {
 namespace settingsui {
@@ -206,7 +207,7 @@ inline void drawText(HDC dc, HFONT font, const std::wstring& text, RECT r, COLOR
     HGDIOBJ old = SelectObject(dc, font);
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, color);
-    DrawTextW(dc, text.c_str(), static_cast<int>(text.size()), &r, format | DT_NOPREFIX);
+    paper::drawLabel(dc, text, r, format);
     SelectObject(dc, old);
 }
 

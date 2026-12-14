@@ -1,0 +1,10 @@
+<gresources>
+  <gresource prefix="/coolcat/paper">
+    <file>1f7e2.png</file>
+    <file>26a0.png</file>
+    <file>1f43e.png</file>
+    <file>1f431.png</file>
+    <file>1f195.png</file>
+    <file>23f3.png</file>
+  </gresource>
+</gresources>

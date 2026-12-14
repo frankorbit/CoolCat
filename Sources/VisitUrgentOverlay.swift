@@ -262,7 +262,7 @@ final class VisitUrgentView: NSView {
             bodyFg = NSColor(calibratedRed: 46/255, green: 26/255, blue: 24/255, alpha: 1)
         }
 
-        let badgeAttr = NSAttributedString(string: badgeText, attributes: [
+        let badgeAttr = PaperArt.attributed(string: badgeText, attributes: [
             .font: NSFont.systemFont(ofSize: slot.isHero ? 11.5 : 10, weight: .bold),
             .foregroundColor: badgeFg
         ])
@@ -409,7 +409,7 @@ final class VisitUrgentView: NSView {
     }
 
     private func drawBarLabel(_ text: String, in rect: CGRect, color: NSColor) {
-        let attr = NSAttributedString(string: text, attributes: [
+        let attr = PaperArt.attributed(string: text, attributes: [
             .font: NSFont.systemFont(ofSize: 13, weight: .semibold),
             .foregroundColor: color
         ])

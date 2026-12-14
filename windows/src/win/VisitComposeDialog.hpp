@@ -22,6 +22,7 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
+#include "PaperIcons.hpp"
 #include "../core/CatPhysics.hpp"
 #include "../core/CatProfileMine.hpp"
 #include "../core/VisitProtocol.hpp"
@@ -1033,7 +1034,7 @@ private:
         HGDIOBJ old = SelectObject(dc, f);
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, textColor);
-        DrawTextW(dc, buffer, -1, &textRect, format);
+        paper::drawLabel(dc, buffer, textRect, format);
         SelectObject(dc, old);
         if (focused) {
             RECT focus = rect;

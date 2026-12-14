@@ -131,7 +131,7 @@ extension CatRenderer {
     /// 爪子捧着的道具：画在右爪位置上方；抿一口时杯口朝嘴边倾斜
     static func drawHeldProp(in ctx: CGContext, physics: CatPhysics) {
         guard physics.isHoldingProp, let prop = physics.heldProp else { return }
-        let paw = physics.rightPaw.point
+        let paw = pet?.id == XiaoheiVector.petID ? XiaoheiDeskMotion(physics).handCenter(rightSide: true) : physics.rightPaw.point
         let tilt: CGFloat = physics.isSipping ? -0.55 : -0.08
         ctx.saveGState()
         ctx.translateBy(x: paw.x - 1, y: paw.y - 9)
@@ -286,7 +286,7 @@ extension CatRenderer {
     /// 出爪：爪尖后面两道速度线（黑猫的黑爪子拍出去也看得清）
     static func drawSwatStreak(in ctx: CGContext, physics: CatPhysics) {
         guard let streak = physics.swatStreak, streak.extension > 0.35 else { return }
-        let paw = streak.paw
+        let paw = pet?.id == XiaoheiVector.petID ? XiaoheiDeskMotion(physics).handCenter(rightSide: streak.paw.x >= CatPhysics.seatAnchor.x) : streak.paw
         let shoulderX = CatPhysics.seatAnchor.x + physics.bodyShiftX.value + (paw.x < CatPhysics.seatAnchor.x ? -20 : 20)
         let dir = CGPoint(x: paw.x - shoulderX, y: paw.y - 182)
         let len = max(1, hypot(dir.x, dir.y))
@@ -338,7 +338,7 @@ extension CatRenderer {
         ]
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
-        NSAttributedString(string: text, attributes: attrs).draw(at: CGPoint(x: shell.maxX + 4, y: origin.y - 0.5))
+        PaperArt.attributed(string: text, attributes: attrs).draw(at: CGPoint(x: shell.maxX + 4, y: origin.y - 0.5))
         NSGraphicsContext.restoreGraphicsState()
         ctx.restoreGState()
     }

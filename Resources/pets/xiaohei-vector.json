@@ -1,0 +1,12 @@
+{
+  "id": "xiaohei-vector",
+  "name": "罗小黑·纯代码",
+  "style": "solid",
+  "main": "#090C0A",
+  "secondary": "#090C0A",
+  "accent": "#49382F",
+  "eye": "#F3F0DC",
+  "innerEar": "#B6CF9D",
+  "nose": "#7EBECF",
+  "faceStyle": "minimal"
+}

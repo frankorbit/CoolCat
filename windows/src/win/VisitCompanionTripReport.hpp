@@ -37,7 +37,8 @@ void VisitCompanionT<P>::showTripNote(const std::string& header, const std::vect
         text += (i ? "\n" : "") + lines[i];
         joined += (i ? "；" : "") + lines[i];
     }
-    const VisitBubbleContent content = bubbleContent(header, text, false, true, VisitBubbleStyle::openedLetter);
+    VisitBubbleContent content = bubbleContent(header, text, false, true, VisitBubbleStyle::openedLetter);
+    content.isTripReport = true;
     if (!tripNote || tripNote->content != content) {
         if (onTripNote) onTripNote(header + "｜" + joined);
     }

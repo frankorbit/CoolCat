@@ -1078,7 +1078,7 @@ public:
     /// 信封在头顶合拢停顿一会儿让视线注意到，再开始翻盖拆开
     static constexpr double bubbleClosedHold = 0.28;
     /// 信封气泡自动翻盖 + 展开信纸动画时长
-    static constexpr double bubbleOpenDuration = 0.55;
+    static constexpr double bubbleOpenDuration = 1.42;
     static constexpr double bubbleRevealTotal = bubbleClosedHold + bubbleOpenDuration;
     /// 兜底：进屏幕太久还没走到打招呼位置（如被障碍/互动拦住）也自动拆开
     static constexpr double bubbleRevealFallback = 2.8;

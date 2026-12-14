@@ -278,7 +278,7 @@ struct NotebookPen {
     let ctx: CGContext
 
     func measure(_ text: String, font: NSFont) -> CGSize {
-        NSAttributedString(string: text, attributes: [.font: font]).size()
+        PaperArt.attributed(string: text, attributes: [.font: font]).size()
     }
 
     /// 写一段字（给了宽度就折行）；返回占了多大
@@ -289,7 +289,7 @@ struct NotebookPen {
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
         let para = NSMutableParagraphStyle()
         para.lineSpacing = 2
-        let string = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color,
+        let string = PaperArt.attributed(string: text, attributes: [.font: font, .foregroundColor: color,
                                                                      .paragraphStyle: para])
         guard let width else {
             string.draw(at: origin)

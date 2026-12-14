@@ -10,8 +10,8 @@ extension CatRenderer {
             .font: NSFont.systemFont(ofSize: 8.5, weight: .bold),
             .foregroundColor: NSColor(calibratedWhite: 0.97, alpha: 1)
         ]
-        let power = NSAttributedString(string: "⚔️ \(badge.power)", attributes: attrs)
-        let stamina = NSAttributedString(string: "⚡ \(badge.stamina)", attributes: attrs)
+        let power = PaperArt.attributed(string: "⚔️ \(badge.power)", attributes: attrs)
+        let stamina = PaperArt.attributed(string: "⚡ \(badge.stamina)", attributes: attrs)
         let tired = Stamina.isTired(badge.stamina)
         let color = tired ? rgb(0xE5484D) : (badge.stamina < 50 ? rgb(0xF2B63D) : rgb(0x4CC46A))
         let layout = CombatBadgeLayout(powerWidth: power.size().width, staminaWidth: stamina.size().width)

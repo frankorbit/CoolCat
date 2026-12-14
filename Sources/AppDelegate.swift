@@ -4,6 +4,7 @@ import IOKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
+    private var focusStatusText = ""
     /// 小猫的小本本（开过一次就留着，下次直接摊开）
     private var notebookWindow: NotebookWindow?
     private var overlayWindow: OverlayWindow!
@@ -127,7 +128,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if CommandLine.arguments.contains("--stuck-mouse-demo") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { InputEngine.shared.debugMouseDownWithoutRelease() }
         }
-        if CommandLine.arguments.contains("--roam-now") {
+        // Exercise the same director, contacts and window as Settings > Interaction.
+        if CommandLine.arguments.contains("--roam-tricks"), CatSettings.shared.customPetID == XiaoheiVector.petID {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.runDemo(.tricks) }
+        } else if CommandLine.arguments.contains("--roam-now") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.roam.goOutNow() }
         }
         if CommandLine.arguments.contains("--open-settings") {
@@ -519,6 +523,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let quitItem = NSMenuItem(title: "退出 CoolCat", action: #selector(quitApp), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
+        PaperArt.decorate(menu)
 
         return menu
     }
@@ -811,7 +816,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let world = RoamWorld(
             floor: floor,
             windowTops: roamSurfaces,
-            seat: CGPoint(x: home.minX + CatPhysics.seatAnchor.x * k, y: home.maxY - CatPhysics.seatAnchor.y * k),
+            seat: settings.customPetID == XiaoheiVector.petID
+                ? XiaoheiStudio.roamingSeat(seat, on: homeScreen.visibleFrame, scale: k) : seat,
             homeRect: home,
             keyIdle: keyIdle,
             // 举牌预览期间不管打字：你可能正在别处打字，预览也要看得到
@@ -861,6 +867,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         // 自家猫正在和客人猫打架：漫游停下，原地打完
         let hostFight = visits.hostFightLook(now: now)
+        roam.allowsTricks = settings.customPetID == XiaoheiVector.petID
         for event in hostFight == nil ? roam.update(dt: dt, world: world) : [] {
             switch event {
             case .leftSeat:
@@ -868,7 +875,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 // 自己出门溜达（不是送牌、陪专注、踢文件、串门叫出去的）：偶尔顺路去同事家串个门
                 let plainWander = signTarget == nil && focusSpot == nil && kickTarget == nil && visits.exitEdge == nil
                     && playmate == nil
-                if settings.visits && !settings.focusMode && plainWander && Double.random(in: 0..<1) < 0.2 {
+                if !roam.showTricks && settings.visits && !settings.focusMode && plainWander && Double.random(in: 0..<1) < 0.2 {
                     visits.visitSomeone()
                 }
             case .wentVisiting: visits.catWentAway()
@@ -968,6 +975,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             kickTime: roam.kickPose?.t ?? 0, kickAngle: roam.kickPose?.angle ?? 0
         )
         // 打架打输了还没好的伤；打着架时照打架的样子画（对峙炸毛、结果冒星星或掉眼泪）
+        window.walkerView.pose.trick = roam.trick
         window.walkerView.pose.injuries = MyInjuries.shared.state.current(at: Date())
         if let hostFight { window.walkerView.pose.apply(hostFight) }
         window.walkerView.effects = hostFight?.effects ?? []
@@ -976,7 +984,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let leapingAcross = roam.pose == .air && !screen.frame.contains(roam.pos)
         if let clip = roam.clipEdge, !leapingAcross {
             let K = k * CatRenderer.walkerArtScale
-            let f = window.frame
+            let f = window.canvasFrame
             switch clip.edge {
             case .left, .right: window.walkerView.clip = (clip.edge, (clip.at - f.minX) / K)
             case .bottom: window.walkerView.clip = (.bottom, CatRenderer.walkerCanvas.height - (clip.at - f.minY) / K)
@@ -1367,7 +1375,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 // 附了图的那条能点：放大看、另存
                 if let data = letter.imageData {
                     // 点了才解码：菜单每次打开都重建，别把几张图都解一遍
-                    submenu.addItem(VisitActionItem(title: title + "　🖼 看图", enabled: true) {
+                    submenu.addItem(VisitActionItem(title: "🖼 " + title + "　看图", enabled: true) {
                         guard let image = VisitLetterImage.image(from: data) else { return }
                         VisitImageViewer.shared.show(image, data: data, from: letter.from)
                     })
@@ -1524,6 +1532,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard timer.isRunning || leash != nil else {
             if item.length != NSStatusItem.squareLength {
                 item.length = NSStatusItem.squareLength
+                focusStatusText = ""
                 button.title = ""
                 button.imagePosition = .imageOnly
                 button.toolTip = "CoolCat 黑猫键盘桌宠"
@@ -1536,8 +1545,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let focusText = timer.isRunning ? (resting ? " ☕ " : " ") + FocusTimer.clock(focus.remaining) : ""
         let text = (leash ?? "") + focusText
         let font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize - 1, weight: .medium)
-        if button.attributedTitle.string != text {
-            button.attributedTitle = NSAttributedString(string: text, attributes: [.font: font])
+        if focusStatusText != text {
+            focusStatusText = text
+            button.attributedTitle = PaperArt.attributed(string: text, attributes: [.font: font])
         }
         if leash != nil {
             button.toolTip = "小猫在同事家被拴住了，到点就跑回来"
@@ -1877,7 +1887,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func showInfoAlert(_ title: String, _ message: String) {
         let alert = NSAlert()
-        alert.messageText = title
+        if let mark = title.last, let icon = PaperArt.icon(mark) {
+            alert.icon = icon
+            alert.messageText = String(title.dropLast()).trimmingCharacters(in: .whitespaces)
+        } else {
+            alert.messageText = title
+        }
         alert.informativeText = message
         NSApp.activate(ignoringOtherApps: true)
         alert.runModal()
@@ -2188,7 +2203,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.alertStyle = .informational
-        alert.messageText = title
+        if let mark = title.last, let icon = PaperArt.icon(mark) {
+            alert.icon = icon
+            alert.messageText = String(title.dropLast()).trimmingCharacters(in: .whitespaces)
+        } else {
+            alert.messageText = title
+        }
         alert.informativeText = message
         alert.addButton(withTitle: "好")
         alert.runModal()
@@ -2344,13 +2364,19 @@ extension AppDelegate: SettingsHost {
         case .visit: visits.demoNote(style: .envelope)
         case .visitFullScreen: visits.demoNote(style: .fullScreen)
         case .visitUrgent: visits.demoNote(style: .urgent)
-        case .roam, .peek, .nap, .hop, .knock:
+        case .roam, .tricks, .peek, .nap, .hop, .knock:
             // 正在做只能在座位上做的事：提示一下，不然点了像没反应
             if let reason = physics.stayHomeReason {
                 physics.explainCannotRoam(reason)
                 return
             }
-            if demo == .peek {
+            if demo == .tricks {
+                guard roam.isHome else {
+                    physics.showNotice("等小黑回到键盘前再开始表演吧")
+                    return
+                }
+                roam.showTricksNow()
+            } else if demo == .peek {
                 roam.peekNow(edge: [RoamEdge.bottom, .left, .right].randomElement())
             } else if demo == .nap {
                 roam.napNow()

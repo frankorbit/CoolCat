@@ -56,7 +56,7 @@ struct VisitComposeImageRow: View {
 
     var body: some View {
         if !allowsImage {
-            Text("🖼 对方的 CoolCat 版本较旧，带话附不了图")
+            PaperArt.label("🖼 对方的 CoolCat 版本较旧，带话附不了图")
                 .font(.system(size: 11))
                 .foregroundColor(.secondary)
         } else if let image = attachment.image {
@@ -87,7 +87,7 @@ struct VisitComposeImageRow: View {
         } else {
             HStack(spacing: 8) {
                 Button(action: chooseImage) {
-                    Text("🖼 添加图片…").font(.system(size: 11.5))
+                    PaperArt.label("🖼 添加图片…").font(.system(size: 11.5))
                 }
                 Text("也可以直接 ⌘V 粘贴截图，或把图拖进来")
                     .font(.system(size: 10.5))

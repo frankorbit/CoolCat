@@ -14,7 +14,7 @@ mkdir -p "$MACOS_DIR" "$RES_DIR"
 cp "$ROOT/Resources/Info.plist" "$CONTENTS/Info.plist"
 
 mkdir -p "$RES_DIR/characters"
-cp "$ROOT/Resources/characters/xiaohei-human-v2.png" "$ROOT/Resources/characters/xiaohei-cat-v2.png" "$RES_DIR/characters/"
+cp "$ROOT/Resources/characters/xiaohei-human-v2.png" "$ROOT/Resources/characters/xiaohei-cat-v2.png" "$ROOT/Resources/characters/xiaohei-studio.png" "$RES_DIR/characters/"
 
 if [ -d "$ROOT/Resources/pets" ]; then
     rm -rf "$RES_DIR/pets"
@@ -94,7 +94,12 @@ shutil.rmtree(iconset)
 PYEOF
 fi
 
+mkdir -p "$RES_DIR/PaperKit"
+cp "$ROOT/Resources/PaperKit/"*.png "$RES_DIR/PaperKit/"
+
 SWIFT_SOURCES=(
+    "$ROOT/Sources/PaperArt.swift"
+    "$ROOT/Sources/PaperLetter.swift"
     "$ROOT/Sources/KeyMap.swift"
     "$ROOT/Sources/InputEngine.swift"
     "$ROOT/Sources/CatPhysics.swift"
@@ -155,6 +160,17 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/AgentControl.swift"
     "$ROOT/Sources/CatRoam.swift"
     "$ROOT/Sources/CatWalker.swift"
+    "$ROOT/Sources/XiaoheiArtwork.swift"
+    "$ROOT/Sources/XiaoheiArtworkData.swift"
+    "$ROOT/Sources/XiaoheiBodyMesh.swift"
+    "$ROOT/Sources/XiaoheiDeskLegs.swift"
+    "$ROOT/Sources/XiaoheiDeskMotion.swift"
+    "$ROOT/Sources/XiaoheiKeyframes.swift"
+    "$ROOT/Sources/XiaoheiPortrait.swift"
+    "$ROOT/Sources/XiaoheiVectorRig.swift"
+    "$ROOT/Sources/XiaoheiStudio.swift"
+    "$ROOT/Sources/XiaoheiVector.swift"
+    "$ROOT/Sources/XiaoheiVolume.swift"
     "$ROOT/Sources/XiaoheiRig.swift"
     "$ROOT/Sources/XiaoheiCat.swift"
     "$ROOT/Sources/CatWalkerKick.swift"

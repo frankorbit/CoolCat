@@ -101,7 +101,7 @@ extension ShowcaseArt {
     /// 气泡提示（和小猫头顶冒的那种一样：深色圆角条、白字）
     private static func drawNotice(_ string: String, center: CGPoint, in ctx: CGContext) {
         let font = NSFont.systemFont(ofSize: 13, weight: .semibold)
-        let width = NSAttributedString(string: string, attributes: [.font: font]).size().width + 26
+        let width = PaperArt.attributed(string: string, attributes: [.font: font]).size().width + 26
         let rect = CGRect(x: center.x - width / 2, y: center.y - 14, width: width, height: 28)
         ctx.saveGState()
         let shadow = NSColor(calibratedWhite: 0, alpha: 0.18).cgColor
@@ -252,7 +252,7 @@ extension ShowcaseArt {
         var chipX = origin.x
         let font = NSFont.systemFont(ofSize: 11)
         for chip in chips {
-            let chipWidth = NSAttributedString(string: chip, attributes: [.font: font]).size().width + 18
+            let chipWidth = PaperArt.attributed(string: chip, attributes: [.font: font]).size().width + 18
             let rect = CGRect(x: chipX, y: origin.y, width: chipWidth, height: 22)
             ctx.addPath(CGPath(roundedRect: rect, cornerWidth: 11, cornerHeight: 11, transform: nil))
             ctx.setFillColor(rgb(0xF0F1F5).cgColor)

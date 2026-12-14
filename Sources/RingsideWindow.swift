@@ -84,7 +84,7 @@ enum RingsideArt {
                  font: .systemFont(ofSize: 10 * unit, weight: .medium), color: NSColor(calibratedWhite: 0.7, alpha: 1))
         // 底下一行状态
         let statusFont = NSFont.systemFont(ofSize: 12.5 * unit, weight: .semibold)
-        let status = NSAttributedString(string: bar.status, attributes: [.font: statusFont,
+        let status = PaperArt.attributed(string: bar.status, attributes: [.font: statusFont,
                                                                          .foregroundColor: NSColor.white])
         status.draw(at: CGPoint(x: 16 * unit, y: 71 * unit - status.size().height / 2))
         // 叉
@@ -144,7 +144,7 @@ enum RingsideArt {
     }
 
     private static func drawText(_ string: String, centeredAt point: CGPoint, font: NSFont, color: NSColor) {
-        let text = NSAttributedString(string: string, attributes: [.font: font, .foregroundColor: color])
+        let text = PaperArt.attributed(string: string, attributes: [.font: font, .foregroundColor: color])
         let size = text.size()
         text.draw(at: CGPoint(x: point.x - size.width / 2, y: point.y - size.height / 2))
     }

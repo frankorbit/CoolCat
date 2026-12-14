@@ -4,7 +4,7 @@
 //   · 描边：把设备坐标的路径按 CTM 的逆换回用户坐标，再把世界变换设成 CTM 去描（GDI+ 的画笔宽度也随世界变换缩放）
 //   · 线性渐变：GDI+ 超出两端是平铺重复，这里把渐变拉长到整块要画的区域、两头补上端点颜色，模拟 CG 的「延伸 / 不延伸」
 //   · 放射渐变：用 PathGradientBrush（圆心 → 边界）近似 CG 的双圆渐变，CoolCat 里用到的都是「起始半径 0」的情况
-//   · 文字：GDI+ 没有字体回退，中文用「Microsoft YaHei UI」；彩色 emoji 画不出来（之后换 DirectWrite 再说）
+//   · 文字：GDI+ 没有字体回退，中文用「Microsoft YaHei UI」；图标取内嵌的纸艺 PNG
 #include <windows.h>
 #include <objidl.h>
 #include <gdiplus.h>
@@ -13,6 +13,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include "PaperIcons.hpp"
 #include "../core/Canvas.hpp"
 
 namespace coolcat {
@@ -35,7 +36,9 @@ public:
     }
 
     Size measureText(const std::string& utf8, const Font& font) override {
-        const std::wstring text = widen(utf8);
+        std::wstring text = widen(utf8);
+        for (auto mark = paper::next(text); mark.image; mark = paper::next(text, mark.start+1))
+            text.replace(mark.start, mark.count, 1, L'\u3000');
         std::unique_ptr<Gdiplus::Font> gdiFont = makeFont(font);
         Gdiplus::RectF box;
         g_->MeasureString(text.c_str(), static_cast<INT>(text.size()), gdiFont.get(), Gdiplus::PointF(0, 0),
@@ -158,8 +161,28 @@ protected:
         const std::wstring text = widen(utf8);
         std::unique_ptr<Gdiplus::Font> gdiFont = makeFont(font);
         Gdiplus::SolidBrush brush(toGdi(color));
-        g_->DrawString(text.c_str(), static_cast<INT>(text.size()), gdiFont.get(),
-                      Gdiplus::PointF(topLeft.x, topLeft.y), Gdiplus::StringFormat::GenericTypographic(), &brush);
+        const auto* format = Gdiplus::StringFormat::GenericTypographic();
+        size_t start = 0;
+        auto drawRun = [&](size_t end) {
+            if (start == end) return;
+            const int n = static_cast<int>(end - start);
+            const Gdiplus::PointF origin(topLeft.x, topLeft.y);
+            g_->DrawString(text.data() + start, n, gdiFont.get(), origin, format, &brush);
+            if (end != text.size()) {
+                Gdiplus::RectF box;
+                Gdiplus::StringFormat measure(format);
+                measure.SetFormatFlags(measure.GetFormatFlags() | Gdiplus::StringFormatFlagsMeasureTrailingSpaces);
+                g_->MeasureString(text.data() + start, n, gdiFont.get(), origin, &measure, &box);
+                topLeft.x += box.Width;
+            }
+        };
+        for (auto mark = paper::next(text); mark.image; mark = paper::next(text, start)) {
+            drawRun(mark.start);
+            paper::paint(*g_, mark.image, topLeft.x, topLeft.y + font.size * 0.1f, font.size, color.a);
+            topLeft.x += font.size;
+            start = mark.start + mark.count;
+        }
+        drawRun(text.size());
     }
 
     // 透明层：开一张和目标一样大的离屏位图（ARGB，全透明），之后都画进去；结束时整张按 alpha 合成回上一层。

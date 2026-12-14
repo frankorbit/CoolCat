@@ -12,6 +12,7 @@ extension VisitCompanion {
         menu.addItem(VisitActionItem(title: "「\(visitor.profile.displayName)」", enabled: false) {})
         menu.addItem(.separator())
         actionItems(for: visitor).forEach(menu.addItem)
+        PaperArt.decorate(menu)
         NSMenu.popUpContextMenu(menu, with: event, for: window.walkerView)
     }
 

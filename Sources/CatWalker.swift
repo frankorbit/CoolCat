@@ -49,6 +49,10 @@ extension CatRenderer {
         var landProgress: CGFloat? = nil
         var skidding: Bool = false
         var turnScale: CGFloat? = nil
+        /// Render-space contact targets supplied by the owning window's foot solver.
+        var xiaoheiContacts: [CGPoint]? = nil
+        var xiaoheiMotion: XiaoheiMotion.Sample? = nil
+        var trick: (kind: RoamDirector.Trick, time: CGFloat)? = nil
         /// 番茄钟陪你专注：身边摆着番茄计时器，表盘上是还剩的比例（1 = 刚开始）
         var focusLeft: CGFloat?
         /// 踢文件：开始了多久（秒）、往多高踢（弧度）
@@ -155,7 +159,7 @@ extension CatRenderer {
         if walkerLook.accessory == .bow {
             let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13)]
             NSGraphicsContext.saveGraphicsState(); NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
-            NSAttributedString(string: "🎀", attributes: attrs).draw(at: CGPoint(x: -r * 0.86, y: -r))
+            PaperArt.attributed(string: "🎀", attributes: attrs).draw(at: CGPoint(x: -r * 0.86, y: -r))
             NSGraphicsContext.restoreGraphicsState()
         } else if walkerLook.accessory == .shades {
             ctx.setFillColor(rgb(0x22252B).cgColor)
@@ -191,6 +195,10 @@ extension CatRenderer {
 
     private static func drawXiaoheiPeekSprite(in ctx: CGContext, center: CGPoint, r: CGFloat, tilt: CGFloat,
                                               blink: Bool, look: CGPoint) -> Bool {
+        if pet?.id == XiaoheiVector.petID {
+            XiaoheiArtwork.felineHead(in:ctx,center:center,scale:r/96,yaw:0,pitch:0,roll:tilt,blink:blink ? 1 : 0,gaze:look)
+            return true
+        }
         guard pet?.seatedForm == .xiaoheiHuman else { return false }
         XiaoheiCat.drawHead(in: ctx, center: center, radius: r * 1.02, tilt: tilt, blink: blink, look: look)
         return true
@@ -208,6 +216,10 @@ extension CatRenderer {
         let coat = look.coat
         refreshWalkerPet(coat: coat)
         let pal = walkerPalette(coat: coat, eyeTheme: look.eye)
+        if pet?.id == XiaoheiVector.petID {
+            drawXiaoheiContinuousWalker(in:ctx,pose:pose,pal:pal)
+            return
+        }
         if pose.pose == .climb {
             // 爬窗框：把走路的侧身小猫转 90 度，头朝上、爪子贴着窗框（facing > 0 = 窗框在右边）
             let wallRight = pose.facing > 0
@@ -297,6 +309,134 @@ extension CatRenderer {
         }
         if pose.musicBeat != nil, pose.musicNotes, pose.pose == .stand || pose.pose == .sit {
             drawVisitorMusicNotes(in: ctx, pose: pose, color: pal.eye)
+        }
+    }
+
+    private static func drawButterfly(in c: CGContext, pose: WalkerPose, amount: CGFloat) {
+        guard let (_, t) = pose.trick, amount > 0 else {return}
+        c.saveGState()
+        defer {c.restoreGState()}
+        let x = 71 + 6*sin(t*2.8) - 13*XiaoheiVolume.ease((t-2)/0.48)
+        let y = 27 + 8*sin(t*3.5-2.5) + 28*XiaoheiVolume.ease((t-2)/0.48)
+        c.translateBy(x: walkerFeet.x + pose.facing*x, y:y)
+        c.rotate(by:pose.facing*0.28*cos(t*5))
+        c.setAlpha(amount)
+        c.setShadow(offset:.zero,blur:9,color:rgb(0xE7CE77).withAlphaComponent(0.7).cgColor)
+        c.setFillColor(NSColor.white.cgColor)
+        c.setStrokeColor(rgb(0xDACF9D).withAlphaComponent(0.65).cgColor)
+        c.setLineWidth(0.45)
+        c.fillEllipse(in:CGRect(x:-1.3,y:-4,width:2.6,height:8))
+        for side:CGFloat in [-1,1] {
+            c.saveGState()
+            c.scaleBy(x:side*(0.64+0.35*cos(t*31)),y:1)
+            c.move(to:.zero)
+            c.addCurve(to:CGPoint(x:3,y:1),control1:CGPoint(x:9,y:-18),control2:CGPoint(x:14,y:-4))
+            c.addCurve(to:.zero,control1:CGPoint(x:9,y:8),control2:CGPoint(x:2,y:9))
+            c.drawPath(using:.fillStroke)
+            c.restoreGState()
+        }
+    }
+
+    private static func drawXiaoheiContinuousWalker(in ctx:CGContext,pose:WalkerPose,pal:WalkerPalette) {
+        if (walkerLook.accessory == .none || walkerLook.accessory == .bow) && pose.injuries.isEmpty && !pose.santaHat && !pose.headphones &&
+            pose.trinket == nil && pose.feedAge == nil && pose.petting == 0 && pose.sink == 0 {
+            let rig = XiaoheiRig.state(pose)
+            if XiaoheiStudio.draw(pose,state:rig,in:ctx) {
+                drawButterfly(in:ctx,pose:pose,amount:rig.performance.butterfly)
+                if pose.pose == .curl {
+                    if let left = pose.focusLeft {
+                        drawFocusTomato(in:ctx,centerX:pose.facing<0 ? walkerCanvas.width-focusTomatoX:focusTomatoX,
+                            groundY:walkerFeet.y,left:left,appear:pose.curl)
+                    }
+                    if pose.asleep {
+                        drawSleepZs(in:ctx,from:CGPoint(x:walkerFeet.x+pose.facing*34,y:walkerFeet.y-112),
+                                    facing:pose.facing,time:pose.time)
+                    }
+                }
+                if pose.musicBeat != nil && pose.musicNotes && (pose.pose == .stand || pose.pose == .sit) {
+                    drawVisitorMusicNotes(in:ctx,pose:pose,color:pal.eye)
+                }
+                return
+            }
+        }
+        if pose.pose == .peek,let edge=pose.peekEdge {
+            drawPeek(in:ctx,edge:edge,reveal:pose.peekReveal,pose:pose,pal:pal);return
+        }
+        ctx.saveGState()
+        var p=pose
+        if pose.pose == .climb {
+            let right=pose.facing>0,a=climbAnchor(wallOnRight:right)
+            ctx.translateBy(x:a.x,y:a.y);ctx.rotate(by:right ? -.pi/2:.pi/2)
+            ctx.translateBy(x:-walkerFeet.x,y:-walkerFeet.y)
+            p.facing=right ? 1:-1;p.turnScale=p.facing
+        }
+        if p.sink>0 {
+            ctx.clip(to:CGRect(x:0,y:0,width:walkerCanvas.width,height:walkerFeet.y))
+            ctx.translateBy(x:0,y:p.sink*110)
+        }
+        let state=XiaoheiRig.state(p),head=state.headCenter
+        let act = state.performance
+        if act.height > 0 {
+            // Shadow stays on the desk while the body follows a ballistic arc.
+            let shrink = act.height/51
+            let width = 96-32*shrink
+            ctx.setFillColor(NSColor(white:0,alpha:0.11-0.06*shrink).cgColor)
+            ctx.fillEllipse(in:CGRect(x:walkerFeet.x-width/2,y:walkerFeet.y-3,width:width,height:7))
+            let pivot = CGPoint(x:walkerFeet.x,y:walkerFeet.y-51)
+            ctx.translateBy(x:pivot.x,y:pivot.y-act.height)
+            ctx.rotate(by:act.rotation)
+            ctx.translateBy(x:-pivot.x,y:-pivot.y)
+        }
+        XiaoheiRig.drawBody(state,pose:p,in:ctx)
+        // Anchor the collar between the projected shoulders and chin. As
+        // the head tucks in, the loose end folds behind it above the floor.
+        let yaw = state.camera.yaw / 0.98
+        let neckX = head.x - 11 * yaw * (1-state.curl)
+        let neckY = min(head.y + 76*state.headScale, walkerFeet.y - 19) - 9 * state.curl
+        let endY = min(neckY + 20, walkerFeet.y - 6) - 14 * state.curl
+        let trail = 13 * yaw + 5 * (1-abs(yaw))
+        drawWalkerNeckAccessory(in:ctx,back:CGPoint(x:neckX-15,y:neckY-2*yaw),
+            front:CGPoint(x:neckX+15,y:neckY+2*yaw),
+            control:CGPoint(x:neckX,y:neckY+8),bellT:0.5+0.15*yaw,tailT:0.5-0.28*yaw,
+            tailEnd:CGPoint(x:neckX-trail+sin(p.time*5)*2,y:endY),
+            tailControl:CGPoint(x:neckX-trail*1.25,y:neckY+(endY-neckY)*0.48),
+            pose:p,rBlend:p.runBlend ?? 0,mBlend:p.moveBlend ?? 0)
+        XiaoheiRig.drawHead(state,pose:p,in:ctx)
+        XiaoheiRig.drawForegroundPaws(state,pose:p,in:ctx)
+        ctx.saveGState();ctx.translateBy(x:head.x,y:head.y);ctx.rotate(by:state.headRoll)
+        ctx.scaleBy(x:state.headScale*2,y:state.headScale*2)
+        if !p.injuries.isEmpty {
+            let face=CGPath(ellipseIn:CGRect(x:-46,y:-32,width:92,height:70),transform:nil)
+            drawInjuryTints(in:ctx,rad:37,faceX:state.headYaw*7,injuries:p.injuries)
+            drawHeadDressings(in:ctx,for:InjuredHead(rad:37,faceX:state.headYaw*7,yaw:state.headYaw,injuries:p.injuries),
+                head:[face],farEar:face,outline:rgb(0x4A352B))
+        }
+        if p.santaHat {drawSideSantaHat(in:ctx,r:25,time:p.time)}
+        else if p.headphones {drawSideHeadphones(in:ctx,r:37,accent:pal.eye,yaw:state.headYaw)}
+        if walkerLook.accessory == .bow {
+            XiaoheiArtwork.drawEarBow(in:ctx,yaw:state.headYaw,fold:state.earFold)
+        } else if walkerLook.accessory == .shades {
+            ctx.setFillColor(rgb(0x22252B).cgColor)
+            for x:CGFloat in [-28,4] {ctx.fill(CGRect(x:x,y:-17,width:26,height:21))}
+            ctx.setStrokeColor(rgb(0x22252B).cgColor);ctx.setLineWidth(3);ctx.move(to:CGPoint(x:-2,y:-11));ctx.addLine(to:CGPoint(x:4,y:-11));ctx.strokePath()
+        }
+        if let trinket=p.trinket {ctx.saveGState();ctx.translateBy(x:5,y:27);drawTrinket(trinket,in:ctx);ctx.restoreGState()}
+        ctx.restoreGState()
+        drawButterfly(in:ctx,pose:p,amount:act.butterfly)
+        ctx.restoreGState()
+        if p.pose == .climb {return}
+        if p.pose == .sign {drawSignBoard(in:ctx,pose:p)}
+        if p.pose == .curl,let left=p.focusLeft {
+            drawFocusTomato(in:ctx,centerX:p.facing<0 ? walkerCanvas.width-focusTomatoX:focusTomatoX,
+                groundY:walkerFeet.y,left:left,appear:p.curl)
+        }
+        if p.pose == .curl && p.asleep {
+            drawSleepZs(in:ctx,from:CGPoint(x:head.x+p.facing*18,y:head.y-44),facing:p.facing,time:p.time)
+        }
+        if let age=p.feedAge {drawVisitorFishOverlay(in:ctx,pose:p,age:age)}
+        if p.petting>0.05 {drawVisitorPetHearts(in:ctx,pose:p)}
+        if p.musicBeat != nil && p.musicNotes && (p.pose == .stand || p.pose == .sit) {
+            drawVisitorMusicNotes(in:ctx,pose:p,color:pal.eye)
         }
     }
 
@@ -1465,7 +1605,7 @@ extension CatRenderer {
     private static func drawPeek(in ctx: CGContext, edge: RoamEdge, reveal: CGFloat, pose: WalkerPose, pal: WalkerPalette) {
         let a = walkerFeet
         let hs = CGFloat(pet?.shape.headSize ?? 1)
-        let r: CGFloat = 30 * hs * CGFloat(pet?.shape.headWidth ?? 1).squareRoot()
+        let r: CGFloat = (pet?.id == XiaoheiVector.petID ? 40 : 30) * hs * CGFloat(pet?.shape.headWidth ?? 1).squareRoot()
         let t = pose.time
         ctx.saveGState()
         // 屏幕外的部分不画
@@ -1504,6 +1644,14 @@ extension CatRenderer {
         // 爪子盖在脑袋前面，扒着屏幕边
         for (c, size) in paws {
             let rect = CGRect(x: c.x - size.width / 2, y: c.y - size.height / 2, width: size.width, height: size.height)
+            if pet?.id == XiaoheiVector.petID {
+                ctx.setFillColor(XiaoheiArtwork.coat)
+                ctx.setStrokeColor(XiaoheiArtwork.crease)
+                ctx.setLineWidth(0.9)
+                ctx.addEllipse(in:rect)
+                ctx.drawPath(using:.fillStroke)
+                continue
+            }
             ctx.setFillColor(pal.paws.cgColor)
             ctx.fillEllipse(in: rect)
             ctx.setStrokeColor(pal.outline.cgColor)
@@ -2352,37 +2500,50 @@ extension CatRenderer {
                                .systemFont(ofSize: 9, weight: .medium)]
         let colors: [NSColor] = [rgb(0x3A2A1A), rgb(0x7A6A5A), rgb(0x7A6A5A)]
         let lines = pose.signLines.prefix(3).enumerated().map { i, text in
-            NSAttributedString(string: text, attributes: [.font: fonts[i], .foregroundColor: colors[i]])
+            PaperArt.attributed(string: text, attributes: [.font: fonts[i], .foregroundColor: colors[i]])
         }
-        let width = min(walkerCanvas.width - 8, (lines.map { $0.size().width }.max() ?? 0) + 16)
+        let held = pet?.id == XiaoheiVector.petID
+        let inset: CGFloat = held ? 25 : 8
+        let width = min(walkerCanvas.width - (held ? 22 : 8),max(held ? 76 : 0,(lines.map { $0.size().width }.max() ?? 0) + inset*2))
         let height = lines.reduce(8) { $0 + $1.size().height }
-        let stickX = pose.facing < 0 ? walkerCanvas.width - signStickX : signStickX
+        let stickX = held ? walkerFeet.x : (pose.facing < 0 ? walkerCanvas.width - signStickX : signStickX)
         let centerX = min(max(stickX, width / 2 + 4), walkerCanvas.width - width / 2 - 4)
-        // 三行时往上放不下：往下挪，别顶出画布
-        let board = CGRect(x: centerX - width / 2, y: max(2, signBoardBottom - height), width: width, height: height)
+        let top = held ? min(138,walkerFeet.y-height+1) : max(2, signBoardBottom - height)
+        let board = CGRect(x:centerX-width/2,y:top,width:width,height:height)
         ctx.saveGState()
         // 以木棍顶端为轴轻轻晃
-        let pivot = CGPoint(x: stickX, y: signBoardBottom)
+        let pivot = CGPoint(x: stickX, y: held ? board.midY : signBoardBottom)
         ctx.translateBy(x: pivot.x, y: pivot.y)
         ctx.rotate(by: sin(pose.time * 3) * 0.04)
         ctx.translateBy(x: -pivot.x, y: -pivot.y)
         let path = CGPath(roundedRect: board, cornerWidth: 5, cornerHeight: 5, transform: nil)
         let shadow = NSColor(calibratedWhite: 0, alpha: 0.25).cgColor
         ctx.setShadow(offset: CGSize(width: 0, height: 1.5), blur: 3, color: shadow)
-        ctx.setFillColor(rgb(0xFFF6E2).cgColor)
+        ctx.setFillColor(rgb(held ? 0xDCE2B7 : 0xFFF6E2).cgColor)
         ctx.addPath(path)
         ctx.fillPath()
         ctx.setShadow(offset: .zero, blur: 0, color: nil)
-        ctx.setStrokeColor(rgb(0x8B5A2B).cgColor)
+        ctx.setStrokeColor(held ? XiaoheiArtwork.coat : rgb(0x8B5A2B).cgColor)
         ctx.setLineWidth(1.6)
         ctx.addPath(path)
         ctx.strokePath()
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+        if held {
+            ctx.setFillColor(XiaoheiArtwork.coat)
+            for x in [board.minX,board.maxX] {
+                ctx.fillEllipse(in:CGRect(x:x-8,y:board.minY+1,width:16,height:18))
+            }
+        }
         var y = board.minY + 4
         for line in lines {
             let size = line.size()
-            line.draw(at: CGPoint(x: board.midX - size.width / 2, y: y))
+            ctx.saveGState()
+            let fit = held ? min(1,(width - 22)/max(1,size.width)) : 1
+            ctx.translateBy(x:board.midX-size.width*fit/2,y:y)
+            ctx.scaleBy(x:fit,y:1)
+            line.draw(at:.zero)
+            ctx.restoreGState()
             y += size.height
         }
         NSGraphicsContext.restoreGraphicsState()
@@ -2448,8 +2609,9 @@ extension CatRenderer {
     /// 客人猫吃小鱼干：小鱼干从上方掉进胸前，分三口啃完 + 碎渣 + 满足爱心
     private static func drawVisitorFishOverlay(in ctx: CGContext, pose: WalkerPose, age: CGFloat) {
         let localHoldX = walkerFeet.x + 26
-        let holdX = pose.facing < 0 ? walkerCanvas.width - localHoldX : localHoldX
-        let holdY = walkerFeet.y - 54
+        let mouth = pet?.id == XiaoheiVector.petID ? XiaoheiRig.state(pose).mouthPoint : nil
+        let holdX = mouth?.x ?? (pose.facing < 0 ? walkerCanvas.width - localHoldX : localHoldX)
+        let holdY = (mouth?.y).map {$0+4} ?? (walkerFeet.y - 54)
         let fall: CGFloat = 0.45
         let fishY: CGFloat
         if age < fall {
@@ -2514,7 +2676,7 @@ extension CatRenderer {
             guard alpha > 0.04 else { continue }
             let x = headX + (i == 0 ? -16 : 16) + sin(phase * .pi * 2) * 4
             let y = 62 - phase * 24
-            let str = NSAttributedString(
+            let str = PaperArt.attributed(
                 string: glyphs[i],
                 attributes: [
                     .font: NSFont.systemFont(ofSize: 11 + phase * 2, weight: .bold),

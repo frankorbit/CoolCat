@@ -74,6 +74,7 @@ enum CatRenderer {
 
     /// 可爱化描边：比身体深一截的同色系，浅色猫轮廓清楚、深色猫也不突兀
     static func cuteOutline(_ coat: CatCoatTheme, alpha: CGFloat = 0.7) -> NSColor {
+        if pet?.id == XiaoheiVector.petID { return rgb(0x49382F, alpha) }
         let body = bodyColor(coat)
         return HexColor.luminance(body) < 0.2
             ? HexColor.mix(body, .white, 0.22, alpha: alpha)
@@ -179,11 +180,15 @@ enum CatRenderer {
         let cx = CatPhysics.seatAnchor.x + physics.bodyShiftX.value
         let breath = sin(physics.time * 2.1) * 1.6
         let siameseLift: CGFloat = (CatSettings.shared.coatTheme == .siamese) ? -3.0 : 0.0
-        let headCenter = CGPoint(x: cx + physics.bodyTilt.value * 42, y: 124 + siameseLift + physics.headOffsetY.value + breath)
+        let active = PetLibrary.shared.active
+        let vector = active?.id == XiaoheiVector.petID
+        let headCenter = vector
+            ? XiaoheiDeskMotion(physics).headCenter
+            : CGPoint(x: cx + physics.bodyTilt.value * 42, y: 124 + siameseLift + physics.headOffsetY.value + breath)
 
-        // Head hit ellipse (strictly on the cat's head — never overlaps keyboard)
-        let hdx = (p.x - headCenter.x) / 44.0
-        let hdy = (p.y - headCenter.y) / 38.0
+        // Head hit ellipse follows the leaning head rather than its resting position.
+        let hdx = (p.x - headCenter.x) / (vector ? 72.0 : 44.0)
+        let hdy = (p.y - headCenter.y) / (vector ? 63.0 : 38.0)
         if hdx * hdx + hdy * hdy <= 1.0 {
             return .head
         }
@@ -224,11 +229,16 @@ enum CatRenderer {
         }
 
         // 1. Mini White Mouse (left of keyboard)
+        ctx.saveGState()
         drawMouse(in: ctx, physics: physics, theme: settings.keyboardTheme)
+        ctx.restoreGState()
 
         // 2. Mini Angled 65% Mechanical Keyboard + Dynamic Keycap Glow
-        if physics.catAway || pet?.seatedForm != .xiaoheiHuman || !XiaoheiSprites.available {
+        let human = pet?.seatedForm == .xiaoheiHuman && XiaoheiSprites.available
+        if physics.catAway || !(human || pet?.id == XiaoheiVector.petID) {
+            ctx.saveGState()
             drawKeyboard(in: ctx, physics: physics, theme: settings.keyboardTheme, eyeTheme: settings.eyeTheme, showLegends: settings.showKeyLegends)
+            ctx.restoreGState()
         }
 
         // 小猫出门溜达了：座位空着，只画键盘、鼠标、按键气泡和授权提示
@@ -256,14 +266,32 @@ enum CatRenderer {
 
         // 4. 3D-Projected Ears (behind crown silhouette so Siamese seal-point ears emerge cleanly from cream skull!)
         let siameseLift: CGFloat = (coat == .siamese) ? -3.0 : 0.0
-        let headCenter = CGPoint(
+        let portrait = pet?.id == XiaoheiVector.petID ? XiaoheiDeskMotion(physics) : nil
+        let headCenter = portrait?.headCenter ?? CGPoint(
             x: seatX + physics.bodyTilt.value * 36 + physics.headYaw.value * 7.5,
             y: 126 + siameseLift + physics.headOffsetY.value + physics.headPitch.value * 4.8 + breath * 1.1
-                - (1 - headSize) * 40   // 小脑袋往上抬，露出细脖子
+                - (1 - headSize) * 40
         )
-        let human = pet?.seatedForm == .xiaoheiHuman && XiaoheiSprites.available
         let headphones = max(0, physics.headphonesOn.value)
-        if human {
+        if let portrait {
+            if headphones > 0.01 {
+                drawHeadphones(in: ctx, center: headCenter, physics: physics, coat: coat, eyeTheme: settings.eyeTheme, layer: .back)
+            }
+            XiaoheiPortrait.drawDesk(in: ctx, motion: portrait) {
+                drawKeyboard(in: ctx, physics: physics, theme: settings.keyboardTheme,
+                             eyeTheme: settings.eyeTheme, showLegends: settings.showKeyLegends)
+            }
+            if settings.accessory == .bell || settings.accessory == .scarf {
+                let nx = XiaoheiDeskMotion.center + portrait.shoulder.x * XiaoheiDeskMotion.scale
+                let ny = XiaoheiDeskMotion.top + (212 + portrait.shoulder.y) * XiaoheiDeskMotion.scale
+                func neckPoint(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: nx+x, y: ny+y) }
+                let neck = NeckSilhouette(
+                    leftCurve: (neckPoint(-14,-4), neckPoint(-15,1), neckPoint(-19,9), neckPoint(-22,16)),
+                    rightCurve: (neckPoint(14,-4), neckPoint(15,1), neckPoint(19,9), neckPoint(22,16)),
+                    isWedge: false)
+                drawNeckAccessory(in: ctx, center: neckPoint(0,-21), neck: neck, physics: physics)
+            }
+        } else if human {
             if headphones > 0.01 {
                 drawHeadphones(in: ctx, center: headCenter, physics: physics, coat: coat, eyeTheme: settings.eyeTheme, layer: .back)
             }
@@ -307,23 +335,29 @@ enum CatRenderer {
         }
 
         // 7b2. 亲密度装扮：墨镜 / 蝴蝶结
-        drawShades(in: ctx, center: headCenter, physics: physics)
-        drawBow(in: ctx, center: headCenter, physics: physics)
+        let shadesCenter = portrait.map {
+            CGPoint(x: headCenter.x - sin($0.roll)*17, y: headCenter.y + 19 + $0.pitch*2)
+        } ?? headCenter
+        drawShades(in: ctx, center: shadesCenter, physics: physics)
+        let bowCenter = portrait != nil ? CGPoint(x: headCenter.x-18, y: headCenter.y-9)
+            : headCenter
+        drawBow(in: ctx, center: bowCenter, physics: physics)
 
         // 7c. 头上的小配件：KPM 皇冠、狂删冒汗
+        let crownCenter = portrait == nil ? headCenter : CGPoint(x: headCenter.x, y: headCenter.y - 21)
         if physics.crownPop.value > 0.02 || physics.sweatTimer > 0 {
-            drawHeadAccessories(in: ctx, center: headCenter, physics: physics)
+            drawHeadAccessories(in: ctx, center: crownCenter, physics: physics)
         }
         // 7d. 深夜睡帽（皇冠戴着时让位）
         if physics.crownPop.value < 0.3 {
-            drawNightCap(in: ctx, center: headCenter, physics: physics)
+            drawNightCap(in: ctx, center: crownCenter, physics: physics)
         }
 
         // 7e. 小猫送的礼物（在桌面上，被前爪推出来）
         drawGift(in: ctx, physics: physics)
 
         // 8. Front Arms / Paws (over torso & keyboard/mouse with crisp separation outlines / Siamese chocolate socks!)
-        if !human {
+        if portrait == nil && !human {
             drawFrontPaws(in: ctx, seatX: seatX, seatY: seatY, breath: breath, physics: physics, coat: coat)
         }
 
@@ -426,7 +460,7 @@ enum CatRenderer {
 
     /// Brief green spirit wisps bridge the existing seat/walker handoff in both directions.
     private static func drawFormChange(in ctx: CGContext, physics: CatPhysics, seatX: CGFloat) {
-        guard pet?.seatedForm == .xiaoheiHuman, let p = physics.formChangeProgress else { return }
+        guard pet?.seatedForm == .xiaoheiHuman || pet?.id == XiaoheiVector.petID, let p = physics.formChangeProgress else { return }
         ctx.saveGState()
         for i in 0..<9 {
             let a = CGFloat(i) / 9 * .pi * 2
@@ -1971,8 +2005,13 @@ enum CatRenderer {
     // MARK: - Floating Mechanical Keycap Popups
 
     private static func drawFloatingKeycaps(in ctx: CGContext, physics: CatPhysics) {
-        for badge in physics.floatingKeycaps {
-            let progress = badge.age / badge.lifetime
+        let atDesk = pet?.id == XiaoheiVector.petID && !physics.catAway
+        for (index, badge) in physics.floatingKeycaps.enumerated() {
+            let progress = badge.age / (atDesk ? 0.59 : badge.lifetime)
+            if atDesk && physics.floatingKeycaps.dropFirst(index + 1).contains(where: {
+                $0.id % 3 == badge.id % 3 && ($0.position.x < CatPhysics.seatAnchor.x) == (badge.position.x < CatPhysics.seatAnchor.x)
+            }) { continue }
+            if progress >= 1 { continue }
             // Spring pop-in scale (starts crisp and readable immediately!)
             let scale: CGFloat
             if badge.age < 0.09 {
@@ -1994,14 +2033,23 @@ enum CatRenderer {
                 .font: font,
                 .foregroundColor: NSColor(calibratedRed: 0.12, green: 0.12, blue: 0.14, alpha: 1.0)
             ]
-            let attrStr = NSAttributedString(string: badge.label, attributes: attrs)
+            let attrStr = PaperArt.attributed(string: badge.label, attributes: attrs)
             let strSize = attrStr.size()
             let w: CGFloat = max(23, ceil(strSize.width) + 12)
             let h: CGFloat = 22
 
             ctx.saveGState()
             ctx.setAlpha(alpha)
-            ctx.translateBy(x: badge.position.x, y: badge.position.y)
+            let badgePosition = badge.position
+            if atDesk {
+                // Keep labels above the wrists and outside the face on this taller figure.
+                let column: CGFloat = badge.position.x < CatPhysics.seatAnchor.x ? 81 : 291
+                let lane = CGFloat(badge.id % 3)
+                ctx.translateBy(x: column, y: 177 - 24*lane - 14*progress)
+                ctx.scaleBy(x: 0.81, y: 0.81)
+            } else {
+                ctx.translateBy(x: badgePosition.x, y: badgePosition.y)
+            }
             ctx.rotate(by: badge.rotation)
             ctx.scaleBy(x: scale, y: scale)
 
@@ -2054,7 +2102,7 @@ enum CatRenderer {
                 ]
                 NSGraphicsContext.saveGraphicsState()
                 NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
-                NSAttributedString(string: glyph, attributes: attrs).draw(at: CGPoint(x: -3, y: -5))
+                PaperArt.attributed(string: glyph, attributes: attrs).draw(at: CGPoint(x: -3, y: -5))
                 NSGraphicsContext.restoreGraphicsState()
             } else if let glyph = sp.noteGlyph {
                 let color = NSColor(calibratedHue: sp.noteHue, saturation: 0.62, brightness: 0.98, alpha: 1)
@@ -2069,7 +2117,7 @@ enum CatRenderer {
                 ]
                 NSGraphicsContext.saveGraphicsState()
                 NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
-                NSAttributedString(string: glyph, attributes: attrs).draw(at: sp.position)
+                PaperArt.attributed(string: glyph, attributes: attrs).draw(at: sp.position)
                 NSGraphicsContext.restoreGraphicsState()
             } else if sp.isSleepZ {
                 let attrs: [NSAttributedString.Key: Any] = [
@@ -2148,13 +2196,14 @@ enum CatRenderer {
         let yawRad = yaw * 0.50
         let pitchRad = pitch * 0.36
         let pal = headphonePalette(coat, eyeTheme: eyeTheme)
-        let k = headSize
+        let vectorHead = pet?.id == XiaoheiVector.petID
+        let k = headSize * (vectorHead ? 1.45 : 1)
         let wedge = pet?.shape.headShape == .wedge
         let headScale: CGFloat = wedge ? 1 : CGFloat(pet?.shape.headWidth ?? 1)
         let cheekShift = yaw * 3.0
         let crownDrop = pitch * 2.0
         let sideX: CGFloat = (wedge ? 44.5 : 43.0) * headScale
-        let crownY: CGFloat = (wedge ? -33.2 : (coat == .siamese ? -31.8 : -32.2)) + crownDrop
+        let crownY: CGFloat = (vectorHead ? -39 : (wedge ? -33.2 : (coat == .siamese ? -31.8 : -32.2))) + crownDrop
 
         func H(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
             CGPoint(x: x * k, y: y * k)
@@ -2316,7 +2365,7 @@ enum CatRenderer {
             .font: NSFont.systemFont(ofSize: 10.5, weight: .semibold),
             .foregroundColor: NSColor(calibratedWhite: 0.97, alpha: 1)
         ]
-        let str = NSAttributedString(string: display, attributes: attrs)
+        let str = PaperArt.attributed(string: display, attributes: attrs)
         let size = str.size()
         let w = size.width + 18
         let h: CGFloat = 20
@@ -2555,7 +2604,7 @@ enum CatRenderer {
 
     /// 截图：举起的爪子上方比个 ✌
     private static func drawPeaceSign(in ctx: CGContext, physics: CatPhysics) {
-        let paw = physics.rightPaw.point
+        let paw = pet?.id == XiaoheiVector.petID ? XiaoheiDeskMotion(physics).handCenter(rightSide: true) : physics.rightPaw.point
         let t = physics.peaceTimer
         let alpha = min(1, (CatPhysics.peaceDuration - t) / 0.2) * min(1, t / 0.3)
         let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 17)]
@@ -2563,7 +2612,7 @@ enum CatRenderer {
         ctx.setAlpha(max(0, alpha))
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
-        NSAttributedString(string: "✌️", attributes: attrs)
+        PaperArt.attributed(string: "✌️", attributes: attrs)
             .draw(at: CGPoint(x: paw.x - 4, y: paw.y - 30 + sin(physics.time * 8) * 1.5))
         NSGraphicsContext.restoreGraphicsState()
         ctx.restoreGState()
@@ -2681,7 +2730,7 @@ enum CatRenderer {
                 glyph = "✓"
                 glyphColor = doneGreen
             }
-            row.append(NSAttributedString(string: glyph + " ", attributes: [.font: boldFont, .foregroundColor: glyphColor]))
+            row.append(PaperArt.attributed(string: glyph + " ", attributes: [.font: boldFont, .foregroundColor: glyphColor]))
             if !line.project.isEmpty {
                 var name = line.project
                 if name.count > 14 { name = String(name.prefix(13)) + "…" }
@@ -2788,7 +2837,7 @@ enum CatRenderer {
             .font: NSFont.systemFont(ofSize: 10.5, weight: .semibold),
             .foregroundColor: NSColor(calibratedRed: 0.95, green: 0.97, blue: 0.90, alpha: 1.0)
         ]
-        let str = NSAttributedString(string: text, attributes: attrs)
+        let str = PaperArt.attributed(string: text, attributes: attrs)
         let sz = str.size()
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)

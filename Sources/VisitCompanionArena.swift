@@ -205,7 +205,7 @@ extension VisitCompanion {
             header: "🥊 「\(profile.displayName)」（⚔️ \(theirs) ⚡ \(stamina)）向你家猫下战书！",
             text: "八角笼里见：你家猫 ⚔️ \(MyCombatPower.shared.value) ⚡ \(MyStamina.shared.value)，"
                 + "胜率 \(Int((chance * 100).rounded()))%，赢 \(win) / 输 \(lose)。不想打就点叉",
-            showReplyButton: true, showDismissButton: true, style: .openedLetter, replyTitle: "应战")
+            showReplyButton: true, showDismissButton: true, style: .openedLetter, replyTitle: "应战", isChallenge: true)
     }
 
     /// 应不应战：应战就由这边掷骰子定输赢，告诉对方，两边一起开打

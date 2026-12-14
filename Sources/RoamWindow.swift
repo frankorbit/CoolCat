@@ -6,6 +6,7 @@ import CoreGraphics
 /// 漫游中的侧身小猫：一个跟着小猫移动的透明小窗口，点击完全穿透
 final class RoamWindow: NSPanel {
     let walkerView = RoamView()
+    var canvasFrame: CGRect { walkerView.preciseFrame ?? frame }
 
     init() {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -37,7 +38,19 @@ final class RoamWindow: NSPanel {
         let size = CGSize(width: CatRenderer.walkerCanvas.width * k, height: CatRenderer.walkerCanvas.height * k)
         let origin = CGPoint(x: feet.x - anchor.x * k,
                              y: feet.y - (CatRenderer.walkerCanvas.height - anchor.y) * k)
-        let frame = CGRect(origin: origin, size: size).integral
+        let canvas = CGRect(origin: origin, size: size)
+        let petID = walkerView.visitor.map { $0.petSpec?.id ?? $0.petID } ?? CatSettings.shared.customPetID
+        let frame: CGRect
+        if petID == XiaoheiVector.petID {
+            // A moving fractional rect otherwise alternates between two integral
+            // widths. Keep a fixed panel and draw the fraction inside it.
+            walkerView.preciseFrame = canvas
+            frame = CGRect(x:floor(origin.x), y:floor(origin.y),
+                           width:ceil(size.width)+1, height:ceil(size.height)+1)
+        } else {
+            walkerView.preciseFrame = nil
+            frame = canvas.integral
+        }
         if frame != self.frame { setFrame(frame, display: false) }
     }
 }
@@ -88,8 +101,8 @@ extension RoamWindow {
         let feet = look.map { CGPoint(x: base.x + $0.offset.x * unit, y: base.y + $0.offset.y * unit) } ?? base
         let anchor = look == nil ? roam.climbWallOnRight.map { CatRenderer.climbAnchor(wallOnRight: $0) }
             ?? CatRenderer.walkerFeet : CatRenderer.walkerFeet
-        window.place(feet: feet, scale: petScale, anchor: anchor)
         window.walkerView.visitor = profile
+        window.place(feet: feet, scale: petScale, anchor: anchor)
         window.walkerView.nameTag = signLines.isEmpty ? profile.displayName + decor.tagSuffix : nil
         window.walkerView.effects = look?.effects ?? []
         var pose = CatRenderer.WalkerPose(
@@ -110,7 +123,7 @@ extension RoamWindow {
         pose.injuries = decor.injuries
         window.walkerView.pose = pose
         // 被拴着、在演反应时不在屏幕边，不用裁
-        let clip = look == nil ? Self.visitorClip(for: roam, frame: window.frame, petScale: petScale) : nil
+        let clip = look == nil ? Self.visitorClip(for: roam, frame: window.canvasFrame, petScale: petScale) : nil
         window.walkerView.clip = clip
         // 鼠标在猫身上停一小会儿才接鼠标（点了出菜单），别的时候照样点穿：
         // 猫常坐在窗口标题栏上，你一晃而过去拖窗口、点红绿灯，不会点到猫
@@ -143,6 +156,8 @@ extension RoamWindow {
 }
 
 final class RoamView: NSView {
+    private var xiaoheiContacts=XiaoheiContacts()
+    fileprivate var preciseFrame: CGRect?
     var pose = CatRenderer.WalkerPose(pose: .stand, phase: 0, facing: 1, air: 0, time: 0, blink: false)
     /// 沿屏幕边裁剪（画布坐标）：屏幕外的部分不画，多屏时不会画到隔壁屏上
     var clip: (edge: RoamEdge, at: CGFloat)?
@@ -173,7 +188,14 @@ final class RoamView: NSView {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         ctx.clear(bounds)
         ctx.saveGState()
-        ctx.scaleBy(x: bounds.width / CatRenderer.walkerCanvas.width, y: bounds.height / CatRenderer.walkerCanvas.height)
+        let size = preciseFrame?.size ?? bounds.size
+        let unit = size.width / CatRenderer.walkerCanvas.width
+        let sy = size.height / CatRenderer.walkerCanvas.height
+        if let preciseFrame, let window {
+            ctx.translateBy(x: preciseFrame.minX-window.frame.minX, y: window.frame.maxY-preciseFrame.maxY)
+            ctx.clip(to: CGRect(origin: .zero, size: size))
+        }
+        ctx.scaleBy(x:unit, y:sy)
         if let clip {
             let w = CatRenderer.walkerCanvas.width, h = CatRenderer.walkerCanvas.height
             switch clip.edge {
@@ -185,7 +207,15 @@ final class RoamView: NSView {
         // 木桩在猫后面；金星、小鱼干在猫前面
         drawEffects(in: ctx, front: false)
         CatRenderer.drawing(as: visitor) {
-            CatRenderer.drawWalker(in: ctx, pose: pose)
+            CatRenderer.refreshWalkerPet(coat:CatRenderer.walkerLook.coat)
+            var rendered=pose
+            if CatRenderer.pet?.id==XiaoheiVector.petID,let window {
+                let frame = preciseFrame ?? window.frame
+                let origin=CGPoint(x:frame.minX+CatRenderer.walkerFeet.x*unit,
+                    y:-frame.maxY+CatRenderer.walkerFeet.y*sy)
+                rendered=xiaoheiContacts.update(pose,origin:origin,scale:unit,verticalScale:sy)
+            } else {xiaoheiContacts=XiaoheiContacts()}
+            CatRenderer.drawWalker(in: ctx, pose: rendered)
         }
         drawEffects(in: ctx, front: true)
         if let nameTag, !nameTag.isEmpty {
@@ -198,7 +228,7 @@ final class RoamView: NSView {
     private func drawNameTag(_ name: String, in ctx: CGContext) {
         let font = NSFont.systemFont(ofSize: 11, weight: .semibold)
         let label = clickHint ? "\(name) · 点击逗它" : name
-        let text = NSAttributedString(string: label, attributes: [.font: font, .foregroundColor: NSColor.white])
+        let text = PaperArt.attributed(string: label, attributes: [.font: font, .foregroundColor: NSColor.white])
         let size = text.size()
         let width = size.width + 14
         let height = size.height + 5

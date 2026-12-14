@@ -20,6 +20,8 @@ struct VisitBubbleContent: Equatable {
     var replyTitle = "回话"
     /// 带话附的图（画在信纸正文下面，点了放大看）
     var image: NSImage?
+    var isTripReport = false
+    var isChallenge = false
 }
 
 // MARK: - Bubble Window
@@ -173,6 +175,8 @@ private final class VisitBubbleView: NSView {
     private var hoveredButton: HoveredButton = .none
 
     private var content = VisitBubbleContent(header: nil, text: "", showReplyButton: false, showDismissButton: false)
+    private var paperLetter: PaperLetter?
+    private var reduceMotion = false
     private var openProgress: CGFloat = 1
     private var headerAttr: NSAttributedString?
     private var textAttr = NSAttributedString(string: "")
@@ -194,14 +198,14 @@ private final class VisitBubbleView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     func updateTailX(_ x: CGFloat) {
-        guard abs(x - tailX) > 0.5 else { return }
+        guard paperLetter == nil, abs(x - tailX) > 0.5 else { return }
         tailX = x
         needsDisplay = true
     }
 
     func updateOpenProgress(_ progress: CGFloat) {
-        let clamped = min(max(progress, 0), 1)
-        guard abs(clamped - openProgress) > 0.005 else { return }
+        let clamped = reduceMotion ? 1 : min(max(progress, 0), 1)
+        guard clamped != openProgress else { return }
         openProgress = clamped
         if !canInteractWithPaper && hoveredButton != .none {
             hoveredButton = .none
@@ -211,12 +215,14 @@ private final class VisitBubbleView: NSView {
     }
 
     private var canInteractWithPaper: Bool {
-        content.style == .openedLetter && openProgress >= 0.85
+        content.style == .openedLetter && openProgress >= (paperLetter == nil ? 0.85 : 0.94)
     }
 
     func configure(content: VisitBubbleContent) -> CGSize {
         resetHover()
         self.content = content
+        paperLetter = nil
+        reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let m = Self.shadowMargin
 
         let headerFont = NSFont.systemFont(ofSize: 10, weight: .semibold)
@@ -243,7 +249,7 @@ private final class VisitBubbleView: NSView {
 
         switch content.style {
         case .openedLetter:
-            openProgress = 0
+            openProgress = reduceMotion ? 1 : 0
             sealedCardRect = .zero
             sealedIconRect = .zero
 
@@ -251,6 +257,14 @@ private final class VisitBubbleView: NSView {
             // 药丸跟着字宽走：「回话」两个字 44 点，「开门看信」这种四个字的要更宽
             let replyLabelWidth = ceil(Self.replyLabel(content.replyTitle).size().width)
             let replyWidth: CGFloat = content.showReplyButton ? max(44, replyLabelWidth + 18) : 0
+            if let paper = PaperLetter(content, imageSize: imageSize, replyWidth: replyWidth) {
+                paperLetter = paper
+                dismissRect = paper.dismiss
+                replyRect = paper.reply
+                imageRect = paper.image
+                needsDisplay = true
+                return paper.size
+            }
             let firstLineW = headerAttr != nil ? headerSize.width + dismissReserve : textW + dismissReserve
             let bodyMinW = max(firstLineW, textW, replyWidth, imageSize?.width ?? 0)
             let paperW = max(124, Self.padX * 2 + bodyMinW)
@@ -431,7 +445,15 @@ private final class VisitBubbleView: NSView {
         ctx.clear(bounds)
         switch content.style {
         case .openedLetter:
-            drawOpenedLetter(in: ctx)
+            if let paperLetter {
+                paperLetter.draw(in: ctx, progress: openProgress) {
+                    if let imageRect, let image = content.image { drawLetterImage(image, in: ctx, rect: imageRect) }
+                    if let replyRect { drawReplyButton(in: ctx, rect: replyRect) }
+                    if let dismissRect { drawDismissButton(in: ctx, rect: dismissRect) }
+                }
+            } else {
+                drawOpenedLetter(in: ctx)
+            }
         case .sealedSending:
             drawSealedSending(in: ctx)
         }
@@ -621,7 +643,11 @@ private final class VisitBubbleView: NSView {
         ctx.strokePath()
         ctx.restoreGState()
 
-        drawMiniSealedEnvelope(in: ctx, rect: sealedIconRect)
+        if let letter = PaperArt.asset("closed") {
+            PaperArt.draw(letter, in: sealedIconRect)
+        } else {
+            drawMiniSealedEnvelope(in: ctx, rect: sealedIconRect)
+        }
 
         if let headerAttr {
             headerAttr.draw(in: headerRect)
@@ -678,12 +704,20 @@ private final class VisitBubbleView: NSView {
         let circle = CGPath(ellipseIn: rect, transform: nil)
         ctx.saveGState()
         ctx.addPath(circle)
-        ctx.setFillColor(NSColor(calibratedRed: 46/255, green: 38/255, blue: 32/255, alpha: hovered ? 0.18 : 0.08).cgColor)
-        ctx.fillPath()
-        ctx.setStrokeColor(hovered
-            ? NSColor(calibratedRed: 46/255, green: 38/255, blue: 32/255, alpha: 1).cgColor
-            : NSColor(calibratedRed: 110/255, green: 94/255, blue: 79/255, alpha: 0.9).cgColor)
-        ctx.setLineWidth(1.3)
+        if paperLetter != nil {
+            ctx.setFillColor(NSColor(srgbRed: 0.92, green: 0.67, blue: 0.38, alpha: hovered ? 0.46 : 0.22).cgColor)
+            ctx.setStrokeColor(NSColor(srgbRed: 0.75, green: 0.49, blue: 0.28, alpha: 0.45).cgColor)
+            ctx.setLineWidth(0.45)
+            ctx.drawPath(using: .fillStroke)
+            ctx.setStrokeColor(NSColor(srgbRed: 0.55, green: 0.34, blue: 0.20, alpha: 1).cgColor)
+        } else {
+            ctx.setFillColor(NSColor(calibratedRed: 46/255, green: 38/255, blue: 32/255, alpha: hovered ? 0.18 : 0.08).cgColor)
+            ctx.fillPath()
+            ctx.setStrokeColor(hovered
+                ? NSColor(calibratedRed: 46/255, green: 38/255, blue: 32/255, alpha: 1).cgColor
+                : NSColor(calibratedRed: 110/255, green: 94/255, blue: 79/255, alpha: 0.9).cgColor)
+        }
+        ctx.setLineWidth(paperLetter == nil ? 1.3 : 1.8)
         ctx.setLineCap(.round)
         let inset: CGFloat = 4.8
         ctx.move(to: CGPoint(x: rect.minX + inset, y: rect.minY + inset))

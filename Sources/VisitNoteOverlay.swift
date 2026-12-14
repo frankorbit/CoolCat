@@ -274,13 +274,13 @@ final class VisitNoteView: NSView {
         }
         let font = NSFont.systemFont(ofSize: 16, weight: .semibold)
         let color = filled ? NSColor.white : accent
-        let label = NSAttributedString(string: title, attributes: [.font: font, .foregroundColor: color])
+        let label = PaperArt.attributed(string: title, attributes: [.font: font, .foregroundColor: color])
         let size = label.size()
         label.draw(at: CGPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2))
     }
 
     private func drawCentered(_ string: String, font: NSFont, top: CGFloat, color: NSColor = .black) {
-        let label = NSAttributedString(string: string, attributes: [.font: font, .foregroundColor: color])
+        let label = PaperArt.attributed(string: string, attributes: [.font: font, .foregroundColor: color])
         let size = label.size()
         label.draw(at: CGPoint(x: bounds.midX - size.width / 2, y: top))
     }

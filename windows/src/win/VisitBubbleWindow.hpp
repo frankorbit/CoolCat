@@ -14,6 +14,7 @@
 #include "../core/CatPhysics.hpp"
 #include "../core/VisitBubbleArt.hpp"
 #include "VisitLetterImage.hpp"
+#include "PaperLetter.hpp"
 
 namespace coolcat {
 
@@ -79,7 +80,12 @@ public:
         currentContent_ = content;
         syncCallbacks();
         visit_win::MeasureCanvas measure;
-        const Size size = view_.configure(measure.canvas(), content);
+        Size size = view_.configure(measure.canvas(), content);
+        paper_.reset();
+        if (content.style == VisitBubbleStyle::openedLetter && PaperLetter::available()) {
+            paper_.emplace();
+            size = paper_->configure(measure.canvas(), view_);
+        }
         if (size.width != currentSize_.width || size.height != currentSize_.height) {
             currentSize_ = size;
             frameDirty_ = true;
@@ -186,12 +192,16 @@ private:
         syncCallbacks();
         const Rect frame{lastOrigin_->x, lastOrigin_->y, std::ceil(currentSize_.width * scale_),
                          std::ceil(currentSize_.height * scale_)};
-        surface_->render(visit_win::toWindowsRect(frame), scale_, [this](Canvas& ctx) { view_.draw(ctx); });
+        surface_->render(visit_win::toWindowsRect(frame), scale_, [this](Canvas& ctx) {
+            if (paper_) paper_->draw(ctx, view_);
+            else view_.draw(ctx);
+        });
         view_.needsDisplay = false;
         frameDirty_ = false;
     }
 
     VisitBubbleView view_;
+    std::optional<PaperLetter> paper_;
     std::unique_ptr<VisitLayeredSurface> surface_;
     std::optional<VisitBubbleContent> currentContent_;
     Size currentSize_{};

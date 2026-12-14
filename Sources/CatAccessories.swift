@@ -13,7 +13,7 @@ extension CatRenderer {
         let neckTilt = physics.headTilt.value * 0.5
         let cN = cos(neckTilt), sN = sin(neckTilt)
         let yawShift = physics.headYaw.value * 4
-        let thickness: CGFloat = isScarf ? 11 : 5.2
+        let thickness: CGFloat = isScarf ? (pet?.id == XiaoheiVector.petID ? 8 : 11) : 5.2
         let edgeY: CGFloat = neck.isWedge ? (isScarf ? 32.0 : 31.5) : (isScarf ? 25.5 : 23.5)
 
         func sampleNeckX(_ curve: (CGPoint, CGPoint, CGPoint, CGPoint)) -> CGFloat {
@@ -156,7 +156,7 @@ extension CatRenderer {
         // 垂下来的围巾尾巴（先画，压在脖子那圈下面）：跟着身体晃
         let sway = -physics.bodyShiftX.velocity * 0.02 + sin(physics.time * 1.7) * 1.2
         let root = CGPoint(x: midX + halfW * 0.38 + yawShift * 0.5, y: baseRingY + dip + 1.5)
-        let endPt = CGPoint(x: root.x + 5 + sway, y: root.y + 33)
+        let endPt = CGPoint(x: root.x + 5 + sway, y: root.y + (pet?.id == XiaoheiVector.petID ? 22 : 33))
         let ctrlY = (root.y + endPt.y) * 0.5
         let tail = CGMutablePath()
         tail.move(to: CGPoint(x: root.x - 6, y: root.y))

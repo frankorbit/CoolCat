@@ -55,7 +55,7 @@ extension VisitCompanion {
 
     private func showTripNote(header: String, lines: [String], home: Bool, duration: CFTimeInterval) {
         let content = VisitBubbleContent(header: header, text: lines.joined(separator: "\n"), showReplyButton: false,
-                                         showDismissButton: true, style: .openedLetter)
+                                         showDismissButton: true, style: .openedLetter, isTripReport: true)
         if tripNote?.content != content { onTripNote?(header + "｜" + lines.joined(separator: "；")) }
         if var note = tripNote {
             guard note.content != content || note.home != home else { return }

@@ -6,8 +6,11 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="${1:-$ROOT/windows/CoolCat.exe}"
 command -v x86_64-w64-mingw32-g++ >/dev/null || { echo "[ERROR] 没找到 mingw-w64：brew install mingw-w64" >&2; exit 1; }
+RES_DIR="$(mktemp -d)"
+trap 'rm -f "$RES_DIR/PaperIcons.o"; rmdir "$RES_DIR"' EXIT
+(cd "$ROOT/windows" && x86_64-w64-mingw32-windres PaperIcons.rc -O coff -o "$RES_DIR/PaperIcons.o")
 x86_64-w64-mingw32-g++ -std=c++17 -O2 -mwindows -municode -DUNICODE -D_UNICODE \
     -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00 -static -Wall \
-    "$ROOT/windows/src/main.cpp" -o "$OUT" \
+    "$ROOT/windows/src/main.cpp" "$RES_DIR/PaperIcons.o" -o "$OUT" \
     -luser32 -lgdi32 -lgdiplus -lshell32 -ladvapi32 -lwinhttp -lwtsapi32 -ldwmapi -lws2_32 -ldnsapi -liphlpapi -lole32 -loleaut32 -lwindowscodecs -lshlwapi -lcomdlg32 -limm32 -luuid
 echo "==> $OUT"

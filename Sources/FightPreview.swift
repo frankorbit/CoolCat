@@ -162,7 +162,7 @@ enum FightPreview {
     /// 漫画对白：白底圆角框、粗字
     private static func drawShout(_ string: String, at center: CGPoint, size: CGFloat, in ctx: CGContext) {
         let font = NSFont.systemFont(ofSize: size, weight: .heavy)
-        let box = NSAttributedString(string: string, attributes: [.font: font]).size()
+        let box = PaperArt.attributed(string: string, attributes: [.font: font]).size()
         let rect = CGRect(x: center.x - box.width / 2 - 10, y: center.y - box.height / 2 - 5, width: box.width + 20,
                           height: box.height + 10)
         ctx.addPath(CGPath(roundedRect: rect, cornerWidth: rect.height / 2, cornerHeight: rect.height / 2,
@@ -289,7 +289,7 @@ enum FightPreview {
             var pose = ShowcaseArt.walkerPose(.stand, facing: facing, time: CGFloat(index) * 0.4)
             pose.injuries = Set(cell.0)
             drawGuest(pose, feet: feet, scale: scale, tag: nil, in: ctx)
-            let width = NSAttributedString(string: cell.1, attributes: [.font: font]).size().width
+            let width = PaperArt.attributed(string: cell.1, attributes: [.font: font]).size().width
             ShowcaseArt.text(cell.1, at: CGPoint(x: centerX - width / 2, y: floorY + 12), size: 13, weight: .semibold,
                              color: CatRenderer.rgb(0x4A4D57), in: ctx)
         }

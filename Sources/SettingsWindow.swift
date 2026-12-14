@@ -47,7 +47,7 @@ struct VisitPeerSummary: Identifiable, Equatable {
 }
 
 enum SettingsDemo {
-    case typing, life, meeting, claude, codex, agy, gift, roam, peek, nap, hop, holiday, sign, knock
+    case typing, life, meeting, claude, codex, agy, gift, roam, tricks, peek, nap, hop, holiday, sign, knock
     case visit, visitFullScreen, visitUrgent
 }
 
@@ -380,7 +380,7 @@ struct SettingsCard<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if let title {
-                Text(title)
+                PaperArt.label(title)
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundColor(.secondary)
                     .padding(.leading, 4)
@@ -419,9 +419,9 @@ struct SettingsRow<Trailing: View>: View {
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 13))
+                PaperArt.label(title).font(.system(size: 13))
                 if let subtitle {
-                    Text(subtitle)
+                    PaperArt.label(subtitle)
                         .font(.system(size: 11))
                         .foregroundColor(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -458,7 +458,7 @@ struct InfoRow: View {
 
     var body: some View {
         SettingsRow(title: title) {
-            Text(value)
+            PaperArt.label(value)
                 .font(.system(size: 12))
                 .foregroundColor(valueColor)
                 .multilineTextAlignment(.trailing)
@@ -474,7 +474,7 @@ struct ActionRow: View {
 
     var body: some View {
         SettingsRow(title: title, subtitle: subtitle) {
-            Button(button, action: action)
+            Button(action: action) { PaperArt.label(button) }
         }
     }
 }
@@ -651,7 +651,7 @@ private struct AppearancePane: View {
                 }
                 RowDivider()
                 SettingsRow(title: "装扮", subtitle: "在「亲密度」里随等级解锁") {
-                    Text(CatSettings.shared.accessory.title).font(.system(size: 12)).foregroundColor(.secondary)
+                    PaperArt.label(CatSettings.shared.accessory.title).font(.system(size: 12)).foregroundColor(.secondary)
                 }
             }
             SettingsCard(title: "节日") {
@@ -873,6 +873,12 @@ private struct InteractionPane: View {
                     store.host.runDemo(.roam)
                 }
                 RowDivider()
+                if store.settings.customPetID == XiaoheiVector.petID {
+                    ActionRow(title: "小黑特技", subtitle: "跳下键盘，依次表演后空翻、挥爪、连跳、弓背和扑蝶。", button: "表演") {
+                        store.host.runDemo(.tricks)
+                    }
+                    RowDivider()
+                }
                 ActionRow(title: "偷看一下 👀", subtitle: "预览用：溜达时会随机躲到屏幕边外，只露脑袋和两只爪子偷看你", button: "看看") {
                     store.host.runDemo(.peek)
                 }
@@ -903,7 +909,7 @@ private struct InteractionPane: View {
                         Picker("", selection: Binding(get: { CatSettings.shared.visitDoorMode },
                                                       set: { store.host.setVisitDoor($0); store.refresh() })) {
                             ForEach(VisitDoorMode.allCases, id: \.self) { door in
-                                Text(door.shortTitle).tag(door)
+                                PaperArt.label(door.shortTitle).tag(door)
                             }
                         }
                         .labelsHidden()
@@ -937,9 +943,9 @@ private struct InteractionPane: View {
                 RowDivider()
                 SettingsRow(title: "客人预览", subtitle: "预览用：假装「阿橘」带话来串门（不走网络）") {
                     HStack(spacing: 6) {
-                        Button("💌 信封") { store.host.runDemo(.visit) }
-                        Button("📜 全屏") { store.host.runDemo(.visitFullScreen) }
-                        Button("🚨 加急") { store.host.runDemo(.visitUrgent) }
+                        Button(action: { store.host.runDemo(.visit) }) { PaperArt.label("💌 信封") }
+                        Button(action: { store.host.runDemo(.visitFullScreen) }) { PaperArt.label("📜 全屏") }
+                        Button(action: { store.host.runDemo(.visitUrgent) }) { PaperArt.label("🚨 加急") }
                     }
                 }
             }
@@ -986,11 +992,11 @@ private struct BondPane: View {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text("Lv\(level.level)").font(.system(size: 30, weight: .heavy, design: .rounded))
                             .foregroundColor(SettingsPane.bond.tint)
-                        Text(level.title).font(.system(size: 18, weight: .semibold))
+                        PaperArt.label(level.title).font(.system(size: 18, weight: .semibold))
                     }
                     ProgressView(value: min(1, max(0, progress)))
                         .accentColor(SettingsPane.bond.tint)
-                    Text(next.map { "\(bond.points) / \($0.threshold) · 下一级「\($0.title)」解锁 \($0.unlock?.title ?? "")" }
+                    PaperArt.label(next.map { "\(bond.points) / \($0.threshold) · 下一级「\($0.title)」解锁 \($0.unlock?.title ?? "")" }
                          ?? "\(bond.points) 分 · 满级啦，你们是最好的朋友")
                         .font(.system(size: 12))
                         .foregroundColor(.secondary)
@@ -1038,7 +1044,7 @@ private struct BondStat: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text(value).font(.system(size: 17, weight: .semibold, design: .rounded))
+            PaperArt.label(value).font(.system(size: 17, weight: .semibold, design: .rounded))
             Text(label).font(.system(size: 10)).foregroundColor(.secondary)
         }
     }
@@ -1055,10 +1061,10 @@ private struct AccessoryTile: View {
         let need = BondLog.levels.first { $0.unlock == accessory }
         Button(action: action) {
             VStack(spacing: 4) {
-                Text(emoji).font(.system(size: 24))
+                PaperArt.label(emoji, size: 26).font(.system(size: 24))
                     .opacity(unlocked ? 1 : 0.35)
                 Text(name).font(.system(size: 11, weight: .medium))
-                Text(unlocked ? (selected ? "戴着" : " ") : "🔒 Lv\(need?.level ?? 0)")
+                PaperArt.label(unlocked ? (selected ? "戴着" : " ") : "🔒 Lv\(need?.level ?? 0)")
                     .font(.system(size: 10))
                     .foregroundColor(selected ? SettingsPane.bond.tint : .secondary)
             }
@@ -1118,7 +1124,7 @@ private struct UnlockRow<Trailing: View>: View {
         SettingsRow(title: title, subtitle: subtitle) {
             HStack(spacing: 10) {
                 trailing
-                Text(level >= need ? "已解锁" : "🔒 Lv\(need)")
+                PaperArt.label(level >= need ? "已解锁" : "🔒 Lv\(need)")
                     .font(.system(size: 12))
                     .foregroundColor(level >= need ? .green : .secondary)
             }
@@ -1226,7 +1232,7 @@ private struct VisitNotesSection: View {
                         subtitle: "对方未指定样式（或老版本同事）时，按这里选的样式展示") {
                 Picker("", selection: store.binding(\.visitNoteDefaultStyle)) {
                     ForEach(VisitNoteStyle.allCases, id: \.self) { style in
-                        Text(style.shortTitle).tag(style)
+                        PaperArt.label(style.shortTitle).tag(style)
                     }
                 }
                 .labelsHidden()

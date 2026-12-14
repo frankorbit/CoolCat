@@ -354,7 +354,35 @@ struct RoamDirector {
     /// 这一趟在雪里待了这么久，下到没雪的地方时甩一甩全身
     static let snowBeforeBodyShake: CGFloat = 2.5
 
+    enum Trick: Int, CaseIterable {
+        case backflip, wave, doubleHop, arch, butterfly
+        var duration: CGFloat {
+            switch self {
+            case .backflip: return 1.72
+            case .wave: return 2.05
+            case .doubleHop: return 1.78
+            case .arch: return 1.85
+            case .butterfly: return 3.86
+            }
+        }
+    }
+
+    var allowsTricks = false
+    private(set) var showTricks = false
+    private var nextTrick = Trick.backflip
+    var trick: (kind: Trick, time: CGFloat)? {
+        if case .trick(let kind, let time) = activity { return (kind, time) }
+        return nil
+    }
+
+    mutating func showTricksNow() {
+        guard isHome else { return }
+        showTricks = true
+        goOutNow()
+    }
+
     enum Activity: Equatable {
+        case trick(Trick, CGFloat)
         case walk(toX: CGFloat, run: Bool)
         case peek(Peek)
         case nap(Nap)
@@ -452,6 +480,7 @@ struct RoamDirector {
             }
         case .land: return .land
         case .sit: return .sit
+        case .trick: return .stand
         case .peek(let p): return p.t < p.start ? .crouch : .peek
         case .nap: return .curl
         case .climb: return .climb
@@ -802,14 +831,16 @@ struct RoamDirector {
             guard !world.mustStayHome, !world.userActive, cooldown <= 0 else {
                 forced = false
                 forcedKnock = false
+                showTricks = false
                 return events
             }
             let idleEnough = world.keyIdle > Self.idleBeforeWander && world.keyIdle < Self.napAfter
             if forced || (world.wanderAllowed && idleEnough && checkTimer <= 0 && random() < 0.3) {
                 tripForced = forced
                 forced = false
-                startTrip(world: world)
-                considerKnockErrand(world: world)
+                showTricks = showTricks && allowsTricks
+                startTrip(world: world, toFloor: showTricks)
+                if !showTricks { considerKnockErrand(world: world) }
                 events.append(.leftSeat)
             } else if checkTimer <= 0 {
                 checkTimer = 5
@@ -878,7 +909,7 @@ struct RoamDirector {
         playCooldown = max(0, playCooldown - dt)
         followPlacedTrinket(world: world)
         // 送牌、推东西、踢文件的路上、陪你专注、或停着吃鱼被摸时不被光标勾走
-        if !world.holdStill && !returning && !delivering && knockGoal == nil && !keepingCompany && !kicking
+        if !showTricks && !world.holdStill && !returning && !delivering && knockGoal == nil && !keepingCompany && !kicking
             && !visiting && (!romping || playSession) {
             considerCursorPlay(world: world)
         }
@@ -1057,6 +1088,20 @@ struct RoamDirector {
             }
             let nt = t + dt
             activity = nt >= duration ? nil : .land(t: nt, duration: duration, skidding: skidding)
+        case .trick(let kind, let elapsed):
+            currentSpeed *= exp(-18 * dt)
+            let t = elapsed + dt
+            if t < kind.duration && allowsTricks {
+                activity = .trick(kind, t)
+            } else if showTricks && allowsTricks && !returning && !kicking && !delivering &&
+                        !keepingCompany && !visiting && !romping,
+                      let next = Trick(rawValue: kind.rawValue + 1) {
+                activity = .trick(next, max(0,t-kind.duration))
+            } else {
+                if showTricks { budget = 0 }
+                showTricks = false
+                activity = nil
+            }
         case .sit(let remaining):
             currentSpeed *= exp(-18 * dt)
             if remaining - dt <= 0 {
@@ -1197,7 +1242,7 @@ struct RoamDirector {
 
     private func isGrounded(_ a: Activity) -> Bool {
         switch a {
-        case .walk, .sit, .land, .crouch, .nap, .stalk, .sign, .shake, .knock, .kick, .away: return true
+        case .walk, .sit, .trick, .land, .crouch, .nap, .stalk, .sign, .shake, .knock, .kick, .away: return true
         case .jump, .fall, .peek, .pounce, .climb, .carried: return false
         }
     }
@@ -1497,7 +1542,7 @@ struct RoamDirector {
             pendingClimb = nil
             resumeStalk = false
             switch activity {
-            case .jump, .fall, .pounce, .crouch, .climb:
+            case .jump, .fall, .pounce, .crouch, .trick, .climb:
                 break                                   // 让这一下做完，落地后再规划
             case .kick:
                 break                                   // 正在踢文件：踢完再去
@@ -1543,7 +1588,7 @@ struct RoamDirector {
                 returningUrgently = false
             }
             switch activity {
-            case .jump, .fall, .pounce, .crouch, .climb:
+            case .jump, .fall, .pounce, .crouch, .trick, .climb:
                 break                                   // 让这一下做完，落地后再去
             case .nap(var nap):
                 nap.wakeNow(startled: false)            // 在别处睡着呢：醒过来换个地方接着睡
@@ -1599,7 +1644,7 @@ struct RoamDirector {
                 returningUrgently = false
             }
             switch activity {
-            case .jump, .fall, .pounce, .crouch, .climb:
+            case .jump, .fall, .pounce, .crouch, .trick, .climb:
                 break                                   // 让这一下做完，落地后再去
             case .nap(var nap):
                 nap.wakeNow(startled: true)             // 一激灵醒来就去
@@ -1705,7 +1750,7 @@ struct RoamDirector {
             returning = false
             returningUrgently = false
             switch activity {
-            case .jump, .fall, .pounce, .crouch, .climb:
+            case .jump, .fall, .pounce, .crouch, .trick, .climb:
                 break                                   // 让这一下做完，落地后再走
             case .nap(var nap):
                 nap.wakeNow(startled: false)
@@ -1780,7 +1825,7 @@ struct RoamDirector {
                 returningUrgently = false
             }
             switch activity {
-            case .jump, .fall, .pounce, .crouch, .climb, .stalk:
+            case .jump, .fall, .pounce, .crouch, .trick, .climb, .stalk:
                 break                                   // 让这一下做完
             case .sit where greetingSit:
                 break                                   // 刚打完招呼坐着：保留坐姿直到结束
@@ -2258,6 +2303,24 @@ struct RoamDirector {
             }
             return
         }
+        // Reserve a clear patch of floor for the explicit demo. Ordinary
+        // wandering gets just one trick, in rotation, after the first leg.
+        let margin = 97 * k
+        if showTricks && allowsTricks && id == world.floor.id {
+            if here.width > 2 * margin && !here.contains(x:pos.x,margin:margin) {
+                let x = min(here.maxX-margin,max(here.minX+margin,pos.x))
+                activity = .walk(toX:x,run:false)
+            } else {
+                activity = .trick(.backflip, 0)
+            }
+            return
+        }
+        if allowsTricks && stepsThisTrip == 2 && !forcedNap && forcedHops == 0 &&
+            here.contains(x:pos.x,margin:margin) && world.screenTop-pos.y > 185*k {
+            activity = .trick(nextTrick, 0)
+            nextTrick = Trick(rawValue:nextTrick.rawValue+1) ?? .backflip
+            return
+        }
         // 刚跳下座位：多半先走远一段再说，不然总在键盘边上打转
         let free = forcedHops == 0 && !forcedNap
         if free, stepsThisTrip == 1, id == world.floor.id, random() < 0.7 {
@@ -2440,6 +2503,10 @@ struct RoamDirector {
         returning = true
         returningUrgently = returningUrgently || run
         budget = 0
+        showTricks = false
+        // Finish the airborne section before returning to the keyboard.
+        if case .trick(let kind, let t) = activity,
+           (kind == .backflip || kind == .doubleHop) && t > 0.32 { return }
         // 正在跳的那一下让它跳完，落地后再规划
         if case .jump = activity { return }
         if case .pounce = activity { return }

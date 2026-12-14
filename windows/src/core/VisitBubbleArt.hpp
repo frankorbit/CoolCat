@@ -33,11 +33,12 @@ struct VisitBubbleContent {
     std::string replyTitle = "回话";
     /// 带话附的图（画在信纸正文下面，点了放大看）
     std::optional<CanvasImage> image;
+    bool isTripReport = false;
 
     bool operator==(const VisitBubbleContent& other) const {
         const bool sameImage = image.has_value() == other.image.has_value() &&
                                (!image || image->handle == other.image->handle);
-        return header == other.header && text == other.text && showReplyButton == other.showReplyButton &&
+        return isTripReport == other.isTripReport && header == other.header && text == other.text && showReplyButton == other.showReplyButton &&
                showDismissButton == other.showDismissButton && style == other.style &&
                replyTitle == other.replyTitle && sameImage;
     }
@@ -109,7 +110,7 @@ public:
 
     void updateOpenProgress(float progress) {
         const float clamped = std::min(std::max(progress, 0.0f), 1.0f);
-        if (!(std::fabs(clamped - openProgress_) > 0.005f)) return;
+        if (clamped == openProgress_) return;
         openProgress_ = clamped;
         if (!canInteractWithPaper() && hoveredButton_ != HoveredButton::none) {
             hoveredButton_ = HoveredButton::none;
@@ -122,6 +123,7 @@ public:
     Size configure(Canvas& measure, const VisitBubbleContent& content) {
         resetHover();
         content_ = content;
+        usesPaper_ = false;
         const float m = shadowMargin;
 
         if (content.header && !content.header->empty()) {
@@ -296,6 +298,18 @@ public:
         return HoveredButton::none;
     }
 
+    void setPaperControls(std::optional<Rect> image, std::optional<Rect> reply, std::optional<Rect> dismiss) {
+        usesPaper_ = true;
+        imageRect_ = image;
+        replyRect_ = reply;
+        dismissRect_ = dismiss;
+    }
+    void drawControls(Canvas& ctx) {
+        if (imageRect_ && content_.image) drawLetterImage(ctx, *content_.image, *imageRect_);
+        if (replyRect_) drawReplyButton(ctx, *replyRect_);
+        if (dismissRect_) drawDismissButton(ctx, *dismissRect_);
+    }
+
     // MARK: 画
 
     void draw(Canvas& ctx) {
@@ -311,8 +325,9 @@ private:
     static Font replyLabelFont() { return {10.5f, 0.3f}; }
     static Color replyLabelColor() { return {184.0f / 255, 56.0f / 255, 64.0f / 255, 1}; }
 
+    bool usesPaper_ = false;
     bool canInteractWithPaper() const {
-        return content_.style == VisitBubbleStyle::openedLetter && openProgress_ >= 0.85f;
+        return content_.style == VisitBubbleStyle::openedLetter && openProgress_ >= (usesPaper_ ? 0.94f : 0.85f);
     }
 
     void setCursor(bool pointingHand) {
@@ -550,11 +565,22 @@ private:
         const Path circle = Path::ellipseIn(rect);
         ctx.saveGState();
         ctx.addPath(circle);
-        ctx.setFillColor(Color{46.0f / 255, 38.0f / 255, 32.0f / 255, hovered ? 0.18f : 0.08f});
-        ctx.fillPath();
-        ctx.setStrokeColor(hovered ? Color{46.0f / 255, 38.0f / 255, 32.0f / 255, 1}
-                                   : Color{110.0f / 255, 94.0f / 255, 79.0f / 255, 0.9f});
-        ctx.setLineWidth(1.3f);
+        if (usesPaper_) {
+            ctx.setFillColor(Color{0.92f,0.67f,0.38f,hovered ? 0.46f : 0.22f});
+            ctx.fillPath();
+            ctx.addPath(circle);
+            ctx.setStrokeColor(Color{0.75f,0.49f,0.28f,0.45f});
+            ctx.setLineWidth(0.45f);
+            ctx.strokePath();
+            ctx.setStrokeColor(Color{0.55f,0.34f,0.20f,1});
+            ctx.setLineWidth(1.8f);
+        } else {
+            ctx.setFillColor(Color{46.0f / 255, 38.0f / 255, 32.0f / 255, hovered ? 0.18f : 0.08f});
+            ctx.fillPath();
+            ctx.setStrokeColor(hovered ? Color{46.0f / 255, 38.0f / 255, 32.0f / 255, 1}
+                                       : Color{110.0f / 255, 94.0f / 255, 79.0f / 255, 0.9f});
+            ctx.setLineWidth(1.3f);
+        }
         ctx.setLineCap(LineCap::Round);
         const float inset = 4.8f;
         ctx.move(Pt{rect.minX() + inset, rect.minY() + inset});

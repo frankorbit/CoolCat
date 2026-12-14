@@ -16,9 +16,11 @@
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <shellapi.h>
+#include <commctrl.h>
 #include <winhttp.h>
 #include <objidl.h>
 #include <gdiplus.h>
+#include "win/PaperIcons.hpp"
 #include <wtsapi32.h>
 #include <string>
 #include <vector>
@@ -1424,6 +1426,30 @@ void suggestAgentIntegrationIfNeeded(AppState& app) {
 }
 
 void showInfoMessage(AppState& app, const std::string& title, const std::string& message) {
+    auto caption = utf8ToWide(title);
+    const auto mark = paper::next(caption);
+    if (mark.image && mark.start + mark.count == caption.size()) {
+        // Only the v6 common controls expose TaskDialogIndirect. Keep MessageBox for older hosts.
+        const HMODULE common = GetModuleHandleW(L"comctl32.dll");
+        auto show = common ? reinterpret_cast<decltype(&TaskDialogIndirect)>(
+            GetProcAddress(common, "TaskDialogIndirect")) : nullptr;
+        HICON icon = nullptr;
+        if (show && mark.image->GetHICON(&icon) == Gdiplus::Ok && icon) {
+            caption.resize(mark.start);
+            const auto body = utf8ToWide(message);
+            TASKDIALOGCONFIG config{};
+            config.cbSize = sizeof(config);
+            config.hwndParent = dialogOwner(app);
+            config.dwFlags = TDF_USE_HICON_MAIN;
+            config.hMainIcon = icon;
+            config.pszWindowTitle = caption.c_str();
+            config.pszContent = body.c_str();
+            config.dwCommonButtons = TDCBF_OK_BUTTON;
+            const HRESULT result = show(&config, nullptr, nullptr, nullptr);
+            DestroyIcon(icon);
+            if (SUCCEEDED(result)) return;
+        }
+    }
     MessageBoxW(dialogOwner(app), utf8ToWide(message).c_str(), utf8ToWide(title).c_str(),
                 MB_OK | MB_ICONINFORMATION | MB_TOPMOST | MB_SETFOREGROUND);
 }
@@ -1693,7 +1719,7 @@ void addChallengeItem(AppState& app, VisitMenuBuilder& builder, HMENU sub, const
         builder.add(sub, "　🥊 向「" + peer.name + "」下战书（" + *blocker + "）", false);
         return;
     }
-    const std::string title = "　🥊 向「" + peer.name + "」下战书（⚔️ 你 " + std::to_string(mine) + " vs 它 " +
+    const std::string title = "　🥊 向「" + peer.name + "」下战书（战斗力 你 " + std::to_string(mine) + " vs 它 " +
                               std::to_string(theirs) + " · 胜率 " + std::to_string(odds) + "% · 赢 " + win +
                               " / 输 " + lose + "）";
     const VisitCompanion::Peer target = peer;
@@ -1719,7 +1745,8 @@ void appendVisitMenu(AppState& app, HMENU menu, VisitMenuBuilder& builder) {
         const int stamina = MyStamina::shared().value();
         builder.add(sub,
                     "⚔️ 战斗力 " + std::to_string(MyCombatPower::shared().value()) + "/" +
-                        std::to_string(CombatPower::maximum) + " · ⚡ 体力 " + std::to_string(stamina) + "/" +
+                        std::to_string(CombatPower::maximum), false);
+        builder.add(sub, "⚡ 体力 " + std::to_string(stamina) + "/" +
                         std::to_string(Stamina::maximum) +
                         (Stamina::isTired(stamina) ? "（累趴了，歇会儿或喂条小鱼干）" : ""),
                     false);
@@ -1810,7 +1837,7 @@ void appendVisitMenu(AppState& app, HMENU menu, VisitMenuBuilder& builder) {
             if (letter.imageData) {
                 const std::vector<uint8_t> data = *letter.imageData;
                 const std::string from = letter.from;
-                builder.add(sub, title + "　🖼 看图", true, [data, from] {
+                builder.add(sub, "🖼 " + title + "　看图", true, [data, from] {
                     if (const std::optional<CanvasImage> image = VisitLetterImage::image(data)) {
                         VisitImageViewer::shared().show(*image, data, from);
                     }
@@ -2148,6 +2175,8 @@ void showContextMenu(AppState& app, POINT screenPt) {
 
     HWND menuOwner = app.menuOwnerHwnd ? app.menuOwnerHwnd : app.hwnd;
     SetForegroundWindow(menuOwner);
+    paper::MenuImages icons;
+    icons.attach(menu);
     UINT cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, screenPt.x, screenPt.y, 0, menuOwner, nullptr);
     PostMessageW(menuOwner, WM_NULL, 0, 0);
     DestroyMenu(menu);
@@ -2861,6 +2890,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     );
     if (!app.hwnd) {
         if (app.menuOwnerHwnd) DestroyWindow(app.menuOwnerHwnd);
+        paper::cache().clear();
         Gdiplus::GdiplusShutdown(gdipToken);
         if (SUCCEEDED(oleResult)) OleUninitialize();
         if (hMutex) CloseHandle(hMutex);
@@ -2995,6 +3025,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     app.visitCompose.reset();
     app.visits.reset();
     g_app = nullptr;
+    paper::cache().clear();
     Gdiplus::GdiplusShutdown(gdipToken);
     if (SUCCEEDED(oleResult)) OleUninitialize();
     if (hMutex) CloseHandle(hMutex);

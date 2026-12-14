@@ -60,7 +60,7 @@ extension ShowcaseArt {
             let feet = CGPoint(x: centerX + look.offset.x * cellScale * 0.5, y: floorY - look.offset.y * cellScale)
             let tag = index == 3 ? "阿橘 · " + (english ? "tied 9:32" : "拴着 9:32") : "阿橘"
             drawGuest(pose, feet: feet, scale: cellScale, look: GuestLook(tag: tag, effects: look.effects), in: ctx)
-            let labelWidth = NSAttributedString(string: cell.1, attributes: [.font: font]).size().width
+            let labelWidth = PaperArt.attributed(string: cell.1, attributes: [.font: font]).size().width
             text(cell.1, at: CGPoint(x: centerX - labelWidth / 2, y: floorY + 6), size: 13, weight: .semibold,
                  color: rgb(0x4A4D57), in: ctx)
         }

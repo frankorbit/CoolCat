@@ -1,13 +1,16 @@
 cmake_minimum_required(VERSION 3.20)
-project(CoolCat LANGUAGES CXX)
+project(CoolCat LANGUAGES CXX RC)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 add_executable(CoolCat WIN32
     src/main.cpp
+    PaperIcons.rc
     app.manifest
 )
+
+target_include_directories(CoolCat PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 
 target_compile_definitions(CoolCat PRIVATE UNICODE _UNICODE NOMINMAX _WIN32_WINNT=0x0A00 WINVER=0x0A00)
 if(MSVC)

@@ -434,6 +434,9 @@ final class CatPhysics {
 
     // Keycap glow & press depths
     var keyGlow: [PhysicalKey: CGFloat] = [:]
+    // Local simulation time keeps a short tap visible even if key-up precedes the next tick.
+    private(set) var leftStrikeTime: CGFloat = -10
+    private(set) var rightStrikeTime: CGFloat = -10
     var floatingKeycaps: [FloatingKeycap] = []
     var sparkles: [PurrSparkle] = []
     private var nextBadgeID = 1
@@ -786,6 +789,7 @@ final class CatPhysics {
         let now = timestamp ?? CACurrentMediaTime()
         let vk = key.visualKey
         keyGlow[vk] = 1.0
+        if key.prefersLeftPaw { leftStrikeTime = time } else { rightStrikeTime = time }
 
         let pt = KeyboardLayout.canvasPoint(for: vk)
         lastTypedPoint = pt
@@ -1243,7 +1247,10 @@ final class CatPhysics {
 
     /// 嘴巴在画布上的位置（跟随头部的位移/转动），用于捂嘴、洗脸
     var mouthCanvasPoint: CGPoint {
-        CGPoint(
+        if CatSettings.shared.customPetID == XiaoheiVector.petID {
+            return XiaoheiDeskMotion(self).mouthCenter
+        }
+        return CGPoint(
             x: CatPhysics.seatAnchor.x + bodyShiftX.value + bodyTilt.value * 36 + headYaw.value * 9,
             y: 126 + headOffsetY.value + headPitch.value * 4.8 + 15
         )
@@ -1719,6 +1726,12 @@ final class CatPhysics {
         currentIdleAction = idle.action
         if idle.action != nil { frameOverlay = idleResult.overlay }
         if idleResult.started == .slowBlink { spawnHeart() }
+        if CatSettings.shared.customPetID == XiaoheiVector.petID, currentIdleAction == .lickPaw,
+           let paw=frameOverlay.rightPaw {
+            let mouth=mouthCanvasPoint
+            frameOverlay.rightPaw=CGPoint(x:mouth.x+3+(paw.x-(CatPhysics.seatAnchor.x+bodyShiftX.value+18)),
+                                          y:mouth.y+4+(paw.y-136))
+        }
         overlay = frameOverlay
         var chew: CGFloat = 0
         if let age = feedAge {

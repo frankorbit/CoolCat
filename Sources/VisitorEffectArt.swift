@@ -131,7 +131,7 @@ extension RoamView {
     }
 
     private func drawEmoji(_ emoji: String, size: CGFloat, center: CGPoint, alpha: CGFloat = 1) {
-        let text = NSAttributedString(string: emoji, attributes: [
+        let text = PaperArt.attributed(string: emoji, attributes: [
             .font: NSFont.systemFont(ofSize: size),
             .foregroundColor: NSColor.black.withAlphaComponent(alpha)
         ])

@@ -203,7 +203,7 @@ enum ArenaArt {
                             height: card.height - 16 * unit))
             let title = "\(plate.name)  ⚔️ \(plate.power)"
             let font = NSFont.systemFont(ofSize: 13 * unit, weight: .heavy)
-            let text = NSAttributedString(string: title, attributes: [.font: font, .foregroundColor: NSColor.white])
+            let text = PaperArt.attributed(string: title, attributes: [.font: font, .foregroundColor: NSColor.white])
             let textX = index == 0 ? card.minX + 14 * unit : card.maxX - 14 * unit - text.size().width
             text.draw(at: CGPoint(x: textX, y: card.minY + 5 * unit))
             let bar = CGRect(x: card.minX + 12 * unit, y: card.minY + 28 * unit, width: width - 24 * unit,
@@ -266,7 +266,7 @@ enum ArenaArt {
         FightFlourish.drawOutlined("\(count)", at: CGPoint(x: card.midX, y: card.minY + 24 * unit),
                                    size: 30 * unit * pop, fill: fill, stroke: .black, angle: 0, in: ctx)
         let font = NSFont.systemFont(ofSize: 12 * unit, weight: .semibold)
-        let text = NSAttributedString(string: "⏱ " + caption,
+        let text = PaperArt.attributed(string: "⏱ " + caption,
                                       attributes: [.font: font, .foregroundColor: NSColor(calibratedWhite: 0.92,
                                                                                           alpha: 1)])
         text.draw(at: CGPoint(x: card.midX - text.size().width / 2, y: card.minY + 43 * unit))
@@ -297,7 +297,7 @@ enum ArenaArt {
                                    size: 26 * unit, fill: titleFill, stroke: .black, angle: 0, in: ctx)
         let font = NSFont.systemFont(ofSize: 13 * unit, weight: .semibold)
         for (index, line) in lines.enumerated() {
-            let text = NSAttributedString(string: line, attributes: [.font: font, .foregroundColor: NSColor.white])
+            let text = PaperArt.attributed(string: line, attributes: [.font: font, .foregroundColor: NSColor.white])
             let lineY = card.minY + (52 + CGFloat(index) * 20) * unit
             text.draw(at: CGPoint(x: card.midX - text.size().width / 2, y: lineY))
         }
