@@ -424,6 +424,11 @@ struct RoamDirector {
     static let zoomiesChance = 0.25
     static let walkSpeed: CGFloat = 76
     static let runSpeed: CGFloat = 240
+    // 每圈步态对应的画布位移。动画支撑期的脚速和窗口移动共用同一个尺度。
+    static let walkStride: CGFloat = 44
+    static let runStride: CGFloat = 88
+    static let creepStride: CGFloat = 28
+    static let climbStride: CGFloat = 48
     static let gravity: CGFloat = 1800
     /// 一跳最远能跳多远、多高（画布点，乘 scale）
     static let maxJumpDX: CGFloat = 420
@@ -912,7 +917,7 @@ struct RoamDirector {
             let step = min(dist, currentSpeed * k * dt)
             pos.x += step * facing
             // 飞奔步幅约 88 点（~2.7 次轻快大跳/秒），走路步幅约 44 点
-            gaitPhase += step / ((run ? 88 : 44) * k) * .pi * 2
+            gaitPhase += step / ((run ? Self.runStride : Self.walkStride) * k) * .pi * 2
             if let id = surfaceID, world.snowySurfaces.contains(id) {
                 snowWalk += dt
                 snowTrip += dt
@@ -980,7 +985,7 @@ struct RoamDirector {
             let step = Self.climbSpeed * k * dt
             climb.y += step
             // 一个攀爬周期约爬 48 点：每秒倒腾三四下，不像在原地刨
-            gaitPhase += step / (48 * k) * .pi * 2
+            gaitPhase += step / (Self.climbStride * k) * .pi * 2
             facing = wall.windowOnRight ? 1 : -1
             pos = CGPoint(x: wall.x, y: min(climb.y, wall.top))
             if climb.y >= wall.top {
@@ -1333,7 +1338,7 @@ struct RoamDirector {
                 stalk.phase = .wiggle
                 stalk.t = 0
             } else {
-                move(toward: cursor.x - facing * 160 * k, speed: Self.creepSpeed, stride: 28)
+                move(toward: cursor.x - facing * 160 * k, speed: Self.creepSpeed, stride: Self.creepStride)
             }
         case .wiggle:
             currentSpeed *= exp(-18 * dt)
@@ -1358,7 +1363,7 @@ struct RoamDirector {
             if romping && (chaseGoal - pos.x) * facing <= 2 * k {
                 currentSpeed *= exp(-18 * dt)
             } else {
-                move(toward: chaseGoal, speed: Self.runSpeed, stride: 88)
+                move(toward: chaseGoal, speed: Self.runSpeed, stride: Self.runStride)
             }
             if !flicked && inRange && stalk.t > 0.3 {
                 // 追上了：短短扭一下就扑

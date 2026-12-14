@@ -96,7 +96,7 @@ extension CatRenderer {
     static func walkerPalette(coat: CatCoatTheme, eyeTheme: EyeColorTheme) -> WalkerPalette {
         let eye = pet?.eyeColor ?? eyeTheme.primaryColor
         let cute = isCute(coat)
-        let inner = cute ? HexColor.mix(rgb(0xF4ABAE), earTailColor(coat), 0.22) : nil
+        let inner = pet?.innerEarColor ?? (cute ? HexColor.mix(rgb(0xF4ABAE), earTailColor(coat), 0.22) : nil)
         switch coat {
         case .siamese:
             return WalkerPalette(body: siameseCream, belly: nil, back: nil, stripe: nil, calico: nil, mask: siamesePoint,
@@ -127,6 +127,73 @@ extension CatRenderer {
                                  legs: catBlack, paws: catBlack, ears: catBlack, tail: catBlack,
                                  outline: contourMint.withAlphaComponent(0.55), eye: eye, earInner: nil, cute: false)
         }
+    }
+
+    /// 小黑（罗小黑形象）的漫游猫形态：纯代码 3D 人偶（Sources/XiaoheiCat.swift），漫游状态机照旧驱动动作；
+    /// 这里只负责地面投影和把帽子、耳机、伤口、叼着的东西挂到人偶算出来的真实头部位置上
+    private static func drawXiaoheiCatSprite(in ctx: CGContext, pose: WalkerPose, profile: CGFloat = 1,
+                                             headYaw: CGFloat = 1) -> Bool {
+        guard pet?.seatedForm == .xiaoheiHuman else { return false }
+        let shake: CGFloat = pose.pose == .bodyShake ? sin(pose.time * 32) * 1.2 * sin(.pi * pose.shake) : 0
+        // 坐姿、举牌和蜷睡已有外层投影。移动时直接使用骨架离地高度。
+        let rig = XiaoheiCat.rig(for: pose, profile: profile, headYawLocal: headYaw)
+        if pose.pose != .climb && pose.pose != .sit && pose.pose != .sign && pose.pose != .curl {
+            drawGroundShadow(in: ctx, centerX: walkerFeet.x - 4, feetY: walkerFeet.y, width: 76, airLift: rig.lift,
+                             alpha: 0.14 * max(0, 1 - pose.sink))
+        }
+        let a = XiaoheiCat.draw(in: ctx, rig: rig, feet: CGPoint(x: walkerFeet.x + shake, y: walkerFeet.y))
+        let head = a.head, r = a.headRadius
+        if walkerLook.accessory == .bell || walkerLook.accessory == .scarf {
+            let back = a.neckBack, front = a.neckFront
+            drawWalkerNeckAccessory(in: ctx, back: back, front: front,
+                control: CGPoint(x: (back.x + front.x) / 2, y: max(back.y, front.y) + 5), bellT: 0.65,
+                tailEnd: CGPoint(x: back.x - 4, y: back.y + 14), tailControl: CGPoint(x: back.x - 6, y: back.y + 4),
+                pose: pose, rBlend: pose.runBlend ?? 0, mBlend: pose.moveBlend ?? 0)
+        }
+        ctx.saveGState(); ctx.translateBy(x: head.x, y: head.y)
+        if pose.santaHat { drawSideSantaHat(in: ctx, r: r * 0.68, time: pose.time) }
+        if walkerLook.accessory == .bow {
+            let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13)]
+            NSGraphicsContext.saveGraphicsState(); NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+            NSAttributedString(string: "🎀", attributes: attrs).draw(at: CGPoint(x: -r * 0.86, y: -r))
+            NSGraphicsContext.restoreGraphicsState()
+        } else if walkerLook.accessory == .shades {
+            ctx.setFillColor(rgb(0x22252B).cgColor)
+            for x in [-r * 0.76, r * 0.1] { ctx.fill(CGRect(x: x, y: -r * 0.42, width: r * 0.68, height: r * 0.56)) }
+            ctx.setStrokeColor(rgb(0x22252B).cgColor); ctx.setLineWidth(3)
+            ctx.move(to: CGPoint(x: -r * 0.1, y: -r * 0.28)); ctx.addLine(to: CGPoint(x: r * 0.12, y: -r * 0.28)); ctx.strokePath()
+        }
+        ctx.restoreGState()
+        if let trinket = pose.trinket {
+            ctx.saveGState(); ctx.translateBy(x: a.mouth.x, y: a.mouth.y + 4); drawTrinket(trinket, in: ctx); ctx.restoreGState()
+        }
+        if !pose.injuries.isEmpty {
+            ctx.saveGState(); ctx.translateBy(x: head.x, y: head.y)
+            let face = CGPath(ellipseIn: CGRect(x: -r, y: -r * 0.9, width: r * 2, height: r * 1.8), transform: nil)
+            drawInjuryTints(in: ctx, rad: r, faceX: 0, injuries: pose.injuries)
+            drawHeadDressings(in: ctx, for: InjuredHead(rad: r, faceX: 0, yaw: profile, injuries: pose.injuries),
+                              head: [face], farEar: face, outline: rgb(0x3A2A21))
+            ctx.restoreGState()
+        }
+        if pose.pose == .kick {
+            drawKickSwoosh(in: ctx, shoulder: a.nearShoulder, groundY: walkerFeet.y, time: pose.kickTime, angle: pose.kickAngle)
+        }
+        if pose.pose == .sign {
+            let geo = makeSignGeometry(pose: pose, feet: walkerFeet, wk: 1, limb: 1, breathe: 0)
+            let black = XiaoheiCat.Palette().body, outline = XiaoheiCat.Palette().outline
+            drawSignStick(in: ctx, geo: geo, pal: walkerPalette(coat: walkerLook.coat, eyeTheme: walkerLook.eye), limb: 1,
+                fillLimb: { path, _, _ in
+                    XRender.stroke(ctx, path, outline, 2.9); XRender.fill(ctx, path, black) },
+                fillPaw: { path in XRender.stroke(ctx, path, outline, 2.9); XRender.fill(ctx, path, black) })
+        }
+        return true
+    }
+
+    private static func drawXiaoheiPeekSprite(in ctx: CGContext, center: CGPoint, r: CGFloat, tilt: CGFloat,
+                                              blink: Bool, look: CGPoint) -> Bool {
+        guard pet?.seatedForm == .xiaoheiHuman else { return false }
+        XiaoheiCat.drawHead(in: ctx, center: center, radius: r * 1.02, tilt: tilt, blink: blink, look: look)
+        return true
     }
 
     // MARK: Draw
@@ -283,6 +350,7 @@ extension CatRenderer {
 
     private static func drawMovingWalker(in ctx: CGContext, pose: WalkerPose, pal: WalkerPalette,
                                          profile: CGFloat = 1, headYaw: CGFloat = 1) {
+        if drawXiaoheiCatSprite(in: ctx, pose: pose, profile: profile, headYaw: headYaw) { return }
         let pTurn = max(0, min(1, profile))
         let front = 1 - pTurn
         let feet = walkerFeet
@@ -1223,7 +1291,7 @@ extension CatRenderer {
         if let bruisedEye { drawBruise(around: bruisedEye, clip: headShape, in: ctx) }
         for e in eyes {
             if squint {
-                ctx.setStrokeColor((pal.cute ? HexColor.mix(pal.body, .black, 0.65) : pal.eye).cgColor)
+                ctx.setStrokeColor((pal.cute && !hasMinimalFace ? HexColor.mix(pal.body, .black, 0.65) : pal.eye).cgColor)
                 ctx.setLineWidth(1.8); ctx.setLineCap(.round)
                 ctx.move(to: CGPoint(x: e.c.x - e.rx * 0.85, y: e.c.y + e.ry * 0.2))
                 ctx.addQuadCurve(to: CGPoint(x: e.c.x + e.rx * 0.85, y: e.c.y + e.ry * 0.2),
@@ -1232,7 +1300,7 @@ extension CatRenderer {
                 continue
             }
             if closedEye {
-                ctx.setStrokeColor((pal.cute ? HexColor.mix(pal.body, .black, 0.6) : pal.eye).cgColor)
+                ctx.setStrokeColor((pal.cute && !hasMinimalFace ? HexColor.mix(pal.body, .black, 0.6) : pal.eye).cgColor)
                 ctx.setLineWidth(1.6); ctx.setLineCap(.round)
                 ctx.move(to: CGPoint(x: e.c.x - e.rx * 0.88, y: e.c.y + 1))
                 ctx.addQuadCurve(to: CGPoint(x: e.c.x + e.rx * 0.88, y: e.c.y + 1),
@@ -1244,6 +1312,13 @@ extension CatRenderer {
             ctx.setFillColor(eyeColor.cgColor)
             ctx.fillEllipse(in: CGRect(x: e.c.x - e.rx, y: e.c.y - e.ry, width: e.rx * 2, height: e.ry * 2))
             ctx.setFillColor(catBlack.cgColor)
+            if hasMinimalFace {
+                let diameter = e.rx * (dilated ? 0.72 : 0.38)
+                let px = e.c.x + e.rx * 0.14 * s
+                ctx.fillEllipse(in: CGRect(x: px - diameter / 2, y: e.c.y - diameter / 2,
+                                           width: diameter, height: diameter))
+                continue
+            }
             let pw = dilated ? e.rx * 1.32 : (pal.cute ? e.rx * 0.84 : e.rx * 0.42)
             let ph = dilated ? e.ry * 1.48 : (pal.cute ? e.ry * 1.07 : e.ry * 1.25)
             let px = e.c.x + e.rx * 0.14 * s
@@ -1259,54 +1334,56 @@ extension CatRenderer {
         }
         // 小粉鼻 + ω 微笑嘴 + 双颊腮红 + 左右胡须
         let nose = CGPoint(x: faceX, y: r * 0.23)
-        ctx.setFillColor(rgb(pal.cute || pal.mask != nil ? 0xE9808F : 0x3A2A2C).cgColor)
+        ctx.setFillColor((pet?.noseColor ?? rgb(pal.cute || pal.mask != nil ? 0xE9808F : 0x3A2A2C)).cgColor)
         ctx.move(to: CGPoint(x: nose.x - r * (0.08 + 0.005 * s), y: nose.y - r * 0.045))
         ctx.addLine(to: CGPoint(x: nose.x + r * (0.08 - 0.005 * s), y: nose.y - r * 0.045))
         ctx.addLine(to: CGPoint(x: nose.x, y: nose.y + r * 0.06))
         ctx.closePath(); ctx.fillPath()
-        let muzzleBase = pal.belly ?? pal.body
-        let lineColor = HexColor.luminance(muzzleBase) < 0.3
-            ? HexColor.mix(pal.body, .white, 0.52)
-            : pal.outline.withAlphaComponent(0.85)
-        ctx.setStrokeColor(lineColor.cgColor); ctx.setLineWidth(1.1); ctx.setLineCap(.round)
-        let mouthL = r * (0.13 + 0.02 * s)
-        let mouthR = r * (0.13 - 0.02 * s)
-        ctx.move(to: CGPoint(x: nose.x - mouthL, y: r * 0.36))
-        ctx.addQuadCurve(to: CGPoint(x: nose.x, y: r * 0.29), control: CGPoint(x: nose.x - mouthL * 0.5, y: r * 0.42))
-        ctx.addQuadCurve(to: CGPoint(x: nose.x + mouthR, y: r * 0.36), control: CGPoint(x: nose.x + mouthR * 0.5, y: r * 0.42))
-        ctx.strokePath()
-        if chewOpen > 0.12 {
-            let mw = r * (0.14 + 0.06 * chewOpen)
-            let mh = r * (0.07 + 0.10 * chewOpen)
-            let mRect = CGRect(x: nose.x - mw / 2, y: r * 0.36, width: mw, height: mh)
-            ctx.setFillColor(rgb(0xE87A8E).cgColor)
-            ctx.fillEllipse(in: mRect)
-            ctx.setStrokeColor(lineColor.cgColor)
-            ctx.setLineWidth(0.9)
-            ctx.strokeEllipse(in: mRect)
-        }
-        if pal.cute {
-            ctx.setFillColor(rgb(0xF58C9E, 0.32).cgColor)
-            let lw = (6.35 + 0.85 * s) * f
-            let lh = (3.8 + 0.2 * s) * f
-            let rw = (6.35 - 0.85 * s) * f
-            let rh = (3.8 - 0.2 * s) * f
-            ctx.fillEllipse(in: CGRect(x: faceX - r * (0.44 + 0.14 * s), y: r * 0.19, width: lw, height: lh))
-            ctx.fillEllipse(in: CGRect(x: faceX + r * (0.44 + 0.14 * s) - rw, y: r * 0.19, width: rw, height: rh))
-        }
-        ctx.setStrokeColor(pal.outline.withAlphaComponent(0.7).cgColor); ctx.setLineWidth(0.9)
-        let curly = pet?.shape.curlyWhiskers == true
-        let sweep = earPin * 3.5 * s
-        for dy: CGFloat in [0.24, 0.36] {
-            let l0 = CGPoint(x: faceX - r * (0.30 + 0.02 * s), y: r * dy)
-            let l1 = CGPoint(x: faceX - r * (1.00 + 0.08 * s) - sweep, y: r * (dy + (dy - 0.30) * 0.8))
-            ctx.move(to: l0); ctx.addQuadCurve(to: l1, control: CGPoint(x: (l0.x + l1.x) / 2, y: l0.y + (curly ? -3.5 : -1)))
-            let r0 = CGPoint(x: faceX + r * (0.30 - 0.02 * s), y: r * dy)
-            let r1 = CGPoint(x: faceX + r * (1.00 - 0.08 * s) - sweep, y: r * (dy + (dy - 0.30) * 0.8))
-            ctx.move(to: r0); ctx.addQuadCurve(to: r1, control: CGPoint(x: (r0.x + r1.x) / 2, y: r0.y + (curly ? -3.5 : -1)))
-        }
-        ctx.strokePath()
+        if !hasMinimalFace {
+            let muzzleBase = pal.belly ?? pal.body
+            let lineColor = HexColor.luminance(muzzleBase) < 0.3
+                ? HexColor.mix(pal.body, .white, 0.52)
+                : pal.outline.withAlphaComponent(0.85)
+            ctx.setStrokeColor(lineColor.cgColor); ctx.setLineWidth(1.1); ctx.setLineCap(.round)
+            let mouthL = r * (0.13 + 0.02 * s)
+            let mouthR = r * (0.13 - 0.02 * s)
+            ctx.move(to: CGPoint(x: nose.x - mouthL, y: r * 0.36))
+            ctx.addQuadCurve(to: CGPoint(x: nose.x, y: r * 0.29), control: CGPoint(x: nose.x - mouthL * 0.5, y: r * 0.42))
+            ctx.addQuadCurve(to: CGPoint(x: nose.x + mouthR, y: r * 0.36), control: CGPoint(x: nose.x + mouthR * 0.5, y: r * 0.42))
+            ctx.strokePath()
+            if chewOpen > 0.12 {
+                let mw = r * (0.14 + 0.06 * chewOpen)
+                let mh = r * (0.07 + 0.10 * chewOpen)
+                let mRect = CGRect(x: nose.x - mw / 2, y: r * 0.36, width: mw, height: mh)
+                ctx.setFillColor(rgb(0xE87A8E).cgColor)
+                ctx.fillEllipse(in: mRect)
+                ctx.setStrokeColor(lineColor.cgColor)
+                ctx.setLineWidth(0.9)
+                ctx.strokeEllipse(in: mRect)
+            }
+            if pal.cute {
+                ctx.setFillColor(rgb(0xF58C9E, 0.32).cgColor)
+                let lw = (6.35 + 0.85 * s) * f
+                let lh = (3.8 + 0.2 * s) * f
+                let rw = (6.35 - 0.85 * s) * f
+                let rh = (3.8 - 0.2 * s) * f
+                ctx.fillEllipse(in: CGRect(x: faceX - r * (0.44 + 0.14 * s), y: r * 0.19, width: lw, height: lh))
+                ctx.fillEllipse(in: CGRect(x: faceX + r * (0.44 + 0.14 * s) - rw, y: r * 0.19, width: rw, height: rh))
+            }
+            ctx.setStrokeColor(pal.outline.withAlphaComponent(0.7).cgColor); ctx.setLineWidth(0.9)
+            let curly = pet?.shape.curlyWhiskers == true
+            let sweep = earPin * 3.5 * s
+            for dy: CGFloat in [0.24, 0.36] {
+                let l0 = CGPoint(x: faceX - r * (0.30 + 0.02 * s), y: r * dy)
+                let l1 = CGPoint(x: faceX - r * (1.00 + 0.08 * s) - sweep, y: r * (dy + (dy - 0.30) * 0.8))
+                ctx.move(to: l0); ctx.addQuadCurve(to: l1, control: CGPoint(x: (l0.x + l1.x) / 2, y: l0.y + (curly ? -3.5 : -1)))
+                let r0 = CGPoint(x: faceX + r * (0.30 - 0.02 * s), y: r * dy)
+                let r1 = CGPoint(x: faceX + r * (1.00 - 0.08 * s) - sweep, y: r * (dy + (dy - 0.30) * 0.8))
+                ctx.move(to: r0); ctx.addQuadCurve(to: r1, control: CGPoint(x: (r0.x + r1.x) / 2, y: r0.y + (curly ? -3.5 : -1)))
+            }
+            ctx.strokePath()
 
+        }
         // 装扮：蝴蝶结在近侧耳根、墨镜盖住双眼（项圈/围巾画在脖子上）
         switch walkerLook.accessory {
         case .bow:
@@ -1454,6 +1531,7 @@ extension CatRenderer {
     /// 正脸大头：耳朵、花纹、圆眼高光、粉鼻子、ω 嘴、腮红、胡须
     private static func drawFrontHead(in ctx: CGContext, center: CGPoint, r: CGFloat, tilt: CGFloat,
                                       look: CGPoint, blink: Bool, pal: WalkerPalette, santaHat: Bool = false) {
+        if drawXiaoheiPeekSprite(in: ctx, center: center, r: r, tilt: tilt, blink: blink, look: look) { return }
         let earSize = CGFloat(pet?.shape.earSize ?? 1)
         let flare = CGFloat(pet?.shape.earFlare ?? 0)
         let folded = pet?.shape.earStyle == .folded
@@ -1560,6 +1638,12 @@ extension CatRenderer {
             ctx.fillEllipse(in: CGRect(x: c.x - rx, y: c.y - ry, width: rx * 2, height: ry * 2))
             let p = CGPoint(x: c.x + look.x * rx * 0.35, y: c.y + look.y * ry * 0.3)
             ctx.setFillColor(catBlack.cgColor)
+            if hasMinimalFace {
+                let diameter = rx * 0.38
+                ctx.fillEllipse(in: CGRect(x: p.x - diameter / 2, y: p.y - diameter / 2,
+                                           width: diameter, height: diameter))
+                continue
+            }
             let pw = rx * (pal.cute ? 0.84 : 0.42), ph = ry * (pal.cute ? 1.07 : 1.25)
             ctx.fillEllipse(in: CGRect(x: p.x - pw / 2, y: p.y - ph / 2, width: pw, height: ph))
             ctx.setFillColor(NSColor(calibratedWhite: 1, alpha: 0.95).cgColor)
@@ -1568,34 +1652,36 @@ extension CatRenderer {
         }
         // 鼻子、嘴、腮红、胡须
         let nose = CGPoint(x: 0, y: r * 0.26)
-        ctx.setFillColor(rgb(0xE9808F).cgColor)
+        ctx.setFillColor((pet?.noseColor ?? rgb(0xE9808F)).cgColor)
         ctx.move(to: CGPoint(x: nose.x - r * 0.09, y: nose.y - r * 0.05))
         ctx.addLine(to: CGPoint(x: nose.x + r * 0.09, y: nose.y - r * 0.05))
         ctx.addLine(to: CGPoint(x: nose.x, y: nose.y + r * 0.06))
         ctx.closePath(); ctx.fillPath()
-        let lineColor = HexColor.luminance(pal.belly ?? pal.body) < 0.3 ? HexColor.mix(pal.body, .white, 0.5) : HexColor.mix(pal.belly ?? pal.body, .black, 0.5)
-        ctx.setStrokeColor(lineColor.cgColor); ctx.setLineWidth(1.1); ctx.setLineCap(.round)
-        ctx.move(to: CGPoint(x: -r * 0.14, y: r * 0.4))
-        ctx.addQuadCurve(to: CGPoint(x: 0, y: r * 0.33), control: CGPoint(x: -r * 0.07, y: r * 0.45))
-        ctx.addQuadCurve(to: CGPoint(x: r * 0.14, y: r * 0.4), control: CGPoint(x: r * 0.07, y: r * 0.45))
-        ctx.strokePath()
-        if pal.cute {
-            ctx.setFillColor(rgb(0xF58C9E, 0.3).cgColor)
+        if !hasMinimalFace {
+            let lineColor = HexColor.luminance(pal.belly ?? pal.body) < 0.3 ? HexColor.mix(pal.body, .white, 0.5) : HexColor.mix(pal.belly ?? pal.body, .black, 0.5)
+            ctx.setStrokeColor(lineColor.cgColor); ctx.setLineWidth(1.1); ctx.setLineCap(.round)
+            ctx.move(to: CGPoint(x: -r * 0.14, y: r * 0.4))
+            ctx.addQuadCurve(to: CGPoint(x: 0, y: r * 0.33), control: CGPoint(x: -r * 0.07, y: r * 0.45))
+            ctx.addQuadCurve(to: CGPoint(x: r * 0.14, y: r * 0.4), control: CGPoint(x: r * 0.07, y: r * 0.45))
+            ctx.strokePath()
+            if pal.cute {
+                ctx.setFillColor(rgb(0xF58C9E, 0.3).cgColor)
+                for sign: CGFloat in [-1, 1] {
+                    ctx.fillEllipse(in: CGRect(x: sign * r * 0.62 - r * 0.14, y: r * 0.22, width: r * 0.28, height: r * 0.15))
+                }
+            }
+            ctx.setStrokeColor(pal.outline.withAlphaComponent(0.7).cgColor); ctx.setLineWidth(0.9)
+            let curly = pet?.shape.curlyWhiskers == true
             for sign: CGFloat in [-1, 1] {
-                ctx.fillEllipse(in: CGRect(x: sign * r * 0.62 - r * 0.14, y: r * 0.22, width: r * 0.28, height: r * 0.15))
+                for dy: CGFloat in [0.28, 0.4] {
+                    let from = CGPoint(x: sign * r * 0.32, y: r * dy)
+                    let to = CGPoint(x: sign * r * 1.15, y: r * (dy + (dy - 0.34) * 0.8))
+                    ctx.move(to: from)
+                    ctx.addQuadCurve(to: to, control: CGPoint(x: (from.x + to.x) / 2, y: from.y + (curly ? -4 : -1)))
+                }
             }
+            ctx.strokePath()
         }
-        ctx.setStrokeColor(pal.outline.withAlphaComponent(0.7).cgColor); ctx.setLineWidth(0.9)
-        let curly = pet?.shape.curlyWhiskers == true
-        for sign: CGFloat in [-1, 1] {
-            for dy: CGFloat in [0.28, 0.4] {
-                let from = CGPoint(x: sign * r * 0.32, y: r * dy)
-                let to = CGPoint(x: sign * r * 1.15, y: r * (dy + (dy - 0.34) * 0.8))
-                ctx.move(to: from)
-                ctx.addQuadCurve(to: to, control: CGPoint(x: (from.x + to.x) / 2, y: from.y + (curly ? -4 : -1)))
-            }
-        }
-        ctx.strokePath()
         // 装扮：蝴蝶结在耳根，墨镜盖住眼睛
         switch walkerLook.accessory {
         case .bow:
@@ -1679,6 +1765,7 @@ extension CatRenderer {
     /// 侧身优雅坐姿：流畅水滴形猫背与圆屁股、优雅上扬 S 形尾巴、双前爪并排撑地（举牌时仅留远侧支撑腿）
     private static func drawSittingWalker(in ctx: CGContext, pose: WalkerPose, pal: WalkerPalette,
                                           headYaw: CGFloat = 1) {
+        if drawXiaoheiCatSprite(in: ctx, pose: pose, profile: 1, headYaw: headYaw) { return }
         let feet = walkerFeet
         let breathe = sin(pose.time * 2.1) * 0.7
         let wk = CGFloat(pet?.shape.bodyWidth ?? 1).squareRoot()
@@ -1921,6 +2008,7 @@ extension CatRenderer {
     /// curl 从 0（刚趴下、抬着头、尾巴拖在身后）过渡到 1（头埋下来枕在前爪上、背拱起来、尾巴绕到身前盖住爪子），
     /// 睡着时身子随呼吸一起一伏。头始终和身子连成一块，不描接缝
     private static func drawCurledWalker(in ctx: CGContext, pose: WalkerPose, pal: WalkerPalette) {
+        if drawXiaoheiCatSprite(in: ctx, pose: pose) { return }
         let feet = walkerFeet
         let x0 = feet.x, g = feet.y
         let c = max(0, min(1, pose.curl))
@@ -2460,5 +2548,61 @@ extension CatRenderer {
         ctx.addPath(p)
         ctx.fillPath()
         ctx.restoreGState()
+    }
+}
+
+// Original-film-reference artwork. Cache decoded/cropped atlas cells once, never on the 60fps path.
+enum XiaoheiSprites {
+    struct Frame { let image: CGImage; let origin: CGPoint }
+    static let human = load("xiaohei-human-v2", rects: [
+        CGRect(x:146,y:17,width:268,height:484), CGRect(x:627,y:20,width:267,height:480),
+        CGRect(x:1108,y:21,width:266,height:480), CGRect(x:147,y:532,width:267,height:481),
+        CGRect(x:627,y:532,width:267,height:481), CGRect(x:1107,y:528,width:268,height:485)
+    ], origins: Array(repeating:.zero,count:6))
+    static let cat = load("xiaohei-cat-v2", rects: [
+        CGRect(x:13,y:100,width:295,height:239), CGRect(x:324,y:102,width:296,height:237),
+        CGRect(x:637,y:103,width:294,height:237), CGRect(x:950,y:104,width:297,height:240),
+        CGRect(x:11,y:525,width:294,height:236), CGRect(x:324,y:530,width:295,height:221),
+        CGRect(x:638,y:525,width:293,height:210), CGRect(x:950,y:534,width:296,height:223),
+        CGRect(x:37,y:931,width:247,height:250), CGRect(x:322,y:993,width:273,height:189),
+        CGRect(x:635,y:986,width:288,height:193), CGRect(x:950,y:923,width:296,height:225)
+    ], origins: [CGPoint(x:145,y:237),CGPoint(x:148,y:235),CGPoint(x:148,y:235),CGPoint(x:148,y:238),
+                  CGPoint(x:147,y:234),CGPoint(x:148,y:219),CGPoint(x:147,y:208),CGPoint(x:148,y:221),
+                  CGPoint(x:121,y:248),CGPoint(x:150,y:187),CGPoint(x:150,y:191),CGPoint(x:148,y:223)])
+    static var available: Bool { human.count == 6 && cat.count == 12 }
+
+    private static func load(_ name: String, rects: [CGRect], origins: [CGPoint]) -> [Frame] {
+        var roots = [URL]()
+        if let root = Bundle.main.resourceURL { roots.append(root.appendingPathComponent("characters")) }
+        // Standalone test executables keep their fixtures beside the executable.
+        let executable = URL(fileURLWithPath:CommandLine.arguments[0]).standardizedFileURL
+        roots.append(executable.deletingLastPathComponent().appendingPathComponent("Resources/characters"))
+        for root in roots {
+            guard let ns = NSImage(contentsOf:root.appendingPathComponent(name+".png")),
+                  let image = ns.cgImage(forProposedRect:nil,context:nil,hints:nil) else { continue }
+            let frames = zip(rects,origins).compactMap { rect, origin -> Frame? in
+                guard let cropped = image.cropping(to:rect) else { return nil }
+                return Frame(image:cropped,origin:origin)
+            }
+            if frames.count == rects.count { return frames }
+        }
+        return []
+    }
+
+    static func draw(_ image: CGImage, in ctx: CGContext, rect: CGRect) {
+        ctx.saveGState(); ctx.interpolationQuality = .high
+        ctx.translateBy(x:rect.minX,y:rect.maxY);ctx.scaleBy(x:1,y:-1)
+        ctx.draw(image,in:CGRect(origin:.zero,size:rect.size));ctx.restoreGState()
+    }
+
+    static func humanFrame(_ p: CatPhysics) -> Int {
+        if p.effectiveEyeClosure > 0.7 { return 4 }
+        if p.leftPawTyping || p.rightPawTyping {
+            let phase = Int(p.time * 12) % 6
+            return [0,1,0,2,3,0][phase]
+        }
+        let handReach = hypot(p.leftPaw.point.x-CatPhysics.leftPawRest.x,p.leftPaw.point.y-CatPhysics.leftPawRest.y)
+        if handReach > 8 && !p.leftPawOnMouse { return 3 }
+        return p.headYaw.value < -0.4 ? 5 : 0
     }
 }

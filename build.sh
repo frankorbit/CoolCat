@@ -13,6 +13,9 @@ mkdir -p "$MACOS_DIR" "$RES_DIR"
 
 cp "$ROOT/Resources/Info.plist" "$CONTENTS/Info.plist"
 
+mkdir -p "$RES_DIR/characters"
+cp "$ROOT/Resources/characters/xiaohei-human-v2.png" "$ROOT/Resources/characters/xiaohei-cat-v2.png" "$RES_DIR/characters/"
+
 if [ -d "$ROOT/Resources/pets" ]; then
     rm -rf "$RES_DIR/pets"
     mkdir -p "$RES_DIR/pets"
@@ -152,6 +155,8 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/AgentControl.swift"
     "$ROOT/Sources/CatRoam.swift"
     "$ROOT/Sources/CatWalker.swift"
+    "$ROOT/Sources/XiaoheiRig.swift"
+    "$ROOT/Sources/XiaoheiCat.swift"
     "$ROOT/Sources/CatWalkerKick.swift"
     "$ROOT/Sources/RoamWindow.swift"
     "$ROOT/Sources/SettingsWindow.swift"
