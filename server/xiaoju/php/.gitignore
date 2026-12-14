@@ -1,0 +1,4 @@
+config.php
+private/
+*.zip
+__pycache__/

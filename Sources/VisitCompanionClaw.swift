@@ -4,7 +4,7 @@ import QuartzCore
 // MARK: - Claw: Grabber
 
 /// 机械飞爪：把同事的猫抓过来揍一顿。
-/// - 对方认得飞爪（登记里写着 claw=1）：连过去发 grab，对方那边飞爪把它家猫拎出屏幕顶后回 grabbed，
+/// - 对方认得飞爪（局域网登记里写着 claw=1，或公网好友同步里 claw 为真）：连过去发 grab，对方那边飞爪把它家猫拎出屏幕顶后回 grabbed，
 ///   这边飞爪拎着本尊回来、松爪、自家猫冲上去打一架；之后按普通客人走（fought / bye 照发，打完放它回去）
 /// - 对方是旧版本、或者连不上对方的电脑：照着小本本里记下的样子（没见过就按名字挑一只）画个分身抓回来揍，对方那边不受影响
 extension VisitCompanion {
@@ -27,6 +27,7 @@ extension VisitCompanion {
         guard CatSettings.shared.visits, !CatSettings.shared.visitDoorMode.staysHome,
               clawBlocker(for: peer) == nil else { return }
         var plan = ClawGrabPlan(peerID: peer.id, peerName: peer.name, since: CACurrentMediaTime())
+        plan.relayed = peer.cloudUserID != nil
         if peer.clawAware {
             let link = network.connect(to: peer)
             clawLink = link
@@ -181,7 +182,7 @@ extension VisitCompanion {
             plan.prey = standIn(named: plan.peerName)
             plan.standIn = .unreachable
             dropClawLink()
-        } else if waited > ClawGrabPlan.fishTimeout {
+        } else if waited > plan.fishPatience {
             // 连上了，对方一直没回音：扑空
             plan.missed = true
             dropClawLink()

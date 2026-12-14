@@ -108,6 +108,8 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/FileKickCompanion.swift"
     "$ROOT/Sources/FinderBridge.swift"
     "$ROOT/Sources/VisitProtocol.swift"
+    "$ROOT/Sources/CloudVisitClient.swift"
+    "$ROOT/Sources/CloudVisitSection.swift"
     "$ROOT/Sources/VisitNetwork.swift"
     "$ROOT/Sources/VisitCompanion.swift"
     "$ROOT/Sources/VisitCompanionFrame.swift"
@@ -184,6 +186,7 @@ SWIFT_SOURCES=(
 COMMON_FLAGS=(
     -swift-version 5
     -O
+    -framework Security
     -framework AppKit
     -framework CoreGraphics
     -framework QuartzCore

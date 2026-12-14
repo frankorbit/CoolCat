@@ -70,6 +70,15 @@ final class VisitLink {
         allLinks.append(self)
     }
 
+    // This suite runs only simulated local links. Public relays have their own isolated PHP tests.
+    convenience init(relay: @escaping (Data?, Bool) -> Void) {
+        preconditionFailure("Unexpected public connection in a local-only test")
+    }
+    func receiveRelay(_ data: Data, closing: Bool = false) {
+        preconditionFailure("Unexpected public message in a local-only test")
+    }
+    func endRelay() { close() }
+
     func start() {}
 
     func send(_ message: VisitMessage) {

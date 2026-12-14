@@ -332,6 +332,7 @@ struct Row {
     std::string placeholder;
     int maxChars = 0;
     int editWidthDip = 180;
+    bool secure = false;
     std::function<void(const std::string&)> onText;
 
     // list
@@ -630,7 +631,7 @@ private:
             s += sec.plain ? "|P" : "|C";
             for (const Row& row : sec.rows) {
                 s += ";" + std::to_string(static_cast<int>(row.kind)) + ":" + row.key + ":" +
-                     std::to_string(row.buttons.size()) + ":" + std::to_string(row.tiles.size());
+                     std::to_string(row.buttons.size()) + ":" + std::to_string(row.tiles.size()) + (row.secure ? ":secure" : "");
             }
         }
         return s;
@@ -779,7 +780,7 @@ private:
             case Row::Kind::edit: {
                 titleCtl();
                 subtitleCtl();
-                HWND edit = makeCtl(L"EDIT", wide(row.text), WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE,
+                HWND edit = makeCtl(L"EDIT", wide(row.text), WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL | (row.secure ? ES_PASSWORD : 0), WS_EX_CLIENTEDGE,
                                     slotIndex, Role::edit, 0, f.body);
                 if (edit && row.maxChars > 0) SendMessageW(edit, EM_LIMITTEXT, static_cast<WPARAM>(row.maxChars), 0);
                 buttonCtls();

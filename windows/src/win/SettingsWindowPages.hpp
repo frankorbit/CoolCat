@@ -24,6 +24,7 @@
 #include "MusicWin.hpp"
 #include "SettingsCatArt.hpp"
 #include "SettingsWindowKit.hpp"
+#include "CloudVisitWin.hpp"
 
 namespace coolcat {
 namespace settingsui {
@@ -108,11 +109,11 @@ public:
 
 // MARK: - 分页
 
-enum class SettingsPane { general, appearance, interaction, bond, music, life, meeting, claude, codex, agy, about };
+enum class SettingsPane { general, appearance, interaction, social, bond, music, life, meeting, claude, codex, agy, about };
 
 inline const std::vector<SettingsPane>& SettingsPaneAllCases() {
     static const std::vector<SettingsPane> all = {
-        SettingsPane::general, SettingsPane::appearance, SettingsPane::interaction, SettingsPane::bond,
+        SettingsPane::general, SettingsPane::appearance, SettingsPane::interaction, SettingsPane::social, SettingsPane::bond,
         SettingsPane::music,   SettingsPane::life,       SettingsPane::meeting,     SettingsPane::claude,
         SettingsPane::codex,   SettingsPane::agy,        SettingsPane::about};
     return all;
@@ -123,6 +124,7 @@ inline const char* paneTitle(SettingsPane pane) {
         case SettingsPane::general: return "通用";
         case SettingsPane::appearance: return "外观";
         case SettingsPane::interaction: return "互动";
+        case SettingsPane::social: return "公网社交";
         case SettingsPane::bond: return "亲密度";
         case SettingsPane::music: return "音乐";
         case SettingsPane::life: return "生活陪伴";
@@ -144,6 +146,7 @@ inline COLORREF paneTint(SettingsPane pane) {
         case SettingsPane::general: return rgb(0.55, 0.56, 0.60);
         case SettingsPane::appearance: return rgb(0.98, 0.58, 0.20);
         case SettingsPane::interaction: return rgb(0.26, 0.62, 0.98);
+        case SettingsPane::social: return rgb(0.16, 0.62, 0.58);
         case SettingsPane::bond: return rgb(0.96, 0.38, 0.55);
         case SettingsPane::music: return rgb(0.98, 0.30, 0.35);
         case SettingsPane::life: return rgb(0.42, 0.40, 0.90);
@@ -162,6 +165,7 @@ inline const wchar_t* paneGlyph(SettingsPane pane) {
         case SettingsPane::general: return L"⚙";      // ⚙
         case SettingsPane::appearance: return L"\U0001F3A8";  // 🎨
         case SettingsPane::interaction: return L"\U0001F446";  // 👆
+        case SettingsPane::social: return L"🌐";
         case SettingsPane::bond: return L"❤";         // ❤
         case SettingsPane::music: return L"♪";        // ♪
         case SettingsPane::life: return L"\U0001F319";     // 🌙
@@ -302,6 +306,7 @@ struct SettingsContext {
     CoatThumbnails thumbnails;
     BeatCalibrationModel beat;
     std::string noteDraft;
+    std::string cloudUsername, cloudPassword, cloudFriend, cloudSearch;
     int noteSelection = -1;
     /// 改名字、开关串门：停手 0.6 秒再重新登记（不是每敲一个字就登记一次）
     std::function<void()> scheduleVisitApply;
@@ -748,10 +753,10 @@ inline PageSpec interactionPage(SettingsContext& ctx) {
     page.sections.push_back(std::move(play));
 
     Section visits = section("串门 🏠",
-                             "默认打开。只在局域网里互相发现，不经过任何服务器；同事看到的是你的猫的名字和样子，"
-                             "不会看到你的电脑名、屏幕内容或任何别的东西。第一次会弹 Windows 防火墙的提示：允许「专用网络」就行");
+                             "局域网串门直接连接；登录「公网社交」后也可与异地好友互访。公网互动和带话经小聚 HTTPS 转发。"
+                             "局域网首次连接可能需要允许 Windows 防火墙的「专用网络」访问");
     visits.rows.push_back(toggleRow("visits", "和同事的猫互相串门",
-                                    "同一个局域网里装了 CoolCat 的同事：小猫闲着时自己决定去谁家，走出屏幕边去他那儿溜达一圈；"
+                                    "局域网同伴或公网好友：小猫闲着时自己决定去谁家，走出屏幕边去他那儿溜达一圈；"
                                     "他的猫也会从你屏幕边跳进来，头上顶着名字，先跑来跟你的猫打招呼。你开会时不接待客人",
                                     settings.visits, [&ctx](bool on) {
                                         CatSettings::shared().setVisits(on);
@@ -772,7 +777,7 @@ inline PageSpec interactionPage(SettingsContext& ctx) {
         if (const std::optional<std::string> problem = host.visitProblem()) {
             visits.rows.push_back(infoRow("lan", "局域网", *problem, Tone::orange));
         } else if (peers.empty()) {
-            visits.rows.push_back(infoRow("lan", "局域网里的同事", "还没找到装了 CoolCat 的同事"));
+            visits.rows.push_back(infoRow("lan", "可串门的同伴", "还没有在线的同伴；可在「公网社交」添加好友"));
         }
         const bool staysHomeNow = staysHome(settings.visitDoorMode);
         for (const VisitPeerSummary& peer : peers) {
@@ -1389,11 +1394,92 @@ inline PageSpec aboutPage(SettingsContext& ctx) {
 
 // MARK: - 入口
 
+
+// Account data comes from the shared relay client; no password enters CatSettings or the registry.
+inline PageSpec socialPage(SettingsContext& ctx) {
+    auto& cloud=cloudVisitClient();
+    PageSpec page;page.title="公网社交";
+    const bool ready=cloud.connected && !cloud.busy;
+    auto account=section("小聚账号", "使用 mingbai.ggff.net 的账号。一个账号同时连接一台 CoolCat；朋友需使用各自的账号。");
+    if(!cloud.loggedIn) {
+        Row username;username.kind=Row::Kind::edit;username.key="cloudUsername";username.title="账号";
+        username.text=ctx.cloudUsername;username.maxChars=24;username.enabled=!cloud.busy;
+        username.onText=[&ctx](const std::string& text){ctx.cloudUsername=text;};account.rows.push_back(std::move(username));
+        Row password;password.kind=Row::Kind::edit;password.key="cloudPassword";password.title="密码";
+        password.text=ctx.cloudPassword;password.secure=true;password.maxChars=128;password.enabled=!cloud.busy;
+        password.onText=[&ctx](const std::string& text){ctx.cloudPassword=text;};account.rows.push_back(std::move(password));
+        auto login=actionRow("cloudLogin","登录小聚","登录凭据保存在 Windows 凭据管理器",{"登录","注册账号"},[&ctx](int i){
+            if(i==1){openInShell(L"https://mingbai.ggff.net");return;}
+            cloudVisitClient().login(ctx.cloudUsername,ctx.cloudPassword);
+            std::fill(ctx.cloudPassword.begin(),ctx.cloudPassword.end(),'\0');ctx.cloudPassword.clear();
+        });
+        login.buttonEnabled={!cloud.busy && !ctx.cloudUsername.empty() && !ctx.cloudPassword.empty(),true};
+        account.rows.push_back(std::move(login));
+    } else {
+        account.rows.push_back(actionRow("cloudAccount",cloud.user.nickname.empty()?"正在同步账号…":cloud.user.nickname,
+            cloud.user.username.empty()?"":"@"+cloud.user.username,{"退出登录"},[&ctx](int){
+                cloudVisitClient().logout();ctx.cloudPassword.clear();ctx.cloudFriend.clear();ctx.cloudSearch.clear();
+            }));
+    }
+    account.rows.push_back(infoRow("cloudStatus","连接状态",cloud.status,cloud.connected?Tone::green:Tone::secondary));
+    page.sections.push_back(std::move(account));
+    if(!cloud.loggedIn)return page;
+    auto privacy=section("可见范围","私密：仅好友可见。公开：在用户广场发现其他公开用户；仍需双方成为好友，才能串门。此设置不改变局域网发现。");
+    auto mode=segmentedRow("cloudVisibility","账号可见性","默认私密",{"私密 · 仅好友","公开"},cloud.visibility=="public"?1:0,
+        [](int i){cloudVisitClient().setVisibility(i==1?"public":"private");});
+    mode.enabled=ready && cloud.supportsVisibility;privacy.rows.push_back(std::move(mode));
+    page.sections.push_back(std::move(privacy));
+    auto friends=section("好友管理","输入对方账号（不是昵称）发送申请，等待对方同意。解除好友会结束正在进行的公网串门。");
+    Row add;add.kind=Row::Kind::edit;add.key="cloudFriend";add.title="添加好友";add.text=ctx.cloudFriend;add.maxChars=24;
+    add.buttons={"申请"};add.buttonEnabled={ready && !ctx.cloudFriend.empty()};
+    add.onText=[&ctx](const std::string& text){ctx.cloudFriend=text;};
+    add.onPress=[&ctx](int){cloudVisitClient().requestFriend(ctx.cloudFriend);};friends.rows.push_back(std::move(add));
+    if(cloud.friends.empty())friends.rows.push_back(textRow("cloudNoFriends","还没有好友，先发送一份申请吧"));
+    for(const auto& f:cloud.friends) {
+        const auto id=f.id;const auto name=f.nickname+" · @"+f.username;
+        const bool accepted=f.status=="accepted";
+        auto buttons=accepted?std::vector<std::string>{"解除好友"}:
+            f.incoming?std::vector<std::string>{"同意","拒绝"}:std::vector<std::string>{"取消申请"};
+        auto row=actionRow("cloudFriend:"+std::to_string(id),name,
+            accepted?(f.online?"在线 · 可在「互动」页串门和带话":"离线"):(f.incoming?"请求添加你为好友":"等待对方同意"),buttons,
+            [&ctx,id,accepted,incoming=f.incoming,name](int i){
+                if(!accepted && incoming && i==0){cloudVisitClient().updateFriend(id,"accept");return;}
+                if(accepted && MessageBoxW(ctx.owner,wide("确定解除与「"+name+"」的好友关系？正在进行的公网串门也会结束。").c_str(),
+                    L"解除好友",MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)!=IDYES)return;
+                cloudVisitClient().updateFriend(id,"remove");
+            });
+        row.enabled=ready;friends.rows.push_back(std::move(row));
+    }
+    page.sections.push_back(std::move(friends));
+    if(cloud.visibility=="public") {
+        auto directory=section("用户广场","展示选择公开的已注册用户，包括离线用户。私密用户不会出现在广场；陌生人不能直接串门。");
+        Row search;search.kind=Row::Kind::edit;search.key="cloudSearch";search.title="搜索账号或昵称";search.text=ctx.cloudSearch;search.maxChars=40;
+        search.onText=[&ctx](const std::string& text){ctx.cloudSearch=text;};directory.rows.push_back(std::move(search));
+        size_t count=0;
+        auto fold=[](std::string value){for(auto& c:value)if(c>='A' && c<='Z')c+=('a'-'A');return value;};
+        for(const auto& u:cloud.directory) {
+            if(!ctx.cloudSearch.empty() && fold(u.username+" "+u.nickname).find(fold(ctx.cloudSearch))==std::string::npos)continue;
+            ++count;auto relation=std::find_if(cloud.friends.begin(),cloud.friends.end(),[&](const CloudVisitClient::Friend& f){return f.id==u.id;});
+            const bool known=relation!=cloud.friends.end();
+            const std::string button=known?(relation->status=="accepted"?"已是好友":"申请处理中"):"添加好友";
+            auto row=actionRow("cloudUser:"+std::to_string(u.id),u.nickname+" · @"+u.username,u.online?"在线":"离线",{button},
+                [username=u.username](int){cloudVisitClient().requestFriend(username);});
+            row.buttonEnabled={ready && !known};directory.rows.push_back(std::move(row));
+        }
+        if(!count)directory.rows.push_back(textRow("cloudEmptyDirectory",ctx.cloudSearch.empty()?"暂时没有其他公开用户":"没有匹配的用户"));
+        page.sections.push_back(std::move(directory));
+    }
+    auto visits=section("跨平台串门","Windows 和 macOS 使用同一套好友关系。双方在线、在「互动」打开串门并开门后即可互访；会议模式和门的设置仍然生效。公网内容经 HTTPS 转发，并非端到端加密。");
+    visits.rows.push_back(infoRow("cloudVisitSwitch","本机串门",CatSettings::shared().visits?"已开启；在「互动」页选择在线好友":"未开启，请到「互动」页开启"));
+    page.sections.push_back(std::move(visits));return page;
+}
+
 inline PageSpec buildPage(SettingsPane pane, SettingsContext& ctx) {
     switch (pane) {
         case SettingsPane::general: return generalPage(ctx);
         case SettingsPane::appearance: return appearancePage(ctx);
         case SettingsPane::interaction: return interactionPage(ctx);
+        case SettingsPane::social: return socialPage(ctx);
         case SettingsPane::bond: return bondPage(ctx);
         case SettingsPane::music: return musicPage(ctx);
         case SettingsPane::life: return lifePage(ctx);

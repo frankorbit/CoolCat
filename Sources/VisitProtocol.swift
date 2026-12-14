@@ -144,6 +144,14 @@ enum VisitMessage: Codable, Equatable {
     /// 押注截止，揭晓这一场：种子、谁赢（围观的照它演后半场、结算押注）。没等到这条连接就断了 = 这场没打成，押的退回去
     case ringResult(seed: Int, challengerWins: Bool)
 
+    /// 小聚仅允许这三种消息发起新的公网连接。围观消息仍只在局域网内发送。
+    var opensLink: Bool {
+        switch self {
+        case .knock, .challenge, .grab: return true
+        default: return false
+        }
+    }
+
     /// 一行消息最长多少字节：要装得下带图的敲门消息（VisitLetterImage.maxEncodedLength 加上名片）
     static let maxLineLength = 512 * 1024
 

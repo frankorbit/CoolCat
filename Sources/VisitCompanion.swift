@@ -485,7 +485,7 @@ extension VisitCompanion {
     /// 有同事连进来：存住这条连接，等它敲门（连进来的太多了就不接）
     private func accept(_ link: VisitLink) {
         guard incoming.count < Self.maxIncoming else {
-            link.connection.cancel()
+            link.close()
             return
         }
         awaitingKnock[ObjectIdentifier(link)] = CACurrentMediaTime()
