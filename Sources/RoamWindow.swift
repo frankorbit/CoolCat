@@ -101,8 +101,7 @@ extension RoamWindow {
             tap: roam.tapProgress, trinket: decor.trinket,
             runBlend: roam.runBlend, moveBlend: roam.moveBlend,
             crouchProgress: roam.crouchProgress, landProgress: roam.landProgress, skidding: roam.isSkidding,
-            turnScale: roam.turnScale, pivot: roam.pivot,
-            gaze: roam.gaze,
+            turnScale: roam.turnScale,
             kickTime: decor.kickTime, kickAngle: decor.kickAngle,
             petting: decor.petting, musicBeat: decor.musicBeat,
             musicNotes: decor.musicNotes, headphones: decor.headphones
@@ -204,8 +203,7 @@ final class RoamView: NSView {
         let width = size.width + 14
         let height = size.height + 5
         let headX = CatRenderer.walkerFeet.x + pose.facing * 12
-        let lift = pose.pose == .sit ? CatRig.roamGait(for: visitor).seatedHeadHeight - 80 : 0
-        let centerY: CGFloat = pose.pose == .curl ? 104 : 46 - lift
+        let centerY: CGFloat = pose.pose == .curl ? 104 : 46
         let rect = CGRect(x: headX - width / 2, y: centerY - height / 2, width: width, height: height)
         ctx.saveGState()
         let pill = CGPath(roundedRect: rect, cornerWidth: height / 2, cornerHeight: height / 2, transform: nil)

@@ -204,7 +204,6 @@ extension VisitCompanion {
         updateVisitorPetting(&current, dt: dt, enabled: coop.petEnabled && look == nil)
 
         var world = host
-        world.gait = CatRig.roamGait(for: current.profile)
         world.seat = CGPoint(x: seatX, y: floor.y)
         world.homeRect = CGRect(x: seatX, y: floor.y, width: 1, height: 1)
         world.keyIdle = 1000
@@ -326,15 +325,11 @@ extension VisitCompanion {
             return
         }
         let unit = CatSettings.shared.scale * CatRenderer.walkerArtScale
-        var canvasHeadX = CatRenderer.walkerFeet.x + current.roam.facing * 16
+        let canvasHeadX = CatRenderer.walkerFeet.x + current.roam.facing * 16
         let canvasHeadY: CGFloat
         switch current.roam.pose {
         case .curl: canvasHeadY = 138
-        case .sit:
-            let height = CatRig.roamGait(for: current.profile).seatedHeadHeight
-            if height == CatRig.seatedHeight { canvasHeadX = CatRenderer.walkerFeet.x + current.roam.facing * 2 }
-            canvasHeadY = CatRenderer.walkerFeet.y - height
-        case .sign: canvasHeadY = 100
+        case .sit, .sign: canvasHeadY = 100
         default: canvasHeadY = 108
         }
         let frame = current.window.frame
