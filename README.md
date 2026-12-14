@@ -99,14 +99,12 @@ Finder 里右键文件选「CoolCat 小猫踢飞（移到废纸篓）」（Windo
   <img src="assets/coolcat/snowpack.png" alt="窗口顶积雪：脚印、抖爪子、拖动窗口雪滑落" />
 </p>
 
-### 🐱 26 只内置猫，还能自己画一只
+### 🐱 14 只猫，还能自己画一只
 
-在「设置 → 外观」里选一只猫。英短蓝猫脸圆、爪子厚，暹罗身形修长，缅因猫打盹时会把蓬松的大尾巴拢到身前。下面是 macOS 版实际画出的 26 只猫。[查看品种与动作说明](docs/appearance-v2/README.md)
-
-想自己配色、捏脸？用 JSON 写一份外观设定，再用 `CoolCat ctl` 添加。串门时，同事也能看到你设计的猫。[详细说明 →](#-命令行与自定义猫)
+经典的小黑猫、暹罗、美短、橘白，加上大橘、狸花、奶牛、三花、英短蓝、折耳、布偶、小白、金渐层、德文卷毛；写一份 JSON，`CoolCat ctl` 一条命令就多一只，串门时同事那边也画得出来。[详细说明 →](#-命令行与自定义猫)
 
 <p align="center">
-  <img src="docs/appearance-v2/atlas.png" alt="macOS 版 26 只内置猫的品种名和漫游姿势" />
+  <img src="assets/coolcat/cats.png" alt="14 只猫咪，还能用 JSON 自己画一只" />
 </p>
 
 ### ⌨️ 坐在键盘前的日常
@@ -287,7 +285,7 @@ $CAT ctl appearance --name 阿橘 --accessory scarf --scale 1.2
   <img src="assets/coolcat/beat-snap.png" alt="卡点曲线：拍点前快速到位、拍点上急停" />
 </p>
 
-- **卡在拍点上**　点头、弹跳和举爪会在下一拍前加速，到拍点时停住，再慢慢回落。上图对比了每分钟 120 拍时的两条目标曲线，实际动作还会经过弹簧平滑。
+- **卡在拍点上**：点头、弹跳、甩头、举爪这些舞步，在拍点前快速到位、拍点上急停，之后再慢慢回去，不再是匀速的正弦摇摆。按跳舞时的弹簧实测，动作峰值正好落在拍点上。
 - **跟着小节走**：从每拍的底鼓轻重认出小节第一拍，第一拍点得更重，换舞步也只在小节开头换。
 - **没把握就放软**：速度还在找（BPM 乱跳）时只跳摇椅、轻轻摇摆这类柔和舞步；速度稳了就跳有节奏的舞步，相位还没锁准时动作放软，锁准了才硬卡点。三连音、6/8 这类几种数法都说得通的歌，速度不会在 140、93、70 之间来回跳。
 - **跟拍校准**：蓝牙耳机、外接音箱自报的延迟常常不准。在「设置 → 音乐 → 节拍校准」里放一首鼓点清楚的歌，跟着底鼓按 12 下空格，就能算出小猫比你听到的早还是晚，自动修正，按输出设备分别记住。也可以直接拖滑块微调；节拍灯会在小猫认为的拍点上闪，方便对照。
@@ -335,7 +333,7 @@ scripts/package-macos.sh
 
 ### Windows 版
 
-Windows 10 1809 及以上（64 位），直接下载 Release 里的 `CoolCat-Windows-x64.exe` 双击运行即可。Windows 版共用 26 只猫的品种列表，沿用 Windows 原有的绘制和动作。支持自定义猫、满屏漫游、和 Mac / Windows 同事互相串门（带话、附图、捉弄、打架、小本本）、Claude Code / Codex 举牌、番茄钟、会议模式、踢飞资源管理器里选中的文件、戴耳机跟着鼓点跳。菜单在托盘图标和右键小猫里，设置窗口和 macOS 版的分页一样。猫的物理、画法、串门协议都由 macOS 版的 Swift 逐文件翻成 C++（`windows/src/core`），在 Mac 上和 Swift 版逐像素、逐行对比测试（`scripts/check-windows-core.sh`）；Windows 专用的部分在 `windows/src/win`。移植计划和对照表见 [docs/windows-port-plan.md](docs/windows-port-plan.md)。
+Windows 10 1809 及以上（64 位），直接下载 Release 里的 `CoolCat-Windows-x64.exe` 双击运行即可。功能和 macOS 版一样：桌面猫、14 只猫和自定义猫、满屏漫游、和 Mac / Windows 同事互相串门（带话、附图、捉弄、打架、小本本）、Claude Code / Codex 举牌、番茄钟、会议模式、踢飞资源管理器里选中的文件、戴耳机跟着鼓点跳。菜单在托盘图标和右键小猫里，设置窗口和 macOS 版的分页一样。猫的物理、画法、串门协议都由 macOS 版的 Swift 逐文件翻成 C++（`windows/src/core`），在 Mac 上和 Swift 版逐像素、逐行对比测试（`scripts/check-windows-core.sh`）；Windows 专用的部分在 `windows/src/win`。移植计划和对照表见 [docs/windows-port-plan.md](docs/windows-port-plan.md)。
 
 ```bat
 :: 在「x64 Native Tools Command Prompt for VS」里

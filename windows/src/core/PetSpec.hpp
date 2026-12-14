@@ -674,8 +674,7 @@ public:
     }
 
     bool isBuiltIn(const std::string& id) const {
-        return classicIDs_.count(id) ||
-               std::any_of(builtInPets_.begin(), builtInPets_.end(), [&](const PetSpec& p) { return p.id == id; });
+        return std::any_of(builtInPets_.begin(), builtInPets_.end(), [&](const PetSpec& p) { return p.id == id; });
     }
 
     Path customFileURL(const std::string& id) const {
@@ -701,16 +700,6 @@ public:
         } else {
             loaded = loadTexts(builtInTexts_);
         }
-        // 四个经典选项已由 CoatOption 提供，保留其内置 ID，避免重复展示或被自定义猫覆盖。
-        classicIDs_.clear();
-        loaded.erase(std::remove_if(loaded.begin(), loaded.end(), [&](const PetSpec& spec) {
-            const bool classic = (spec.id == "classic-black" && spec.style == PetSpec::Style::solid) ||
-                                 (spec.id == "siamese" && spec.style == PetSpec::Style::colorpoint) ||
-                                 (spec.id == "american-shorthair" && spec.style == PetSpec::Style::tabby) ||
-                                 (spec.id == "orange-white" && spec.style == PetSpec::Style::bicolor);
-            if (classic) classicIDs_.insert(spec.id);
-            return classic;
-        }), loaded.end());
         std::unordered_map<std::string, size_t> orderIndex;
         for (size_t i = 0; i < defaultBuiltInOrder().size(); ++i) orderIndex[defaultBuiltInOrder()[i]] = i;
         const auto indexOf = [&](const std::string& id) {
@@ -727,7 +716,7 @@ public:
     }
 
     void reloadCustomPets() {
-        auto reserved = classicIDs_;
+        std::unordered_set<std::string> reserved;
         for (const auto& p : builtInPets_) reserved.insert(p.id);
         auto [loaded, fileMap] = loadSpecs(customDirectoryURL(), reserved);
         customPets_ = std::move(loaded);
@@ -857,7 +846,6 @@ public:
     }
 
 private:
-    std::unordered_set<std::string> classicIDs_;
     std::vector<PetSpec> builtInPets_;
     std::vector<PetSpec> customPets_;
     std::unordered_map<std::string, Path> customFileURLs_;
@@ -872,13 +860,11 @@ private:
     PetLibrary(const PetLibrary&) = delete;
     PetLibrary& operator=(const PetLibrary&) = delete;
 
-    /// 与 macOS 的 CatBreed.allCases 保持一致，前四个经典选项由设置页添加。
+    /// 保持既有 10 只内置猫在设置页与展示图里的顺序；新增内置猫按 id 排在后面
     static const std::vector<std::string>& defaultBuiltInOrder() {
         static const std::vector<std::string> order = {
-            "ragdoll", "golden", "silver-shaded", "british-blue", "british-bicolor", "scottish-fold",
-            "orange-tabby", "exotic-shorthair", "maine-coon", "persian", "dragon-li", "bengal", "calico",
-            "tortoiseshell", "tuxedo", "white", "cream-munchkin", "russian-blue", "devon-rex",
-            "caramel-devon", "smoke-devon", "sphynx",
+            "orange-tabby", "dragon-li", "tuxedo", "calico", "british-blue",
+            "scottish-fold", "ragdoll", "white", "golden", "devon-rex",
         };
         return order;
     }
