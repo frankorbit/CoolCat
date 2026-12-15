@@ -8,6 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// 小猫的小本本（开过一次就留着，下次直接摊开）
     private var notebookWindow: NotebookWindow?
     private var overlayWindow: OverlayWindow!
+    private var siamesePreview: NSPanel?
     private var renderTimer: Timer?
     private var lastFrameTime: CFTimeInterval = CACurrentMediaTime()
     private var lastClaudeLinesUpdate: CFTimeInterval = 0
@@ -153,6 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         engine.onKeyDown = { [weak self] key in
             DispatchQueue.main.async {
                 self?.overlayWindow.catView.physics.triggerKeyDown(key)
+                (self?.siamesePreview?.contentView as? SiamesePreviewView)?.press(key)
                 self?.checkClawUnlock(key)
                 // 踢之前按 Esc：不踢了，文件放回原处
                 if key == .escape { self?.fileKick.cancel() }
@@ -231,6 +233,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             _ = setAutoStartEnabled(true)
         }
         startRenderLoop()
+        if CommandLine.arguments.contains("--preview-siamese-idle") {
+            toggleSiamesePreview()
+        }
         startLifeCompanion()
         setupFocus()
         setupFileKick()
@@ -379,6 +384,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func startRenderLoop() {
         lastFrameTime = CACurrentMediaTime()
         let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+            (self?.siamesePreview?.contentView as? SiamesePreviewView)?.tickPreview()
             guard let self, self.isPetVisible else { return }
             let now = CACurrentMediaTime()
             let dt = CGFloat(now - self.lastFrameTime)
@@ -493,6 +499,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         menu.addItem(.separator())
 
+        let previewTitle = siamesePreview == nil ? "预览暹罗猫动作" : "关闭暹罗猫预览"
+        menu.addItem(withTitle: previewTitle, action: #selector(toggleSiamesePreview), keyEquivalent: "").target = self
+
         let settingsItem = NSMenuItem(title: "设置…", action: #selector(openSettings), keyEquivalent: ",")
         settingsItem.target = self
         menu.addItem(settingsItem)
@@ -569,6 +578,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             physics.showNotice("🐟 小鱼干来啦，和\(guestLabel)一起吃！")
         }
+    }
+
+    @objc private func toggleSiamesePreview() {
+        if let panel = siamesePreview {
+            panel.close()
+            siamesePreview = nil
+            return
+        }
+        let panel = SiamesePreviewView.makePanel(beside: overlayWindow)
+        (panel.contentView as? SiamesePreviewView)?.dismiss = { [weak self] in self?.toggleSiamesePreview() }
+        siamesePreview = panel
+        panel.orderFrontRegardless()
     }
 
     @objc private func toggleVisibility() {
