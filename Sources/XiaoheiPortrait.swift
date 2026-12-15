@@ -116,13 +116,13 @@ struct XiaoheiPortrait {
     }
 
     // Feathered colour washes stay inside the ink contour.
-    private func wash(_ contour: Contour, _ x: CGFloat, _ y: CGFloat, _ radius: CGFloat,
+    private func wash(_ contour: CGPath, _ x: CGFloat, _ y: CGFloat, _ radius: CGFloat,
                       color: Int, strength: CGFloat) {
         let colors = [rgb(color, strength), rgb(color, 0)] as CFArray
         guard let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
                                         colors: colors, locations: nil) else { return }
         ctx.saveGState()
-        ctx.addPath(contour.path)
+        ctx.addPath(contour)
         ctx.clip()
         let center = CGPoint(x: x, y: y)
         ctx.drawRadialGradient(gradient, startCenter: center, startRadius: 0,
@@ -160,9 +160,9 @@ struct XiaoheiPortrait {
         shape(P(222,156).l(221,99).l(338,96).l(330,157).q(316,152,309,120)
             .c(297,155,255,149,243,114).q(230,120,222,156), 0xDAB7AB, 0, alpha: 0.52)
         ctx.restoreGState()
-        wash(face, 275, 212, 75, color: 0xFFF3E5, strength: 0.24)
-        wash(face, 239, 177, 18, color: 0xDB877A, strength: 0.12)
-        wash(face, 314, 177, 18, color: 0xDB877A, strength: 0.12)
+        wash(face.path, 275, 212, 75, color: 0xFFF3E5, strength: 0.24)
+        wash(face.path, 239, 177, 18, color: 0xDB877A, strength: 0.12)
+        wash(face.path, 314, 177, 18, color: 0xDB877A, strength: 0.12)
         for right in [false, true] {
             ctx.saveGState()
             let far = max(0, pose.yaw * (right ? 1 : -1))
@@ -245,7 +245,7 @@ struct XiaoheiPortrait {
             .c(297,150,253,149,243,109).q(230,120,225,145)
             .c(208,155,185,145,190,119).c(171,109,190,84,221,68)
         shape(bangs, hair, 1.35)
-        wash(bangs, 282, 72, 75, color: 0x826E68, strength: 0.10)
+        wash(bangs.path, 282, 72, 75, color: 0x826E68, strength: 0.10)
         detail(P(243,110).q(242,89,250,78), 1.1)
         detail(P(309,120).q(312,100,304,87), 1.15)
         detail(P(190,119).q(192,111,197,106), 1.05)
@@ -332,33 +332,44 @@ struct XiaoheiPortrait {
         let dx = sign * (hand.x - pose.shoulder.x)
         let dy = hand.y - pose.shoulder.y
         let angle = sign * hand.roll
-        // Upper sleeve, elbow fold and cuff have separate anchors. During a reach
-        // the elbow straightens. On lift it stays low and the wrist curls towards us.
+        // Bend both sections around a shared, full-width elbow. A horizontal
+        // reach or a returning wrist must never invert the sleeve outline.
         let reach = max(0, -dx)
-        let ex = dx * 0.36 - reach * 0.20 + max(0,dy) * 0.17
-        let ey = dy * (dy < 0 ? 0.29 : 0.54) - reach * 0.13
-        let outer = min(ex, dx + 25)
-        let inner = max(0,dx) * 0.32 + reach * 0.12
-        let arm = P(208,235).c(197+ex*0.12,240,170+ex*0.65,296+ey*0.65,161+ex,319+ey)
-            .q(145+outer,337+ey,160+outer,359+dy*0.63)
-            .c(166+outer,383+dy*0.82,187+dx,387+dy,204+dx,382+dy)
-            .l(246+dx,367+dy).q(257+dx+reach*0.2,340+dy,233+ex+inner,320+ey)
-            .q(231+ex*0.55+reach*0.08,286+ey*0.48+reach*0.08,224,255)
-        shape(arm, cloth, 0)
-        wash(arm,177+outer,338+ey,57,color:0xA19B70,strength:0.18)
-        detail(arm,1.12)
-        ctx.saveGState()
-        ctx.addPath(arm.path)
-        ctx.clip()
-        shape(P(195+ex*0.15,253).q(202+ex*0.15,251,206+ex*0.15,256)
-            .l(187+ex*0.84,304+ey*0.85).l(169+ex,315+ey)
-            .q(170+ex*0.72,297+ey*0.8,195+ex*0.15,253),0x242327,1.05)
-        shape(P(161+outer,357+dy*0.63).q(171+outer,377+dy*0.9,194+dx,374+dy)
-            .l(197+dx,382+dy).q(170+outer,387+dy,161+outer,357+dy*0.63),0x56553B,0)
-        detail(P(211,257).q(221+ex*0.3,267,228+ex*0.54+reach*0.04,284+ey*0.48),1.05)
-        detail(P(233+ex+inner,319+ey).q(215+ex,306+ey,193+ex,310+ey),0.9)
-        detail(P(202+ex,298+ey).q(215+ex,306+ey,223+ex,313+ey),0.85)
-        ctx.restoreGState()
+        let shoulder = CGPoint(x: 212, y: 260)
+        let elbow = CGPoint(x: 190 + 0.46 * dx - 0.09 * reach + 0.14 * dy,
+                            y: 340 + 0.38 * dy - 0.105 * reach)
+        let wrist = CGPoint(x: 219 + dx, y: 360 + dy)
+        let upper = LimbSpan(shoulder, 24, elbow, 37)
+        let fore = LimbSpan(elbow, 37, wrist, 29)
+        // Ink the outside only. Fabric and the elbow fold cover the join.
+        for span in [upper, fore] {
+            ctx.addPath(span.path)
+            ctx.setStrokeColor(rgb(ink))
+            ctx.setLineWidth(2.4)
+            ctx.strokePath()
+        }
+        ctx.addPath(upper.path)
+        ctx.setFillColor(rgb(cloth))
+        ctx.fillPath()
+        upper.paint(in: ctx) {
+            let h = upper.length
+            shape(P(-21,1).q(-16,-3,-10,0).l(-13,h*0.57)
+                .l(-28,h*0.78).q(-27,h*0.31,-21,1),0x242327,1.05)
+            detail(P(1,0).q(14,h*0.16,24,h*0.5),1.05)
+            shape(P(25,h*0.24).q(14,h*0.63,22,h+10)
+                .l(43,h+30).l(40,1),0x45432E,0,alpha:0.38)
+        }
+        ctx.addPath(fore.path)
+        ctx.setFillColor(rgb(cloth))
+        ctx.fillPath()
+        wash(fore.path,elbow.x-10,elbow.y-12,53,color:0xA19B70,strength:0.25)
+        wash(fore.path,elbow.x+5,elbow.y+41,39,color:0x282519,strength:0.42)
+        // The crease belongs to the upper sleeve, not to the rotating cuff.
+        upper.paint(in: ctx) {
+            let y = upper.length - 26
+            detail(P(-13,y).q(6,y-13,34,y+6),1)
+            detail(P(-2,y-13).q(11,y-12,21,y-3),0.9)
+        }
         ctx.translateBy(x: dx, y: dy)
         if overKeys && dy > -16 {
             oval(222, right ? 383 : 387,29,6,0x241C14,0.21*(1-hand.lift))

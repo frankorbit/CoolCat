@@ -166,6 +166,7 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/XiaoheiDeskLegs.swift"
     "$ROOT/Sources/XiaoheiDeskMotion.swift"
     "$ROOT/Sources/XiaoheiKeyframes.swift"
+    "$ROOT/Sources/LimbSpan.swift"
     "$ROOT/Sources/XiaoheiPortrait.swift"
     "$ROOT/Sources/XiaoheiVectorRig.swift"
     "$ROOT/Sources/XiaoheiStudio.swift"

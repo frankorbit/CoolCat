@@ -636,3 +636,39 @@ for kind:RoamPose in [.stand,.walk,.run,.pawShake,.air,.curl,.sit,.sign] {for ya
 }}}
 try JSONSerialization.data(withJSONObject:["unaccessorized_head_body_samples":neckFrames,"largest_detached_fragment_pixels":neckFragment],options:.prettyPrinted).write(to:URL(fileURLWithPath:output+"/neck-regression.json"))
 print("PASS: \(neckFrames) unaccessorized head/body spring and locomotion samples; largest fragment \(neckFragment)")
+
+// Isolate the two sleeves using the keyboard pass. When reaching outward,
+// the old outline crossed itself near the elbow at large negative offsets.
+func checkSleeveWidth() {
+    let c = CGContext(data: nil, width: 555, height: 420, bitsPerComponent: 8, bytesPerRow: 0,
+                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    var minimum = c.height
+    for reach: CGFloat in [140, 175] {
+        for height in stride(from: CGFloat(0), through: 125, by: 5) {
+            var pose = XiaoheiDeskMotion()
+            pose.left.x = -reach
+            pose.right.x = reach
+            pose.left.y = -height
+            pose.right.y = -height
+            pose.left.lift = min(1, height / 41)
+            pose.right.lift = pose.left.lift
+            XiaoheiPortrait.draw(in: c, centerX: 277.5, top: 0, scale: 1, motion: pose) {
+                c.clear(CGRect(x: 0, y: 0, width: c.width, height: c.height))
+            }
+            let pixels = c.data!.assumingMemoryBound(to: UInt8.self)
+            for x in 116...180 {
+                for column in [x, 554 - x] {
+                    var run = 0, longest = 0
+                    for y in 0..<c.height {
+                        run = pixels[y * c.bytesPerRow + column * 4 + 3] > 128 ? run + 1 : 0
+                        longest = max(longest, run)
+                    }
+                    minimum = min(minimum, longest)
+                }
+            }
+        }
+    }
+    print("Narrowest solid sleeve section: \(minimum) px")
+    precondition(minimum >= 44, "Sleeve collapsed during a raised reach")
+}
+checkSleeveWidth()
