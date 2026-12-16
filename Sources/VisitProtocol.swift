@@ -18,6 +18,9 @@ struct CatProfile: Codable, Equatable {
     var petID: String?
     /// CatAccessory.rawValue
     var accessory: String
+    /// 只影响友谊赛结果展示，不能用于账号识别或正式赛结算。
+    var accountCombat: Bool?
+    var siameseSanta: Bool?
     /// PetSpec 猫的完整外观规格（内置与本地自定义猫串门时都携带，对方没有对应版本或 JSON 也能画出来）
     var petSpec: PetSpec? = nil
     /// 身上还没好的伤（FightInjury 原始值，第 4 版起）：打输了的猫去串门，对方那边也看得到它鼻青脸肿
@@ -54,7 +57,7 @@ struct CatProfile: Codable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case name, breed, coat, eye, petID, accessory, petSpec, injuries, power, stamina
+        case name, breed, coat, eye, petID, accessory, petSpec, injuries, power, stamina, siameseSanta, accountCombat
     }
 
     /// 名片是别的版本的 CoolCat 发来的：缺了的字段用默认值，多出来的字段不管。
@@ -66,6 +69,8 @@ struct CatProfile: Codable, Equatable {
         coat = try values.decodeIfPresent(String.self, forKey: .coat) ?? ""
         eye = try values.decodeIfPresent(String.self, forKey: .eye) ?? ""
         petID = try values.decodeIfPresent(String.self, forKey: .petID)
+        accountCombat = try? values.decodeIfPresent(Bool.self, forKey: .accountCombat)
+        siameseSanta = try? values.decodeIfPresent(Bool.self, forKey: .siameseSanta)
         accessory = try values.decodeIfPresent(String.self, forKey: .accessory) ?? ""
         petSpec = try values.decodeIfPresent(PetSpec.self, forKey: .petSpec)
         // 局域网里别人发来的：最多认几条，认不出的伤由用的地方丢掉
@@ -82,6 +87,24 @@ struct CatProfile: Codable, Equatable {
         })
         return String(oneLine.trimmingCharacters(in: .whitespaces).prefix(maxNameLength))
     }
+}
+
+/// Only immutable identities and timings cross the wire. Never send remote URLs,
+/// animation bytes or a pre-bet list of moves that could reveal the winner.
+struct ArenaSkillPlan: Codable, Equatable {
+    struct Resource: Codable, Equatable {
+        let pet: String
+        let revision: Int
+        let sha256: String
+    }
+    struct Cast: Codable, Equatable {
+        let challenger: Bool
+        let id: String
+        let hitMS: Int
+        let damageWeight: Int
+    }
+    let resources: [Resource]
+    let casts: [Cast]
 }
 
 // MARK: - Messages
@@ -137,12 +160,14 @@ enum VisitMessage: Codable, Equatable {
     /// 被挑战方点了应战：它的名片（带战斗力）、这一场的种子、谁赢、输的那只落下哪些伤（FightInjury 原始值）。
     /// 结果由被挑战方掷，两边照同一个种子演同一场；不应战回 busy。
     /// prep：亮相后定格倒数几秒（发起方没带 ring 时不写，旧版本照旧马上开打）
-    case duel(profile: CatProfile, seed: Int, challengerWins: Bool, injuries: [String]? = nil, prep: Double? = nil)
+    case duel(profile: CatProfile, seed: Int, challengerWins: Bool, injuries: [String]? = nil, prep: Double? = nil,
+              skills: ArenaSkillPlan? = nil)
     /// 八角笼开打了，请局域网里的同事围观（被挑战方应战后发给登记里写着 ring=1 的同事，不发给两个当事人）：
     /// 两边的名片、发起方的胜率、准备时间。结果先不说：准备时间倒数完才在同一条连接上发 ringResult，发完就关
-    case ringside(challenger: CatProfile, challenged: CatProfile, chance: Double, prep: Double)
+    case ringside(challenger: CatProfile, challenged: CatProfile, chance: Double, prep: Double,
+                  resources: [ArenaSkillPlan.Resource]? = nil)
     /// 押注截止，揭晓这一场：种子、谁赢（围观的照它演后半场、结算押注）。没等到这条连接就断了 = 这场没打成，押的退回去
-    case ringResult(seed: Int, challengerWins: Bool)
+    case ringResult(seed: Int, challengerWins: Bool, skills: ArenaSkillPlan? = nil)
 
     /// 小聚仅允许这三种消息发起新的公网连接。围观消息仍只在局域网内发送。
     var opensLink: Bool {
@@ -636,9 +661,12 @@ struct VisitMailbox {
     /// 最近的在前面
     private(set) var letters: [Letter] = []
     static let capacity = 10
+    private(set) var unread = 0
+    mutating func markRead() { unread = 0 }
 
     mutating func receive(from sender: String, text: String, at date: Date, imageData: Data? = nil) {
         letters.insert(Letter(from: sender, text: VisitLetter.clean(text), date: date, imageData: imageData), at: 0)
+        unread = min(Self.capacity, unread + 1)
         if letters.count > Self.capacity { letters.removeLast(letters.count - Self.capacity) }
     }
 }

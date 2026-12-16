@@ -37,6 +37,9 @@ struct ArenaMatch {
     /// 准备时间里血条下面那行字
     std::string prepCaption = "同事们正在押注";
 
+    std::optional<CatProfile> localCard;
+    const std::optional<CatProfile>& homeCard() const { return leftCat ? leftCat : localCard; }
+
     bool iWon() const { return script.winner() == mySide; }
     /// 被挑战方看的时候整场左右翻过来（剧本里发起方在左）
     float mirror() const { return mySide == ArenaScript::Side::challenger ? 1.0f : -1.0f; }
@@ -44,11 +47,21 @@ struct ArenaMatch {
     /// 结果牌上的两行
     std::vector<std::string> resultLines() const {
         auto line = [](const std::string& name, PowerChange power) {
-            return name + "  ⚔️ " + std::to_string(power.before) + " → " + std::to_string(power.after) + "（" +
+            return name + "  战力 " + std::to_string(power.before) + " → " + std::to_string(power.after) + "（" +
                    CombatPower::describe(power.after - power.before) + "）";
         };
         // 围观时左边也是同事的猫：两边都加引号
         const std::string left = leftCat ? "「" + myName + "」" : myName;
+        if (script.ranked()) {
+            auto result = [&](const std::string& name, PowerChange power, ArenaScript::Side side) {
+                return name+" · 战力 "+std::to_string(power.after)+" · 剩余 "+
+                    std::to_string(static_cast<int>(script.health(side,script.fightEnd())))+" HP";
+            };
+            std::vector<std::string> rows{result(left,myPower,mySide),
+                result("「"+opponent.displayName()+"」",theirPower,ArenaScript::other(mySide))};
+            if (spectatorResult && spectatorResult->line) rows.push_back(*spectatorResult->line);
+            return rows;
+        }
         std::vector<std::string> lines{line(left, myPower), line("「" + opponent.displayName() + "」", theirPower)};
         if (spectatorResult && spectatorResult->line) lines.push_back(*spectatorResult->line);
         return lines;

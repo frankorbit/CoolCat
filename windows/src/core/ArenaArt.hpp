@@ -55,6 +55,7 @@ struct ArenaArt {
         /// 掉血时白色残影拖在后面
         double trailing = 100;
         bool red = false;
+        int rage = 0;
     };
 
     static inline const Color mat{0.17f, 0.19f, 0.24f, 1};
@@ -157,6 +158,11 @@ struct ArenaArt {
             ctx.fill(segment(plate.trailing));
             ctx.setFillColor(healthColor(plate.health));
             ctx.fill(segment(plate.health));
+            if (plate.rage>0) {
+                const auto strip = segment(plate.rage);
+                ctx.setFillColor(Color{1,0.77f,0.25f,1});
+                ctx.fill(Rect{strip.minX(),bar.maxY()+2*unit,strip.width,3*unit});
+            }
         }
         ctx.restoreGState();
     }

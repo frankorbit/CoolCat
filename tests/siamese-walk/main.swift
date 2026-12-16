@@ -41,7 +41,21 @@ func verifySilhouette(_ p: SiameseWalk.Pose, _ t: CGFloat, _ facing: CGFloat) {
     let height = 320
     let g = canvas(width, height)
     let unit: CGFloat = 1.60
-    SiameseWalkArt.draw(in: g, feet: CGPoint(x: 192, y: 300), scale: unit, facing: facing, time: t, pose: p)
+    var anchors: [CGPoint] = []
+    var response = SiameseResponse()
+    if p.limp {
+        // Inspect bare fur so the gauze itself cannot hide a detached wrist.
+        response.bodyDetail = { _, _, wrist, axis, _ in
+            let dx = wrist.x - axis.x, dy = wrist.y - axis.y
+            let length = hypot(dx, dy)
+            precondition(length > 1)
+            for offset: CGFloat in [-15, 0, 15] {
+                anchors.append(CGPoint(x: wrist.x - offset * dy / length, y: wrist.y + offset * dx / length))
+            }
+        }
+    }
+    SiameseWalkArt.draw(in: g, feet: CGPoint(x: 192, y: 300), scale: unit, facing: facing,
+                        time: t, pose: p, response: response)
     let bytes = g.data!.assumingMemoryBound(to: UInt8.self)
     func pixel(_ x: CGFloat, _ y: CGFloat) -> Int {
         let col = Int(192 - facing * (x - 752) * unit / SiameseWalk.artUnits)
@@ -64,6 +78,10 @@ func verifySilhouette(_ p: SiameseWalk.Pose, _ t: CGFloat, _ facing: CGFloat) {
         queue.append(i + 1)
         queue.append(i - width)
         queue.append(i + width)
+    }
+    if p.limp {
+        precondition(anchors.count == 3 && anchors.allSatisfy { connected[pixel($0.x, $0.y)] },
+                     "Wrapped wrist lost solid connection to chest at \(t), facing \(facing)")
     }
     typealias Contact = SiameseWalk.Contact
     for (home, foot) in [
@@ -91,6 +109,37 @@ for i in 1...480 {
     last = p
 }
 precondition(landings == [0, 1, 2, 3], "Lost the four-beat walk")
+
+// Exercise the repeating live walk, including the handoff at phase zero.
+var lastHurt = SiameseWalk.stride(phase: 0, limp: true)
+var contactFrames = 0
+for i in 1...480 {
+    let phase = CGFloat(i % 480) / 480
+    let p = SiameseWalk.stride(phase: phase, limp: true)
+    precondition(p.front.lift == 0 || p.farFront.lift == 0, "Both forepaws airborne at \(phase)")
+    if p.front.lift == 0 { contactFrames += 1 }
+    for (a, b) in [(lastHurt.front, p.front), (lastHurt.farFront, p.farFront),
+                   (lastHurt.rear, p.rear), (lastHurt.farRear, p.farRear)] {
+        if a.lift == 0 && b.lift == 0 {
+            precondition(abs(b.offset - a.offset - SiameseWalk.strideLength / 480) < 1e-7,
+                         "Limp stance slid at \(phase)")
+        }
+        precondition(abs(a.offset - b.offset) < 1 && abs(a.lift - b.lift) < 0.5)
+    }
+    if i % 8 == 0 {
+        for facing: CGFloat in [-1, 1] { verifySilhouette(p, phase, facing) }
+        for ramp in 0...10 {
+            let first = SiameseWalk.stride(phase: phase, limp: true, amount: CGFloat(ramp)/10)
+            precondition(first.limp && (first.front.lift == 0 || first.farFront.lift == 0))
+            if i % 40 == 0 && ramp < 10 {
+                for facing: CGFloat in [-1, 1] { verifySilhouette(first, phase, facing) }
+            }
+        }
+    }
+    lastHurt = p
+}
+precondition((192...230).contains(contactFrames), "Expected a shorter loaded phase for the sore leg")
+print("Limp: \(contactFrames)/480 frames in stance, grounded handoffs, no slip, both directions")
 
 for count in 0...3 {
     let route = SiameseWalk(cycles: count)

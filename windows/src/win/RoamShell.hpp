@@ -28,6 +28,9 @@
 namespace coolcat {
 
 class RoamShell {
+    static float desktopScale() {
+        return CatRenderer::walkerArtScale * ((CatSettings::shared().customPetID=="siamese-v2" && animation::library.get(3))?1.65f:1.f);
+    }
 public:
     RoamDirector roam;
     TrinketPhysics trinkets;
@@ -99,7 +102,7 @@ public:
         FileKickCompanion& fileKick = *fileKick_;
         const CatSettings& settings = CatSettings::shared();
         const float k = pixelsPerPoint;
-        const float walkerK = k * CatRenderer::walkerArtScale;
+        const float walkerK = k * desktopScale();
         const RoamScreen homeScreen = WindowList::screenContaining({home.midX(), home.midY()});
         // 这一帧在哪块屏幕上活动：要踢的文件在别的屏幕上时去那块（正在别处溜达就先回座位：holdKick）
         bool holdKick = false;
@@ -156,13 +159,19 @@ public:
         const std::optional<RoamKickTarget> kickTarget =
             holdKick ? std::nullopt : fileKick.kickTarget(surfaces_, floor, walkerK, catSpot, "home");
 
-        const Pt seat{home.minX() + CatPhysics::seatAnchor.x * k, home.maxY() - CatPhysics::seatAnchor.y * k};
+        Pt seat{home.minX() + CatPhysics::seatAnchor.x * k, home.maxY() - CatPhysics::seatAnchor.y * k};
+        if(desktopScale()>CatRenderer::walkerArtScale) {
+            const float border=std::min(visible.width*.5f,90*walkerK);
+            seat.x=std::clamp(seat.x,visible.minX()+border,visible.maxX()-border);
+        }
         // 同事的飞爪来抓自家猫：先推飞爪（拎出屏幕的那一帧 exitEdge 才定下来，漫游世界要用新的）
         updateSnatch(now, screen, seat, walkerK, physics, visits);
         updateArena(now, homeScreen, walkerK, physics, visits);
         // 体力：在座位上歇着回得快，出门溜达回得慢
         MyStamina::shared().tick(coolcat::now(), roam.isHome);
-        physics.combatBadge = CombatBadge{MyCombatPower::shared().value(), MyStamina::shared().value()};
+        const auto& account = AccountCombat::shared();
+        if (account.active() && !account.ready()) physics.combatBadge.reset();
+        else physics.combatBadge = CombatBadge{MyCombatPower::shared().value(), MyStamina::shared().value()};
 
         RoamWorld world;
         world.floor = floor;
@@ -181,7 +190,9 @@ public:
         world.wanderAllowed = settings.roaming && !settings.focusMode && !physics.agentNeedsYou() && !focusing;
         world.needsAttention = physics.agentNeedsYou();
         // 走路速度、跳跃距离跟着侧身小猫的体型放大
-        world.scale = walkerK;
+        world.scale=k*CatRenderer::walkerArtScale;
+        roam.artMagnification=walkerK/world.scale;
+        roam.allowsTricks=roam.artMagnification>1 && bool(animation::library.get(1));
         world.screenTop = visible.maxY();
         // 光标逗猫：只看小猫这块屏幕上的光标；设置里关了就当没有
         const Pt mouse = engine.lastMouseLocation();
@@ -318,7 +329,7 @@ public:
                 roam.hopNow();
                 break;
             case Demo::knock: {
-                const float k = pixelsPerPoint * CatRenderer::walkerArtScale;
+                const float k = pixelsPerPoint * desktopScale();
                 const bool wideEnough = std::any_of(scan_.surfaces.begin(), scan_.surfaces.end(),
                                                     [k](const RoamSurface& s) { return s.width() >= 170 * k; });
                 if (!wideEnough) {
@@ -335,6 +346,8 @@ public:
     std::string scanSummary() const { return scan_.summary(); }
 
 private:
+    RoamPose lastPose_ = RoamPose::stand;
+    float poseStart_ = 0;
     // MARK: 机械飞爪
 
     /// 被抓的一方：同事的飞爪从屏幕顶飞下来揪住自家猫（在座位上就从座位上拎走），拎出屏幕顶就算去对方家了
@@ -487,7 +500,7 @@ private:
         }
         const Rect& visible = screen.visibleFrame;
         return RoamSignTarget::over(frontWindow_->id, frontWindow_->rect, scan_.surfaces,
-                                    ClosedRangeF{visible.minX(), visible.maxX()}, k * CatRenderer::walkerArtScale);
+                                    ClosedRangeF{visible.minX(), visible.maxX()}, k * desktopScale());
     }
 
     // MARK: 踢飞文件
@@ -507,7 +520,7 @@ private:
 
     void rescanSurfaces(const RoamScreen& screen, double now, float k) {
         // 侧身小猫放大后站着约 120 画布点高
-        const float walkerK = k * CatRenderer::walkerArtScale;
+        const float walkerK = k * desktopScale();
         const RoamScanReport previous = scan_;
         scan_ = RoamSurfaceScanner::scan(windows_.visibleWindows(), screen, 120 * walkerK, 110 * walkerK);
         std::vector<RoamSurface> kept = surfacesInGrace(previous, now);
@@ -579,7 +592,7 @@ private:
             }
         }
         // 要踢的文件：一个个蹦出来、落稳、被踢飞；任意一只小猫靠近时瑟瑟发抖
-        const float unit = k * CatRenderer::walkerArtScale;
+        const float unit = k * desktopScale();
         fileKick_->update(dt, surfaces_, floor, screen, unit);
         std::vector<float> catXs;
         if (!roam.isHome) catXs.push_back(roam.pos.x);
@@ -712,7 +725,7 @@ private:
         const float grow = realSeason ? Snowpack::growTime : Snowpack::previewGrowTime;
         const float melt = decor ? (realSeason ? Snowpack::meltTime : Snowpack::previewMeltTime) : 3;
         snowpack.update(dt, snowing, grow, melt, surfaces_, scan_.frames, screen.visibleFrame.minY());
-        const float walkerK = k * CatRenderer::walkerArtScale;
+        const float walkerK = k * desktopScale();
         // 客人猫也踩雪留脚印、爪子沾雪、抖落雪块（客人猫只在自家座位那块屏幕上）
         if (isHomeScreen) visits.trackSnow(snowpack, walkerK);
         if (roam.isHome) return;
@@ -744,7 +757,13 @@ private:
                     const std::optional<VisitorLook>& hostFight) {
         CatRenderer::WalkerPose pose;
         pose.pose = roam.pose();
-        pose.phase = static_cast<float>(std::fmod(roam.gaitPhase, 2 * kPi * 512));
+        if (pose.pose!=lastPose_ || static_cast<float>(physics.time)<poseStart_) {lastPose_=pose.pose;poseStart_=static_cast<float>(physics.time);}
+        pose.poseAge=static_cast<float>(physics.time)-poseStart_;
+        pose.phase=static_cast<float>(std::fmod(roam.gaitPhase/roam.artMagnification,2*kPi*512));
+        if(roam.activity && roam.activity->trick>=0 && !hostFight) {
+            pose.trick=roam.activity->trick;
+            pose.trickProgress=1-roam.activity->remaining/RoamDirector::trickDurations[pose.trick];
+        }
         pose.facing = roam.facing;
         pose.air = roam.airProgress();
         pose.time = static_cast<float>(physics.time);
@@ -784,7 +803,7 @@ private:
         const std::vector<VisitorEffect> effects = hostFight ? hostFight->effects : std::vector<VisitorEffect>{};
 
         // 摆窗口：画布上的 anchor 落在屏幕上的 feet（平时是脚底；爬窗框时是贴着窗框的那一点）
-        const float unit = k * CatRenderer::walkerArtScale;
+        const float unit = k * desktopScale();
         const Pt anchor = roam.climbWallOnRight() ? CatRenderer::climbAnchor(*roam.climbWallOnRight())
                                                   : CatRenderer::walkerFeet;
         const Size size{CatRenderer::walkerCanvas.width * unit, CatRenderer::walkerCanvas.height * unit};

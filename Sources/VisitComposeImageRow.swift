@@ -114,7 +114,7 @@ struct VisitComposeImageRow: View {
     /// 拖进来的图（访达里的图片文件、浏览器里拖出来的图）
     static func acceptDrop(_ providers: [NSItemProvider], into attachment: VisitComposeAttachment) -> Bool {
         guard let provider = providers.first else { return false }
-        if provider.canLoadObject(ofClass: NSImage.self) {
+        if #available(macOS 13.0, *), provider.canLoadObject(ofClass: NSImage.self) {
             _ = provider.loadObject(ofClass: NSImage.self) { object, _ in
                 guard let image = object as? NSImage else { return }
                 DispatchQueue.main.async { attachment.image = image }

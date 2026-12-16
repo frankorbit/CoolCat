@@ -24,7 +24,7 @@ sources=("$out/CatRoam.swift")
 for file in "$root"/Sources/*.swift; do
     case "$(basename "$file")" in main.swift|VisitNetwork.swift|CatRoam.swift) ;; *) sources+=("$file") ;; esac
 done
-swiftc -swift-version 5 -suppress-warnings -module-cache-path "$out/cache" "${sources[@]}" \
+swiftc -I "$root/shared/Arcade" -swift-version 5 -suppress-warnings -module-cache-path "$out/cache" "${sources[@]}" \
     "$here/VisitNetworkStub.swift" "$here/main.swift" -o "$out/visit-companion-swift" \
     -framework AppKit -framework CoreGraphics -framework QuartzCore -framework IOKit -framework CoreAudio \
     -framework CoreMediaIO -framework Accelerate -framework ApplicationServices -framework SwiftUI \

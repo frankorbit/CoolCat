@@ -30,7 +30,7 @@ SOURCES=("$CHECK_DIR/CatPhysics.swift" "$CHECK_DIR/NotebookArt.swift")
 for file in "$ROOT"/Sources/*.swift; do
     case "$(basename "$file")" in main.swift|CatPhysics.swift|NotebookArt.swift) ;; *) SOURCES+=("$file") ;; esac
 done
-swiftc -swift-version 5 -suppress-warnings -module-cache-path "$CHECK_DIR/cache" \
+swiftc -I "$ROOT/shared/Arcade" -swift-version 5 -suppress-warnings -module-cache-path "$CHECK_DIR/cache" \
     "${SOURCES[@]}" "$ROOT/tests/windows-core/swift-golden/main.swift" "$ROOT/tests/windows-core/swift-golden/visit.swift" \
     "$ROOT/tests/windows-core/swift-golden/visit-art.swift" \
     -o "$CHECK_DIR/golden" \

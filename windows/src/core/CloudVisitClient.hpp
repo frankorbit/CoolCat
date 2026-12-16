@@ -2,6 +2,7 @@
 // Platform-independent account/relay state. All public methods/callbacks run on the UI thread.
 // Only the injected HTTP function runs on the worker; pump() dispatches its results.
 #include "Json.hpp"
+#include "CombatPower.hpp"
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
@@ -39,11 +40,7 @@ inline double clock() {
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 inline std::string uuid() {
-    std::random_device random;
-    static const char hex[] = "0123456789abcdef";
-    std::string out;
-    for (int i = 0; i < 32; ++i) out += hex[random() & 15];
-    return out;
+    return AccountCombat::eventID();
 }
 }  // namespace cloudjson
 class CloudVisitClient {
@@ -63,9 +60,10 @@ class CloudVisitClient {
         bool incoming = false, online = false;
         int version = 1;
         /// 对方认得八角笼约架（老服务器不回这一项：当不认得）
-        bool arena = false;
+        bool arena = false, ranked = false;
         /// 对方的战斗力（不认得约架的不报）
         std::optional<int> power;
+        std::optional<int> stamina;
         /// 对方认得机械飞爪（老服务器不回这一项：当不认得，飞爪只能抓分身）
         bool claw = false;
     };
@@ -83,6 +81,18 @@ class CloudVisitClient {
     std::function<void(const std::string&)> onClosed;
     /// 认得八角笼约架：每次同步报上 arena 和这一刻的战斗力；空 = 不报（服务器当不认得，战书开不了新连接）
     std::function<int()> arenaPower;
+    Json battle;
+    AccountCombat* combat = nullptr;
+    std::function<void(Json&)> battleCard;
+    std::function<void(const Json&)> onBattle;
+    void battleCommand(const Json& body, std::function<void(const Json&)> completion = {}) {
+        if (!connected || !battle.isObject()) return;
+        submit("battle",body,token_,[this,completion](const Response& response) {
+            auto data = decode(response);
+            nextPoll_ = 0;
+            if (completion) completion(data.value_or(Json{}));
+        });
+    }
     /// 认得机械飞爪：每次同步报上 claw（服务器才放行 grab 开头的新连接）
     bool reportsClaw = false;
     // Empty token means delete credentials. Never receives the password.
@@ -103,6 +113,7 @@ class CloudVisitClient {
     void restore(const std::string& token) {
         token_ = token;
         loggedIn = !token.empty();
+        if (combat && loggedIn) combat->restore();
         if (loggedIn) status = "正在连接小聚…";
     }
     void configure(bool enabled, const std::string& peerID, const std::string& name, const std::string& door,
@@ -134,6 +145,7 @@ class CloudVisitClient {
             token_ = token;
             user = parseUser(*account);
             loggedIn = true;
+            if (combat) combat->signIn(user.id);
             nextPoll_ = 0;
             cursor_ = 0;
             status = "正在同步好友…";
@@ -330,7 +342,15 @@ class CloudVisitClient {
             .set("version", version_)
             .set("enabled", enabled_)
             .set("after", cursor_);
-        if (arenaPower) body.set("arena", true).set("power", arenaPower());
+        if (arenaPower) body.set("arena", true);
+        if (arenaPower && !battleCard) body.set("power", arenaPower());
+        if (battleCard) {
+            battleCard(body);
+            if (combat && user.id > 0 && combat->uid() == user.id && !combat->pending().empty()) {
+                const auto& list = combat->pending();
+                body.set("efforts", Json::Array(list.begin(), list.begin() + std::min<size_t>(8, list.size())));
+            }
+        }
         if (reportsClaw) body.set("claw", true);
         submit("poll", body, token_, [this, revision](const Response& response) {
             polling_ = false;
@@ -349,6 +369,12 @@ class CloudVisitClient {
             lastSuccess_ = cloudjson::clock();
             if (reconnect) status = "已连接小聚";
             user = parseUser(*data->find("user"));
+            battle = data->find("battle") ? *data->find("battle") : Json{};
+            if (combat) {
+                combat->signIn(user.id);
+                combat->receive(user.id, battle);
+            }
+            if (battle.isObject() && onBattle) onBattle(battle);
             friends.clear();
             directory.clear();
             supportsVisibility = data->find("visibility") != nullptr;
@@ -364,8 +390,11 @@ class CloudVisitClient {
                 f.name = cloudjson::text(item, "name");
                 f.door = cloudjson::text(item, "door");
                 f.version = static_cast<int>(cloudjson::integer(item, "version"));
+                f.ranked = cloudjson::boolean(item,"ranked");
                 f.arena = cloudjson::boolean(item, "arena");
                 f.claw = cloudjson::boolean(item, "claw");
+                if (const auto* s = item.find("stamina"); s && s->asInt())
+                    f.stamina = Stamina::clamp(*s->asInt());
                 if (const auto* power = item.find("power"); f.arena && power && power->asInt64())
                     f.power = static_cast<int>(std::clamp<int64_t>(*power->asInt64(), 1, 100));
                 if (f.online && f.status == "accepted") allowed.insert(f.id);
@@ -424,6 +453,7 @@ class CloudVisitClient {
         for (const auto& id : ids) end(id);
     }
     void reset() {
+        if (combat) combat->signOut();
         ++epoch_;
         ++revision_;
         {
@@ -437,6 +467,7 @@ class CloudVisitClient {
         polling_ = false;
         pendingSends_ = 0;
         cursor_ = 0;
+        battle = {};
         user = {};
         friends.clear();
         directory.clear();

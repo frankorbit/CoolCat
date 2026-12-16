@@ -8,6 +8,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// 小猫的小本本（开过一次就留着，下次直接摊开）
     private var notebookWindow: NotebookWindow?
     private var overlayWindow: OverlayWindow!
+    private lazy var arcadeDock = ArcadeDock(visits: visits, ranked: ranked) { [weak self] pane in
+        guard let self else { return }
+        if self.settingsController == nil { self.settingsController = SettingsWindowController(host: self) }
+        self.settingsController?.present(pane: pane)
+    } enableVisits: { [weak self] in self?.enableVisitsFromMenu() }
     private var siamesePreview: NSPanel?
     private var renderTimer: Timer?
     private var lastFrameTime: CFTimeInterval = CACurrentMediaTime()
@@ -34,6 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var clawUnlock = ClawUnlockGesture()
     /// 串门：和局域网里同事的小猫互相串门
     private let visits = VisitCompanion()
+    private lazy var ranked = RankedArena(visits: visits)
     /// 串门带话 / 回话输入弹窗
     private let visitCompose = VisitComposeController()
     /// 自家座位那块屏幕上最近一帧的漫游世界：客人猫一直踩这块屏幕（自家猫跨屏去踢文件时也不跟着换）
@@ -78,6 +84,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         if resolveDuplicateRunningCopies() { return }
+        if CatSettings.shared.visits {
+            let card = CatProfile.mine
+            ArenaLibrary.shared.prepare(card)
+            if ArenaLibrary.pet(card) != SiamesePet.id { ArenaLibrary.shared.load(SiamesePet.id) }
+        }
 
         overlayWindow = OverlayWindow()
         overlayWindow.orderFrontRegardless()
@@ -130,7 +141,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { InputEngine.shared.debugMouseDownWithoutRelease() }
         }
         // Exercise the same director, contacts and window as Settings > Interaction.
-        if CommandLine.arguments.contains("--roam-tricks"), CatSettings.shared.customPetID == XiaoheiVector.petID {
+        if CommandLine.arguments.contains("--roam-tricks"), CatSettings.shared.supportsRoamTricks {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.runDemo(.tricks) }
         } else if CommandLine.arguments.contains("--roam-now") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.roam.goOutNow() }
@@ -143,11 +154,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         catView.onRequestPermission = { [weak self] in
             self?.openInputMonitoringSettings()
         }
-        catView.onRightClickMenu = { [weak self] event in
-            guard let self else { return }
-            let menu = self.buildMenu()
-            NSMenu.popUpContextMenu(menu, with: event, for: self.overlayWindow.catView)
-        }
+        arcadeDock.makeMenu = { [weak self] in self?.buildMenu() ?? NSMenu() }
+        catView.onRightClickMenu = { [weak self] _ in self?.arcadeDock.openTools() }
 
         // Wire dual-layer InputEngine -> CatPhysics
         let engine = InputEngine.shared
@@ -157,7 +165,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 (self?.siamesePreview?.contentView as? SiamesePreviewView)?.press(key)
                 self?.checkClawUnlock(key)
                 // 踢之前按 Esc：不踢了，文件放回原处
-                if key == .escape { self?.fileKick.cancel() }
+                if key == .escape { self?.fileKick.cancel(); self?.arcadeDock.dismiss() }
                 // 只认在终端/IDE 里、且没按修饰键的按键：在 Slack 里按回车、⌘1 切标签、⌘⇧3 截图都不算回应 Claude
                 guard Self.frontmostIsClaudeHost(), !Self.commandModifierHeld() else { return }
                 let now = CACurrentMediaTime()
@@ -407,6 +415,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             view.physics.updateAudio(AudioSpectrumAnalyzer.shared.snapshot())
             view.physics.step(dt: dt, windowFrameInScreen: self.overlayWindow.frame)
             self.updateRoaming(dt: dt, now: now)
+            self.arcadeDock.update(home: self.overlayWindow, now: now)
             view.updateHoverAndClickThrough()
             view.needsDisplay = true
             self.publishStateSnapshot(now: now)
@@ -467,10 +476,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         visItem.target = self
         menu.addItem(visItem)
 
-        let fed = physics.feedLog
+        let fed = physics.mealsToday
         let feedTitle = !visits.activeVisitors.isEmpty
-            ? "🐟 喂小鱼干（双猫同吃 · 今天 \(fed.count)/\(FeedLog.dailyLimit)）"
-            : "🐟 喂小鱼干（今天 \(fed.count)/\(FeedLog.dailyLimit)）"
+            ? "🐟 喂小鱼干（双猫同吃 · 今天 \(fed)/\(FeedLog.dailyLimit)）"
+            : "🐟 喂小鱼干（今天 \(fed)/\(FeedLog.dailyLimit)）"
         let feedItem = NSMenuItem(title: feedTitle, action: #selector(feedCat), keyEquivalent: "")
         feedItem.target = self
         menu.addItem(feedItem)
@@ -480,7 +489,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         focusModeItem.state = settings.focusMode ? .on : .off
         focusModeItem.toolTip = CatSettings.focusModeHint
         menu.addItem(focusModeItem)
-        menu.addItem(focusMenuItem())
+        let timerItem = focusMenuItem()
+        menu.addItem(timerItem)
         let kickItem = NSMenuItem(title: "👟 小猫踢飞文件（移到废纸篓）…", action: #selector(kickFileFromMenu),
                                   keyEquivalent: "")
         kickItem.target = self
@@ -488,7 +498,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             + "也可以在 Finder 里右键文件 → 快速操作 / 服务 →「CoolCat 小猫踢飞（移到废纸篓）」"
         kickItem.isEnabled = !fileKick.isBusy
         menu.addItem(kickItem)
-        menu.addItem(visitMenuItem())
+        let visitItem = visitMenuItem()
+        menu.addItem(visitItem)
+        let boardItem = NSMenuItem(title: "正式赛排行榜", action: #selector(openStandings), keyEquivalent: "")
+        boardItem.target = self
+        boardItem.isEnabled = isPetVisible
+        menu.addItem(boardItem)
 
         let bond = physics.bond
         let bondText = bond.nextLevel.map { "💞 Lv\(bond.level.level) \(bond.level.title) · \(bond.points)/\($0.threshold)" }
@@ -501,6 +516,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let previewTitle = siamesePreview == nil ? "预览暹罗猫动作" : "关闭暹罗猫预览"
         menu.addItem(withTitle: previewTitle, action: #selector(toggleSiamesePreview), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "试放暹罗串门动画包", action: #selector(previewVisitPack), keyEquivalent: "").target = self
 
         let settingsItem = NSMenuItem(title: "设置…", action: #selector(openSettings), keyEquivalent: ",")
         settingsItem.target = self
@@ -532,6 +548,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let quitItem = NSMenuItem(title: "退出 CoolCat", action: #selector(quitApp), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
+        for (i, item) in [feedItem,focusModeItem,timerItem,visitItem,settingsItem,resetPosItem,visItem].enumerated() {
+            item.identifier = NSUserInterfaceItemIdentifier("shortcut.\(i)")
+        }
         PaperArt.decorate(menu)
 
         return menu
@@ -565,7 +584,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func feedCat() {
         let physics = overlayWindow.catView.physics
-        let hadFull = physics.feedLog.isFull
+        let hadFull = physics.mealsToday >= FeedLog.dailyLimit
         let wasBusy = physics.feedAge != nil || physics.feedRefuseAge != nil
         physics.feed()
         let fedGuests = visits.feedVisitors()
@@ -577,6 +596,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             physics.showNotice("🐟 我吃不下啦，这条分给\(guestLabel)吃！")
         } else {
             physics.showNotice("🐟 小鱼干来啦，和\(guestLabel)一起吃！")
+        }
+    }
+
+    @objc private func previewVisitPack() {
+        VisitPackStore.localPreview.load(id: SiamesePet.id) { [weak self] pack in
+            guard let self else { return }
+            guard let pack else {
+                self.showInfoAlert("动画包不可用", "没有找到通过校验的暹罗猫动画包。")
+                return
+            }
+            guard self.visits.visitorCount < VisitCompanion.maxGuests else {
+                self.showInfoAlert("来客已满", "等一位客人离开后再试。")
+                return
+            }
+            self.visits.demoVisitPack(pack)
         }
     }
 
@@ -592,11 +626,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         panel.orderFrontRegardless()
     }
 
+    @objc private func openStandings() { arcadeDock.openStandings() }
+
     @objc private func toggleVisibility() {
         isPetVisible.toggle()
         if isPetVisible {
             overlayWindow.orderFrontRegardless()
         } else {
+            arcadeDock.hide()
             overlayWindow.orderOut(nil)
             roamWindow?.orderOut(nil)
             // 藏起来后每帧的循环停了：串门的猫叫回来，客人送走（不然它们卡在半路）
@@ -748,7 +785,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func rescanRoamSurfaces(on screen: NSScreen) {
         // 侧身小猫放大后站着约 150 画布点高
-        let walkerK = CatSettings.shared.scale * CatRenderer.walkerArtScale
+        let walkerK = CatSettings.shared.scale * CatRenderer.walkerArtScale * roam.artMagnification
         let previous = roamScan
         roamScan = RoamSurfaceScanner.scan(on: screen, catHeight: 120 * walkerK, minWidth: 110 * walkerK)
         roamSurfaces = roamScan.surfaces + surfacesInGrace(previous: previous, now: CACurrentMediaTime())
@@ -782,6 +819,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let k = settings.scale
         let home = overlayWindow.frame
         let visible = screen.visibleFrame
+        let magnification = CatRenderer.desktopMagnification(for: settings.customPetID)
+        if roam.artMagnification != magnification {
+            roam.artMagnification = magnification
+            lastSurfaceScan = 0
+        }
+        let artScale = k * magnification
         // 换了一块屏幕活动：马上重扫那块屏幕上的窗口
         if screen != lastRoamScreen {
             lastRoamScreen = screen
@@ -832,13 +875,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         visits.stepRingside(now: now, screen: homeScreen, unit: k * CatRenderer.walkerArtScale)
         // 体力：在座位上歇着回得快，出门溜达回得慢
         MyStamina.shared.tick(resting: roam.isHome)
-        overlayWindow.catView.physics.combatBadge = CombatBadge(power: MyCombatPower.shared.value,
+        let account = AccountCombat.shared
+        overlayWindow.catView.physics.combatBadge = account.active && !account.ready ? nil : CombatBadge(power: MyCombatPower.shared.value,
                                                                 stamina: MyStamina.shared.value)
         let world = RoamWorld(
             floor: floor,
             windowTops: roamSurfaces,
-            seat: settings.customPetID == XiaoheiVector.petID
-                ? XiaoheiStudio.roamingSeat(seat, on: homeScreen.visibleFrame, scale: k) : seat,
+            seat: settings.customPetID == XiaoheiVector.petID || magnification > 1
+                ? CatRenderer.roamingSeat(seat, on: homeScreen.visibleFrame, scale: artScale) : seat,
             homeRect: home,
             keyIdle: keyIdle,
             // 举牌预览期间不管打字：你可能正在别处打字，预览也要看得到
@@ -888,7 +932,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         // 自家猫正在和客人猫打架：漫游停下，原地打完
         let hostFight = visits.hostFightLook(now: now)
-        roam.allowsTricks = settings.customPetID == XiaoheiVector.petID
+        roam.allowsTricks = settings.supportsRoamTricks
         for event in hostFight == nil ? roam.update(dt: dt, world: world) : [] {
             switch event {
             case .leftSeat:
@@ -977,10 +1021,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             window = RoamWindow()
             roamWindow = window
         }
-        window.place(feet: roam.pos, scale: k,
+        window.place(feet: roam.pos, scale: artScale,
                      anchor: roam.climbWallOnRight.map { CatRenderer.climbAnchor(wallOnRight: $0) } ?? CatRenderer.walkerFeet)
         window.walkerView.pose = CatRenderer.WalkerPose(
-            pose: roam.pose, phase: roam.gaitPhase, facing: roam.facing, air: roam.airProgress,
+            pose: roam.pose, phase: roam.artPhase, facing: roam.facing, air: roam.airProgress,
             time: physics.time, blink: physics.time.truncatingRemainder(dividingBy: 4.1) < 0.13,
             peekEdge: roam.peekEdge, peekReveal: roam.peekReveal, sink: roam.sinkDepth,
             curl: roam.napCurl, asleep: roam.napAsleep, hunting: roam.isPlaying,
@@ -1004,7 +1048,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // 跨屏大跳的半空中（还在别的屏幕上）：不裁，整只猫飞过去
         let leapingAcross = roam.pose == .air && !screen.frame.contains(roam.pos)
         if let clip = roam.clipEdge, !leapingAcross {
-            let K = k * CatRenderer.walkerArtScale
+            let K = artScale * CatRenderer.walkerArtScale
             let f = window.canvasFrame
             switch clip.edge {
             case .left, .right: window.walkerView.clip = (clip.edge, (clip.at - f.minX) / K)
@@ -1068,6 +1112,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// 约架开打：自家猫被「拎」进笼子（漫游里藏起来，笼子窗口里画），散场时从笼子里的位置掉下来自己回家
     private func updateArena(now: CFTimeInterval, homeScreen: NSScreen, pointScale: CGFloat) {
+        ranked.step(now: now, screen: homeScreen, unit: pointScale * CatRenderer.walkerArtScale)
         switch visits.stepArena(now: now, screen: homeScreen, unit: pointScale * CatRenderer.walkerArtScale) {
         case .none:
             break
@@ -1134,6 +1179,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: - 串门
 
     private func setupVisits() {
+        AccountCombat.shared.onPowerChange = { [weak self] in self?.visits.network.refreshAdvertisement() }
+        CloudVisitClient.shared.battleCard = { [weak self] in (.mine, self?.roam.isHome == false) }
+        CloudVisitClient.shared.onBattle = { [weak self] state in self?.ranked.receive(state) }
+        overlayWindow.catView.physics.onBondEvent = { [weak self] source in self?.ranked.grow(source) }
         // `--log-notices`（调试用）：串门的气泡同时打到标准输出，联调时对着看
         let logNotices = CommandLine.arguments.contains("--log-notices")
         visits.onNotice = { [weak self] text in
@@ -1322,13 +1371,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 doorItem.state = CatSettings.shared.visitDoorMode == door ? .on : .off
             }
             submenu.addItem(.separator())
-            // 战斗力、体力：约架前心里有个数
+            submenu.addItem(ranked.menu())
+            // 登录后所有对战共用小聚数值，本机鱼干罐仍独立。
             let stamina = MyStamina.shared.value
-            _ = add("⚔️ 战斗力 \(MyCombatPower.shared.value)/\(CombatPower.maximum) · ⚡ 体力 \(stamina)/\(Stamina.maximum)"
-                    + (Stamina.isTired(stamina) ? "（累趴了，歇会儿或喂条小鱼干）" : ""), nil)
+            let account = AccountCombat.shared
+            if account.active && !account.ready {
+                _ = add("等待同步小聚战力和体力…", nil)
+            } else {
+                let source = !account.active ? "本机友谊赛" : !CloudVisitClient.shared.connected ? "小聚 · 上次同步"
+                    : account.pending.isEmpty ? "小聚账号" : "小聚 · 体力待同步"
+                _ = add(source + " · 战斗力 \(MyCombatPower.shared.value)/\(CombatPower.maximum)"
+                        + " · ⚡ 体力 \(stamina)/\(Stamina.maximum)"
+                        + (Stamina.isTired(stamina) ? "（累趴了，歇会儿或喂条小鱼干）" : ""), nil)
+            }
             MyFishJar.shared.refill()
             let allowance = MyFishJar.allowance
-            _ = add("🐟 鱼干罐 \(MyFishJar.shared.value) 条（围观八角笼时押注用，每天不到 \(allowance) 条补到 \(allowance) 条）",
+            _ = add("本机鱼干罐 \(MyFishJar.shared.value) 条（围观八角笼时押注用，每天不到 \(allowance) 条补到 \(allowance) 条）",
                     nil)
             if let watch = visits.ringside {
                 let names = "「\(watch.challenger.displayName)」vs「\(watch.challenged.displayName)」"
@@ -1393,16 +1451,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             time.dateFormat = "HH:mm"
             for letter in letters {
                 let title = "　\(time.string(from: letter.date))「\(letter.from)」：\(letter.text)"
-                // 附了图的那条能点：放大看、另存
-                if let data = letter.imageData {
-                    // 点了才解码：菜单每次打开都重建，别把几张图都解一遍
-                    submenu.addItem(VisitActionItem(title: "🖼 " + title + "　看图", enabled: true) {
-                        guard let image = VisitLetterImage.image(from: data) else { return }
-                        VisitImageViewer.shared.show(image, data: data, from: letter.from)
-                    })
-                } else {
-                    _ = add(title, nil)
-                }
+                submenu.addItem(VisitActionItem(title: title, enabled: true) { [weak self] in
+                    self?.arcadeDock.readLetter(letter)
+                })
             }
         }
         submenu.addItem(.separator())
@@ -1481,11 +1532,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let theirs = peer.power ?? CombatPower.initial
         let chance = visits.challengeOdds(for: peer)
         let odds = Int((chance * 100).rounded())
-        let win = CombatPower.describe(delta: CombatPower.delta(.challenger, won: true, chance: chance))
-        let lose = CombatPower.describe(delta: CombatPower.delta(.challenger, won: false, chance: chance))
-        var title = "　🥊 向「\(peer.name)」下战书（⚔️ 你 \(mine) vs 它 \(theirs) · 胜率 \(odds)% · 赢 \(win) / 输 \(lose)）"
+        var title = "　友谊赛 · 向「\(peer.name)」下战书（⚔️ 你 \(mine) vs 它 \(theirs) · 胜率 \(odds)% · \(CombatPower.duelTerms(chance: chance))）"
         let blocker = visits.challengeBlocker(for: peer)
-        if let blocker { title = "　🥊 向「\(peer.name)」下战书（\(blocker)）" }
+        if let blocker { title = "　友谊赛 · 向「\(peer.name)」下战书（\(blocker)）" }
         let entry = NSMenuItem(title: title, action: blocker == nil ? #selector(challengeFromMenu(_:)) : nil,
                                keyEquivalent: "")
         entry.target = self
@@ -2393,7 +2442,7 @@ extension AppDelegate: SettingsHost {
             }
             if demo == .tricks {
                 guard roam.isHome else {
-                    physics.showNotice("等小黑回到键盘前再开始表演吧")
+                    physics.showNotice("等小猫回到键盘前再开始表演吧")
                     return
                 }
                 roam.showTricksNow()
@@ -2568,7 +2617,7 @@ extension AppDelegate {
             points: bond.points,
             nextLevelPoints: bond.nextLevel?.threshold,
             petsTotal: p.totalPetSessions,
-            fedToday: p.feedLog.count,
+            fedToday: p.mealsToday,
             feedDailyLimit: FeedLog.dailyLimit
         )
 

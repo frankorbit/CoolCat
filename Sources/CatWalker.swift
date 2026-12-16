@@ -9,8 +9,20 @@ extension CatRenderer {
     /// 侧身小猫在屏幕上放大多少倍：让它和坐在键盘前的大头小猫一样大（画布坐标照旧）
     static let walkerArtScale: CGFloat = 1.25
 
+    static func desktopMagnification(for petID: String?) -> CGFloat {
+        petID == SiamesePet.id ? SiamesePet.desktopMagnification : 1
+    }
+
+    // The keyboard can be parked partly beyond the display. Constrain just
+    // the roaming launch/return point, leaving its saved position untouched.
+    static func roamingSeat(_ point: CGPoint, on display: CGRect, scale: CGFloat) -> CGPoint {
+        let margin = min(display.width/2, CatRenderer.walkerCanvas.width/2 * CatRenderer.walkerArtScale * scale + 1)
+        return CGPoint(x:min(display.maxX-margin,max(display.minX+margin,point.x)),y:point.y)
+    }
+
     struct WalkerPose {
         var pose: RoamPose
+        var poseAge: CGFloat = 0
         /// 步态相位（弧度）
         var phase: CGFloat
         /// 1 = 朝右，-1 = 朝左
@@ -211,13 +223,24 @@ extension CatRenderer {
         CGPoint(x: wallOnRight ? 182 : 8, y: 92)
     }
 
-    static func drawWalker(in ctx: CGContext, pose: WalkerPose) {
+    static func drawWalker(in ctx: CGContext, pose: WalkerPose, visitPack: VisitPack? = nil) {
         let look = walkerLook
         let coat = look.coat
         refreshWalkerPet(coat: coat)
         let pal = walkerPalette(coat: coat, eyeTheme: look.eye)
+        if let visitorLook, let visitPack, (visitorLook.petSpec?.id ?? visitorLook.petID) == visitPack.id,
+           !(pet?.id == SiamesePet.id && (SiamesePet.needsLivePose(pose) || look.accessory != .none)),
+           visitPack.drawVisitor(in: ctx, pose: pose) {
+            drawWalkerOverlays(in: ctx, pose: pose, pal: pal)
+            return
+        }
         if pet?.id == XiaoheiVector.petID {
             drawXiaoheiContinuousWalker(in:ctx,pose:pose,pal:pal)
+            return
+        }
+        if pet?.id == SiamesePet.id {
+            let mouth = SiamesePet.drawWalker(in: ctx, pose: pose)
+            drawWalkerOverlays(in: ctx, pose: pose, pal: pal, mouth: mouth)
             return
         }
         if pose.pose == .climb {
@@ -284,6 +307,10 @@ extension CatRenderer {
             drawMovingWalker(in: ctx, pose: pose, pal: pal, profile: turn.bodyProfile, headYaw: turn.localHeadYaw)
         }
         ctx.restoreGState()
+        drawWalkerOverlays(in: ctx, pose: pose, pal: pal)
+    }
+
+    private static func drawWalkerOverlays(in ctx: CGContext, pose: WalkerPose, pal: WalkerPalette, mouth: CGPoint? = nil) {
         // 牌子上的字不跟着朝向翻转
         if pose.pose == .sign {
             drawSignBoard(in: ctx, pose: pose)
@@ -302,7 +329,7 @@ extension CatRenderer {
         }
         // 小鱼干、碎渣、被摸爱心、听歌音符都不跟着朝向翻转
         if let feedAge = pose.feedAge, pose.pose != .climb, pose.pose != .peek {
-            drawVisitorFishOverlay(in: ctx, pose: pose, age: feedAge)
+            drawVisitorFishOverlay(in: ctx, pose: pose, age: feedAge, contact: mouth)
         }
         if pose.petting > 0.05, pose.pose != .climb, pose.pose != .peek {
             drawVisitorPetHearts(in: ctx, pose: pose)
@@ -2502,14 +2529,16 @@ extension CatRenderer {
         let lines = pose.signLines.prefix(3).enumerated().map { i, text in
             PaperArt.attributed(string: text, attributes: [.font: fonts[i], .foregroundColor: colors[i]])
         }
-        let held = pet?.id == XiaoheiVector.petID
+        let siamese = pet?.id == SiamesePet.id
+        let held = pet?.id == XiaoheiVector.petID || siamese
         let inset: CGFloat = held ? 25 : 8
         let width = min(walkerCanvas.width - (held ? 22 : 8),max(held ? 76 : 0,(lines.map { $0.size().width }.max() ?? 0) + inset*2))
         let height = lines.reduce(8) { $0 + $1.size().height }
         let stickX = held ? walkerFeet.x : (pose.facing < 0 ? walkerCanvas.width - signStickX : signStickX)
         let centerX = min(max(stickX, width / 2 + 4), walkerCanvas.width - width / 2 - 4)
         let top = held ? min(138,walkerFeet.y-height+1) : max(2, signBoardBottom - height)
-        let board = CGRect(x:centerX-width/2,y:top,width:width,height:height)
+        let signY = siamese ? min(walkerFeet.y - height, 141 - height * 0.47) : top
+        let board = CGRect(x:centerX-width/2,y:signY,width:width,height:height)
         ctx.saveGState()
         // 以木棍顶端为轴轻轻晃
         let pivot = CGPoint(x: stickX, y: held ? board.midY : signBoardBottom)
@@ -2523,14 +2552,15 @@ extension CatRenderer {
         ctx.addPath(path)
         ctx.fillPath()
         ctx.setShadow(offset: .zero, blur: 0, color: nil)
-        ctx.setStrokeColor(held ? XiaoheiArtwork.coat : rgb(0x8B5A2B).cgColor)
+        let grip = siamese ? rgb(0x573038).cgColor : XiaoheiArtwork.coat
+        ctx.setStrokeColor(held ? grip : rgb(0x8B5A2B).cgColor)
         ctx.setLineWidth(1.6)
         ctx.addPath(path)
         ctx.strokePath()
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
         if held {
-            ctx.setFillColor(XiaoheiArtwork.coat)
+            ctx.setFillColor(grip)
             for x in [board.minX,board.maxX] {
                 ctx.fillEllipse(in:CGRect(x:x-8,y:board.minY+1,width:16,height:18))
             }
@@ -2553,7 +2583,7 @@ extension CatRenderer {
     // MARK: Visitor Co-op Overlays
 
     /// 侧身小猫的迷你耳机（随转身朝向连续过渡：正脸时双耳罩，3/4 时弯梁 + 近侧耳罩）
-    private static func drawSideHeadphones(in ctx: CGContext, r: CGFloat, accent: NSColor, yaw: CGFloat = 1) {
+    static func drawSideHeadphones(in ctx: CGContext, r: CGFloat, accent: NSColor, yaw: CGFloat = 1) {
         let a = abs(yaw)
         let dir: CGFloat = yaw >= 0 ? 1 : -1
         ctx.saveGState()
@@ -2607,9 +2637,9 @@ extension CatRenderer {
     }
 
     /// 客人猫吃小鱼干：小鱼干从上方掉进胸前，分三口啃完 + 碎渣 + 满足爱心
-    private static func drawVisitorFishOverlay(in ctx: CGContext, pose: WalkerPose, age: CGFloat) {
+    private static func drawVisitorFishOverlay(in ctx: CGContext, pose: WalkerPose, age: CGFloat, contact: CGPoint? = nil) {
         let localHoldX = walkerFeet.x + 26
-        let mouth = pet?.id == XiaoheiVector.petID ? XiaoheiRig.state(pose).mouthPoint : nil
+        let mouth = contact ?? (pet?.id == XiaoheiVector.petID ? XiaoheiRig.state(pose).mouthPoint : nil)
         let holdX = mouth?.x ?? (pose.facing < 0 ? walkerCanvas.width - localHoldX : localHoldX)
         let holdY = (mouth?.y).map {$0+4} ?? (walkerFeet.y - 54)
         let fall: CGFloat = 0.45

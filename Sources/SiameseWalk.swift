@@ -45,18 +45,41 @@ struct SiameseWalk {
         let distance, weight, phase: CGFloat
         let front, rear, farFront, farRear: Foot
         let glance, turn, blink: CGFloat
+        var unload: CGFloat = 0
+        var limp = false
     }
 
-    func pose(at time: CGFloat) -> Pose {
+    // Keep the looping stride away from the preview's launch/stop ramps.
+    // Starting a limp uses the walking silhouette all the way from rest.
+    static func stride(phase: CGFloat, limp: Bool, amount: CGFloat = 1) -> Pose {
+        let t = 0.52 + (2 + phase) * period
+        let pose = SiameseWalk(cycles: 4).pose(at: t, limp: limp)
+        guard limp && amount < 1 else { return pose }
+        let progress = min(1, max(0, amount))
+        func blend(_ foot: Foot, sore: Bool = false) -> Foot {
+            let rest = 1 - progress
+            // Set down the wrapped paw before asking the other one to swing.
+            let tuck = sore ? rest * max(0, 1 - 2 * progress) : 0
+            return Foot(offset: foot.offset * progress + (sore ? 4 * rest : 0),
+                        lift: foot.lift * (sore ? progress : max(0, 2 * progress - 1)) + 11 * tuck,
+                        flex: foot.flex * progress + 0.56 * tuck)
+        }
+        return Pose(distance: pose.distance, weight: pose.weight * progress, phase: pose.phase,
+                    front: blend(pose.front, sore: true), rear: blend(pose.rear),
+                    farFront: blend(pose.farFront), farRear: blend(pose.farRear),
+                    glance: pose.glance, turn: pose.turn, blink: pose.blink, unload: pose.unload * progress, limp: limp)
+    }
+
+    func pose(at time: CGFloat, limp: Bool = false) -> Pose {
         let u = (time - 0.52) / Self.period
         let x = travel(u)
         func ease(_ t: CGFloat) -> CGFloat {
             let v = min(1, max(0, t))
             return v * v * (3 - 2 * v)
         }
-        func foot(_ delay: CGFloat, fore: Bool) -> Foot {
+        func foot(_ delay: CGFloat, fore: Bool, tender: Bool = false) -> Foot {
             let cycle = floor(u - delay) + delay
-            let swing: CGFloat = fore ? 0.395 : 0.365
+            let swing: CGFloat = tender ? 0.56 : (fore ? 0.395 : 0.365)
             let f = min(1, (u - cycle) / swing)
             let mid = cycle + (1 + swing) * 0.5
             let from = travel(mid - 1)
@@ -69,9 +92,9 @@ struct SiameseWalk {
             let lift = arc * arc * (1.30 - 0.60 * f)
             let fold = ease(f / 0.48) * ease((1 - f) / 0.52)
             return Foot(
-                offset: x - (from + (to - from) * ease(advance)),
-                lift: reach * lift * (fore ? 7.1 : 5.1),
-                flex: reach * fold)
+                offset: x - (from + (to - from) * ease(advance)) + (tender ? 3 : 0),
+                lift: reach * lift * (tender ? 10.8 : (fore ? 7.1 : 5.1)),
+                flex: reach * fold * (tender ? 0.8 : 1))
         }
         // Blend out the shoulder roll as forward velocity dies away.
         let weight = cycles == 0 ? 0 : ease((u - start + 0.16) / (ramp + 0.16)) * ease((end + 0.16 - u) / (ramp + 0.16))
@@ -83,10 +106,20 @@ struct SiameseWalk {
         let blink = ease((blinkTime + 0.12) / 0.11) * (1 - ease((blinkTime - 0.02) / 0.17))
         // Hind, then fore on each side, with the other pair half a cycle later.
         let hindLead: CGFloat = 0.20
+        // The sound forepaw swings from .50 to .895. Plant the sore one
+        // from .48 to .92, with a short double support at each handoff.
+        // The same distance integral locks BOTH toes to the floor in stance.
+        var front = limp ? foot(-0.08, fore: true, tender: true) : foot(0, fore: true)
+        if limp {
+            let tuck = 1 - weight
+            front = Foot(offset: front.offset + tuck, lift: front.lift + 11 * tuck,
+                         flex: front.flex + (0.56 - front.flex) * tuck)
+        }
         return Pose(
             distance: x, weight: weight, phase: phase,
-            front: foot(0, fore: true), rear: foot(-hindLead, fore: false),
+            front: front, rear: foot(-hindLead, fore: false),
             farFront: foot(0.50, fore: true), farRear: foot(0.50 - hindLead, fore: false),
-            glance: glance, turn: turn, blink: blink)
+            glance: glance, turn: turn, blink: blink,
+            unload: limp ? weight * cos(phase - 2 * .pi * 0.67) : 0, limp: limp)
     }
 }

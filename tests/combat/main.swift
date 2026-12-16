@@ -22,6 +22,41 @@ func scratchDefaults(_ name: String) -> UserDefaults {
     return defaults
 }
 
+do {
+    let store = scratchDefaults("account")
+    let account = AccountCombat(defaults: store)
+    let at = Date()
+    let power = MyCombatPower(defaults: store, account: account)
+    let stamina = MyStamina(defaults: store, now: at, account: account)
+    power.record(.casual, won: true)
+    stamina.spend(.casual, won: true, now: at)
+    account.signIn(7)
+    check(!account.ready && stamina.isTired, "no guest stats before first sync")
+    account.receive(uid: 7, power: 42, stamina: 62, ack: [], fedToday: 2)
+    power.record(.challenged, won: false)
+    stamina.spend(.challenged, won: false, now: at)
+    stamina.feed(now: at)
+    stamina.tick(now: at + 600, resting: true)
+    account.recordMeal()
+    check(power.value == 42 && stamina.value == 62 && account.fedToday == 3, "server owns both values")
+    let restarted = AccountCombat(defaults: store)
+    restarted.restore()
+    check(restarted.power == 42 && restarted.stamina == 62 && restarted.pending.count == 2, "offline restart")
+    let refs = restarted.pending.map(\.event)
+    check(refs == account.pending.map(\.event) && refs[0] != refs[1], "stable event IDs")
+    restarted.signOut()
+    restarted.signIn(8)
+    restarted.receive(uid: 7, power: 1, stamina: 0, ack: refs)
+    check(!restarted.ready && restarted.pending.isEmpty, "no cross-account events")
+    restarted.signIn(7)
+    restarted.receive(uid: 7, power: 42, stamina: 32, ack: [refs[0]], fedToday: 2)
+    check(restarted.pending.count == 1 && restarted.fedToday == 3, "partial acknowledgement")
+    restarted.receive(uid: 7, power: 42, stamina: 47, ack: refs, fedToday: 3)
+    check(restarted.pending.isEmpty && restarted.fedToday == 3, "feed acknowledged once")
+    account.signOut()
+    check(power.value == 11 && stamina.value == 90, "guest save preserved")
+}
+
 // MARK: CombatPower
 
 check(CombatPower.delta(.casual, won: true) == 1 && CombatPower.delta(.casual, won: false) == -1, "casual ±1")
@@ -131,17 +166,24 @@ if case let .challenge(profile, from, ring)? = decoded.first {
 } else {
     check(false, "first message is a challenge")
 }
-if decoded.count > 1, case let .duel(_, seed, challengerWins, injuries, prep) = decoded[1] {
+if decoded.count > 1, case let .duel(_, seed, challengerWins, injuries, prep, _) = decoded[1] {
     check(seed == 123_456 && !challengerWins && injuries == ["bump"] && prep == nil,
           "duel keeps seed, winner and injuries")
 } else {
     check(false, "second message is a duel")
 }
 
-// 围观：新加的字段不写就和以前一字不差（旧版本照样解得开）；新消息来回一趟不丢东西
+// 围观：新加的字段不写时 JSON 内容不变（旧版本照样解得开）；新消息来回一趟不丢东西
 let oldChallenge = VisitMessage.challenge(profile: myCard, from: "peer-1").encodedLine()
 let ringChallenge = VisitMessage.challenge(profile: myCard, from: "peer-1", ring: nil).encodedLine()
-check(oldChallenge == ringChallenge, "challenge without ring encodes like before")
+// JSON object key order is not stable across JSONEncoder instances.
+func challengeFields(_ data: Data?) -> NSDictionary? {
+    guard let data else { return nil }
+    return (try? JSONSerialization.jsonObject(with: data) as? NSDictionary)?["challenge"] as? NSDictionary
+}
+let oldFields = challengeFields(oldChallenge)
+check(oldFields != nil && oldFields == challengeFields(ringChallenge) && oldFields?["ring"] == nil,
+      "challenge without ring encodes like before")
 let ringJSON = VisitMessage.challenge(profile: myCard, from: "peer-1", ring: true).encodedLine()
     .flatMap { String(data: $0, encoding: .utf8) } ?? ""
 check(ringJSON.contains(#""ring":true"#), "challenge carries ring")
@@ -157,14 +199,14 @@ for message in [VisitMessage.challenge(profile: myCard, from: "peer-1", ring: tr
 let ringMessages = VisitMessage.drain(&buffer)
 check(ringMessages.count == 4, "ringside messages round-trip")
 if case let .challenge(_, _, ring)? = ringMessages.first { check(ring == true, "ring survives") }
-if ringMessages.count > 1, case let .duel(_, _, _, _, prep) = ringMessages[1] { check(prep == 10, "prep survives") }
-if ringMessages.count > 2, case let .ringside(challenger, challenged, chance, prep) = ringMessages[2] {
+if ringMessages.count > 1, case let .duel(_, _, _, _, prep, _) = ringMessages[1] { check(prep == 10, "prep survives") }
+if ringMessages.count > 2, case let .ringside(challenger, challenged, chance, prep, _) = ringMessages[2] {
     check(challenger.power == 37 && challenged.displayName == "煤球" && chance == 0.75 && prep == 10,
           "ringside keeps both cards, chance and prep")
 } else {
     check(false, "third message is ringside")
 }
-if ringMessages.count > 3, case let .ringResult(seed, challengerWins) = ringMessages[3] {
+if ringMessages.count > 3, case let .ringResult(seed, challengerWins, _) = ringMessages[3] {
     check(seed == 9 && challengerWins, "ringResult keeps seed and winner")
 } else {
     check(false, "fourth message is ringResult")
@@ -291,6 +333,15 @@ for step in 0...Int(prepped.totalDuration * 20) {
 }
 
 let sample = ArenaScript(seed: 7, challengerWins: true)
+for (battle, intro) in [(sample, 11.5), (prepped, 17.2)] {
+    check(abs(battle.playbackTime(intro) - 4.4) < 1e-6, "first round after opening")
+    check(abs(battle.playbackTime(battle.playbackDuration) - ArenaScript.duration) < 1e-6, "full exit")
+    for tick in 0..<Int(intro*60) {
+        let t = battle.playbackTime(Double(tick)/60)
+        check(t < 4.4 && battle.health(of:.challenger, at:t) == 100 && battle.health(of:.challenged, at:t) == 100,
+              "no damage before FIGHT")
+    }
+}
 check(sample.phase(at: 0) == .descend && sample.phase(at: ArenaScript.duration) == .over, "phase bounds")
 check(sample.phase(at: ArenaScript.faceOffEnd) == .rounds, "rounds start after the face-off")
 check(sample.fighter(.challenger, at: 0.5).hidden, "fighters are hidden while the cage drops")

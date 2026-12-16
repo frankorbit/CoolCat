@@ -11,10 +11,34 @@ RES_DIR="$CONTENTS/Resources"
 echo "==> Building ${APP_NAME}.app..."
 mkdir -p "$MACOS_DIR" "$RES_DIR"
 
+cp "$ROOT/Resources/Rise.ccr" "$ROOT/Resources/Rise.wav" "$RES_DIR/"
 cp "$ROOT/Resources/Info.plist" "$CONTENTS/Info.plist"
 
 mkdir -p "$RES_DIR/characters"
 cp "$ROOT/Resources/characters/xiaohei-human-v2.png" "$ROOT/Resources/characters/xiaohei-cat-v2.png" "$ROOT/Resources/characters/xiaohei-studio.png" "$RES_DIR/characters/"
+
+# Remove stale content-addressed blobs on incremental builds.
+rm -rf "$RES_DIR/VisitPacks"
+if [ -f "$ROOT/Resources/VisitPacks/index.json" ]; then
+    mkdir "$RES_DIR/VisitPacks"
+    cp "$ROOT/Resources/VisitPacks/index.json" "$ROOT/Resources/VisitPacks/"*.ccpack "$RES_DIR/VisitPacks/"
+fi
+rm -rf "$RES_DIR/ArenaPacks"
+if [ -f "$ROOT/Resources/ArenaPacks/index.json" ]; then
+    mkdir "$RES_DIR/ArenaPacks"
+    # Keep archived revisions out of the app bundle.
+    python3 - "$ROOT/Resources/ArenaPacks" "$RES_DIR/ArenaPacks" <<'PACKS'
+import hashlib, json, pathlib, shutil, sys
+source, target = map(pathlib.Path, sys.argv[1:])
+index = source / "index.json"
+for entry in json.loads(index.read_bytes()).values():
+    blob = source / (entry["sha256"] + ".ccpack")
+    if blob.stat().st_size != entry["bytes"] or hashlib.sha256(blob.read_bytes()).hexdigest() != entry["sha256"]:
+        raise ValueError("Invalid arena pack")
+    shutil.copyfile(blob, target / blob.name)
+shutil.copyfile(index, target / index.name)
+PACKS
+fi
 
 if [ -d "$ROOT/Resources/pets" ]; then
     rm -rf "$RES_DIR/pets"
@@ -159,6 +183,9 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/PetSpec.swift"
     "$ROOT/Sources/AgentControl.swift"
     "$ROOT/Sources/CatRoam.swift"
+    "$ROOT/Sources/VisitPack.swift"
+    "$ROOT/Sources/VisitPackStore.swift"
+    "$ROOT/Sources/VisitPackPlayback.swift"
     "$ROOT/Sources/CatWalker.swift"
     "$ROOT/Sources/XiaoheiArtwork.swift"
     "$ROOT/Sources/XiaoheiArtworkData.swift"
@@ -187,8 +214,14 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/FightBrawlFX.swift"
     "$ROOT/Sources/FightFlourish.swift"
     "$ROOT/Sources/CombatPower.swift"
+    "$ROOT/Sources/BattleReport.swift"
+    "$ROOT/Sources/RankedArena.swift"
     "$ROOT/Sources/ArenaScript.swift"
+    "$ROOT/Sources/ArenaPacks.swift"
+    "$ROOT/Sources/SiameseArena.swift"
+    "$ROOT/Sources/SiameseArenaArt.swift"
     "$ROOT/Sources/ArenaArt.swift"
+    "$ROOT/Sources/ArenaRise.swift"
     "$ROOT/Sources/ArenaWindow.swift"
     "$ROOT/Sources/VisitCompanionArena.swift"
     "$ROOT/Sources/VisitCompanionRingside.swift"
@@ -211,6 +244,9 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/SiamesePetting.swift"
     "$ROOT/Sources/SiameseTyping.swift"
     "$ROOT/Sources/SiameseIdle.swift"
+    "$ROOT/Sources/SiamesePet.swift"
+    "$ROOT/Sources/SiameseReactions.swift"
+    "$ROOT/Sources/SiameseDress.swift"
     "$ROOT/Sources/SiameseWalk.swift"
     "$ROOT/Sources/SiameseWalkArt.swift"
     "$ROOT/Sources/SiameseRun.swift"
@@ -223,11 +259,13 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/SiameseActions.swift"
     "$ROOT/Sources/SiameseActionArt.swift"
     "$ROOT/Sources/OverlayWindow.swift"
+    "$ROOT/Sources/ArcadeDock.swift"
     "$ROOT/Sources/AppDelegate.swift"
     "$ROOT/Sources/main.swift"
 )
 
 COMMON_FLAGS=(
+    -I "$ROOT/shared/Arcade"
     -swift-version 5
     -O
     -framework Security

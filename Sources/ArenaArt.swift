@@ -14,7 +14,8 @@ enum ArenaArt {
         var center: CGPoint
         var halfWidth: CGFloat { 250 * unit }
         var halfDepth: CGFloat { 50 * unit }
-        var fenceHeight: CGFloat { 150 * unit }
+        var fenceHeight: CGFloat { fenceUnits * unit }
+        var fenceUnits: CGFloat = 150
 
         init(unit: CGFloat, size: CGSize) {
             self.unit = unit
@@ -43,6 +44,7 @@ enum ArenaArt {
         /// 掉血时白色残影拖在后面
         var trailing: Double
         var red: Bool
+        var rage: Int? = nil
     }
 
     private static let mat = NSColor(calibratedRed: 0.17, green: 0.19, blue: 0.24, alpha: 1)
@@ -98,8 +100,17 @@ enum ArenaArt {
         }
         // 笼顶一圈横杆
         let rail = CGMutablePath()
-        rail.addLines(between: corners.map { CGPoint(x: $0.x, y: $0.y - layout.fenceHeight) })
-        rail.closeSubpath()
+        if layout.fenceUnits == 150 {
+            rail.addLines(between: corners.map { CGPoint(x: $0.x, y: $0.y - layout.fenceHeight) })
+            rail.closeSubpath()
+        } else {
+            // Draw only the lowered near rail so the other half does not cross either face.
+            for i in corners.indices where isFront(i, corners: corners, layout: layout) {
+                let next = corners[(i+1) % corners.count]
+                rail.move(to: CGPoint(x: corners[i].x, y: corners[i].y - layout.fenceHeight))
+                rail.addLine(to: CGPoint(x: next.x, y: next.y - layout.fenceHeight))
+            }
+        }
         ctx.addPath(rail)
         ctx.setStrokeColor(steel.cgColor)
         ctx.setLineWidth(4 * layout.unit)
@@ -220,6 +231,11 @@ enum ArenaArt {
             ctx.fill(segment(plate.trailing))
             ctx.setFillColor(healthColor(plate.health).cgColor)
             ctx.fill(segment(plate.health))
+            if let rage = plate.rage {
+                let rect = segment(Double(rage))
+                ctx.setFillColor(NSColor(calibratedRed: 1, green: 0.77, blue: 0.25, alpha: 1).cgColor)
+                ctx.fill(CGRect(x: rect.minX, y: bar.maxY + unit*2, width: rect.width, height: unit*3))
+            }
         }
         ctx.restoreGState()
     }

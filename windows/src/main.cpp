@@ -52,6 +52,11 @@
 #include "win/MusicWin.hpp"
 // 第六期：设置窗口（macOS 的 SettingsWindow.swift）
 #include "win/SettingsWindow.hpp"
+#include "core/RankedArena.hpp"
+#include "win/ArcadeDock.hpp"
+#ifdef COOLCAT_WEBP
+#include "win/AnimationStore.hpp"
+#endif
 #if defined(__GNUC__)
 #pragma GCC diagnostic pop
 #endif
@@ -95,7 +100,7 @@ inline double nowSeconds() { return mediaTime(); }
 
 namespace {
 
-constexpr const wchar_t* APP_VERSION = L"1.2.3";
+constexpr const wchar_t* APP_VERSION = L"1.2.4";
 constexpr const wchar_t* VERSION_PROP = L"CoolCatVersion"; // set on the tray owner window so newer builds can take over older ones
 constexpr const wchar_t* TRAY_OWNER_CLASS = L"CoolCatTrayOwnerClass";
 constexpr const wchar_t* OVERLAY_CLASS = L"CoolCatOverlayWindowClass";
@@ -148,6 +153,8 @@ struct AppState {
     /// 串门（macOS 的 AppDelegate.visits）：wWinMain 里 OleInitialize 之后建、GdiplusShutdown 之前放掉
     /// （客人带来的图是 GDI+ 位图，气泡、客人猫都是分层窗口）
     std::unique_ptr<VisitCompanion> visits;
+    std::unique_ptr<RankedArena> rankedArena;
+    std::unique_ptr<ArcadeDock> arcadeDock;
     /// 写带话 / 给客人回话的输入框、小猫的小本本（用到时才建）
     std::unique_ptr<VisitComposeController> visitCompose;
     std::unique_ptr<NotebookWindow> notebookWindow;
@@ -1230,6 +1237,33 @@ void setupVisits(AppState& app) {
         logVisitLine(app, "notice", text);
         app.physics->showVisitNotice(text);
     };
+    auto& client = cloudVisitClient();
+    AccountCombat::shared().onPowerChange = [&app] { if (app.visits) app.visits->network.refreshAdvertisement(); };
+    client.battleCard = [&app](Json& body) {
+        const auto p = CatProfileMine();
+        auto card=Json::object();
+        card.set("petID",p.petID.value_or("")).set("breed",p.breed).set("eye",p.eye)
+            .set("coat",p.coat).set("accessory",p.accessory).set("siameseSanta",p.siameseSanta.value_or(false));
+        if (p.injuries) card.set("injuries",codable::stringArray(*p.injuries));
+        if (p.petSpec) {
+            auto spec=p.petSpec->encode();
+            if (auto json=spec.dump(); json && json->size()<=4096) card.set("petSpec",spec);
+        }
+        body.set("battleVersion",2).set("roaming",!app.roamShell.roam.isHome).set("card",card);
+    };
+    app.physics->onBondEvent = [](BondSource source) {
+        if (source != BondSource::visit) cloudVisitClient().battleCommand(Json::object().set("op","grow")
+            .set("source",rawValue(source)).set("event",cloudjson::uuid()));
+    };
+    app.rankedArena = std::make_unique<RankedArena>(client,visits.onNotice,
+        [&app](ranked::Playback result,double elapsed,bool live) {
+            auto& v = *app.visits;
+            if (v.arenaBout) return;
+            VisitCompanion::ArenaBout bout{result.match,coolcat::mediaTime()-elapsed,
+                std::make_shared<ArenaWindow>(),result.stamina,std::nullopt};
+            if (live && !v.isOut() && !v.fight && !v.clawGrab) v.arenaBout = std::move(bout);
+            else v.rankedReplay = std::move(bout);
+        });
     visits.onTripNote = [&app](const std::string& text) {
         logVisitLine(app, "trip-note", text);
         app.physics->clearVisitNotice();
@@ -1350,7 +1384,7 @@ CatStateSnapshot buildStateSnapshot(AppState& app) {
     bondState.points = bond.points();
     if (const std::optional<BondLevel> next = bond.nextLevel()) bondState.nextLevelPoints = next->threshold;
     bondState.petsTotal = p.totalPetSessions;
-    bondState.fedToday = p.feedLog.count;
+    bondState.fedToday = p.mealsToday();
     bondState.feedDailyLimit = FeedLog::dailyLimit;
 
     CatStateSnapshot snapshot;
@@ -1713,15 +1747,12 @@ void addChallengeItem(AppState& app, VisitMenuBuilder& builder, HMENU sub, const
     const int theirs = peer.power.value_or(CombatPower::initial);
     const double chance = app.visits->challengeOdds(peer);
     const int odds = static_cast<int>(std::lround(chance * 100));
-    const std::string win = CombatPower::describe(CombatPower::delta(CombatPower::Bout::challenger, true, chance));
-    const std::string lose = CombatPower::describe(CombatPower::delta(CombatPower::Bout::challenger, false, chance));
     if (const std::optional<std::string> blocker = app.visits->challengeBlocker(peer, coolcat::now())) {
-        builder.add(sub, "　🥊 向「" + peer.name + "」下战书（" + *blocker + "）", false);
+        builder.add(sub, "　友谊赛 · 向「" + peer.name + "」下战书（" + *blocker + "）", false);
         return;
     }
-    const std::string title = "　🥊 向「" + peer.name + "」下战书（战斗力 你 " + std::to_string(mine) + " vs 它 " +
-                              std::to_string(theirs) + " · 胜率 " + std::to_string(odds) + "% · 赢 " + win +
-                              " / 输 " + lose + "）";
+    const std::string title = "　友谊赛 · 向「" + peer.name + "」下战书（战斗力 你 " + std::to_string(mine) + " vs 它 " +
+                              std::to_string(theirs) + " · 胜率 " + std::to_string(odds) + "% · " + combatDuelTerms(chance) + "）";
     const VisitCompanion::Peer target = peer;
     builder.add(sub, title, true, [&app, target] { app.visits->challenge(target); });
 }
@@ -1741,19 +1772,26 @@ void appendVisitMenu(AppState& app, HMENU menu, VisitMenuBuilder& builder) {
                         settings.visitDoorMode == door);
         }
         builder.separator(sub);
-        // 战斗力、体力：约架前心里有个数
+        if (app.rankedArena) app.rankedArena->append(sub,builder);
         const int stamina = MyStamina::shared().value();
-        builder.add(sub,
-                    "⚔️ 战斗力 " + std::to_string(MyCombatPower::shared().value()) + "/" +
+        const auto& account = AccountCombat::shared();
+        if (account.active() && !account.ready()) {
+            builder.add(sub, "等待同步小聚战力和体力…", false);
+        } else {
+            const std::string source = !account.active() ? "本机友谊赛" : !cloudVisitClient().connected ? "小聚 · 上次同步"
+                : account.pending().empty() ? "小聚账号" : "小聚 · 体力待同步";
+            builder.add(sub,
+                    source + " · 战斗力 " + std::to_string(MyCombatPower::shared().value()) + "/" +
                         std::to_string(CombatPower::maximum), false);
-        builder.add(sub, "⚡ 体力 " + std::to_string(stamina) + "/" +
+            builder.add(sub, "⚡ 体力 " + std::to_string(stamina) + "/" +
                         std::to_string(Stamina::maximum) +
                         (Stamina::isTired(stamina) ? "（累趴了，歇会儿或喂条小鱼干）" : ""),
                     false);
+        }
         MyFishJar::shared().refill();
         const std::string allowance = std::to_string(MyFishJar::allowance);
         builder.add(sub,
-                    "🐟 鱼干罐 " + std::to_string(MyFishJar::shared().value()) + " 条（围观八角笼时押注用，每天不到 " +
+                    "本机鱼干罐 " + std::to_string(MyFishJar::shared().value()) + " 条（围观八角笼时押注用，每天不到 " +
                         allowance + " 条补到 " + allowance + " 条）",
                     false);
         if (visits.ringside) {
@@ -1833,18 +1871,9 @@ void appendVisitMenu(AppState& app, HMENU menu, VisitMenuBuilder& builder) {
         builder.add(sub, "💌 最近带话", false);
         for (const VisitMailbox::Letter& letter : letters) {
             const std::string title = "　" + clockText(letter.date) + "「" + letter.from + "」：" + letter.text;
-            // 附了图的那条能点：放大看、另存（点了才解码）
-            if (letter.imageData) {
-                const std::vector<uint8_t> data = *letter.imageData;
-                const std::string from = letter.from;
-                builder.add(sub, "🖼 " + title + "　看图", true, [data, from] {
-                    if (const std::optional<CanvasImage> image = VisitLetterImage::image(data)) {
-                        VisitImageViewer::shared().show(*image, data, from);
-                    }
-                });
-            } else {
-                builder.add(sub, title, false);
-            }
+            builder.add(sub,title,true,[&app,date=letter.date,from=letter.from]{
+                if (app.arcadeDock) app.arcadeDock->readLetter(date,from);
+            });
         }
     }
     builder.separator(sub);
@@ -1856,7 +1885,7 @@ void appendVisitMenu(AppState& app, HMENU menu, VisitMenuBuilder& builder) {
 /// 喂小鱼干：在场的客人猫也各喂一条（macOS 的 feedCat）
 void feedCat(AppState& app) {
     CatPhysics& physics = *app.physics;
-    const bool hadFull = physics.feedLog.isFull();
+    const bool hadFull = physics.mealsToday() >= FeedLog::dailyLimit;
     const bool wasBusy = physics.feedAge.has_value() || physics.feedRefuseAge.has_value();
     physics.feed();
     const std::vector<std::string> fedGuests = app.visits->feedVisitors();
@@ -1877,6 +1906,7 @@ void setPetVisible(AppState& app, bool visible) {
     app.isVisible = visible;
     ShowWindow(app.hwnd, visible ? SW_SHOWNOACTIVATE : SW_HIDE);
     if (!visible) {
+        if (app.arcadeDock) app.arcadeDock->hide();
         app.roamShell.hideAll(app.visits.get());
         app.visits->sendEveryoneHome();
     }
@@ -2105,7 +2135,41 @@ void openSettings(AppState& app, std::optional<SettingsPane> pane) {
 
 /// 右键小猫 / 点托盘图标的菜单：和 macOS 菜单一样只留常用的几项，其余开关都在「设置…」；
 /// 外加 Windows 才有的一项「以管理员身份重新启动」（刚有管理员权限的游戏拦了键盘时才出现）
-void showContextMenu(AppState& app, POINT screenPt) {
+void runMenuCommand(AppState& app,UINT cmd,VisitMenuBuilder& visitMenu,VisitMenuBuilder& workMenu) {
+    // 菜单已经关了：闭包里弹输入框、改设置都行
+    if (cmd >= CMD_VISIT_BASE && cmd < CMD_VISIT_END) {
+        visitMenu.dispatch(cmd);
+        return;
+    }
+    if (cmd >= CMD_WORK_BASE && cmd < CMD_WORK_END) {
+        workMenu.dispatch(cmd);
+        return;
+    }
+
+    switch (cmd) {
+        case CMD_TOGGLE_VISIBLE: setPetVisible(app, !app.isVisible); break;
+        case CMD_FEED: feedCat(app); break;
+        case CMD_FOCUS_MODE: setFocusMode(app, !CatSettings::shared().focusMode); break;
+        case CMD_MEETING_MODE: setMeetingOn(app, !app.meetingOn); break;
+        case CMD_SETTINGS: openSettings(app); break;
+        case CMD_RESET_POS:
+            app.settings.loadFromRegistry();
+            app.settings.posX = -99999;
+            app.settings.posY = -99999;
+            applyWindowScaleAndPosition(app, false);
+            break;
+        case CMD_CHECK_UPDATE:
+            if (app.menuOwnerHwnd) startAsyncUpdateCheck(app.menuOwnerHwnd, true, 0);
+            break;
+        case CMD_OPEN_UPDATE: startInAppUpdate(app); break;
+        // The elevated copy starts with --takeover and waits for this one to exit.
+        case CMD_RELAUNCH_ADMIN: relaunchElevated(app, false); break;
+        case CMD_QUIT: quitApp(app); break;
+        default: break;
+    }
+}
+
+void showContextMenu(AppState& app, POINT screenPt,bool themed=false) {
     HMENU menu = CreatePopupMenu();
     // 「🏠 串门」里的每一项都是闭包：按命令号找回来
     VisitMenuBuilder visitMenu(CMD_VISIT_BASE);
@@ -2128,8 +2192,8 @@ void showContextMenu(AppState& app, POINT screenPt) {
     // 常用操作留在菜单里，其余开关都在「设置…」
     AppendMenuW(menu, MF_STRING, CMD_TOGGLE_VISIBLE, app.isVisible ? L"隐藏小猫" : L"显示小猫");
     {
-        const FeedLog& fed = app.physics->feedLog;
-        const std::wstring feedCount = std::to_wstring(fed.count) + L"/" + std::to_wstring(FeedLog::dailyLimit) + L"）";
+        const int fed = app.physics->mealsToday();
+        const std::wstring feedCount = std::to_wstring(fed) + L"/" + std::to_wstring(FeedLog::dailyLimit) + L"）";
         const std::wstring feedTitle = !app.visits->activeVisitors().empty() ? L"🐟 喂小鱼干（双猫同吃 · 今天 " + feedCount
                                                                               : L"🐟 喂小鱼干（今天 " + feedCount;
         AppendMenuW(menu, MF_STRING, CMD_FEED, feedTitle.c_str());
@@ -2141,6 +2205,9 @@ void showContextMenu(AppState& app, POINT screenPt) {
     workMenu.add(menu, "👟 小猫踢飞选中的文件（移到回收站）", !app.fileKick->isBusy(),
                  [&app] { kickExplorerSelectionFromMenu(app); });
     appendVisitMenu(app, menu, visitMenu);
+    workMenu.add(menu, "正式赛排行榜", app.isVisible && app.arcadeDock != nullptr, [&app] {
+        if (app.arcadeDock) app.arcadeDock->openStandings();
+    });
     {
         const BondLog bond = app.physics->bondForDisplay();
         const BondLevel level = bond.level();
@@ -2173,6 +2240,15 @@ void showContextMenu(AppState& app, POINT screenPt) {
     }
     AppendMenuW(menu, MF_STRING, CMD_QUIT, L"退出 CoolCat");
 
+    if (themed && app.arcadeDock) {
+        // Keep this snapshot's command bindings alive until the panel is dismissed.
+        app.arcadeDock->openTools(menu,{CMD_FEED,CMD_FOCUS_MODE,0,0,CMD_SETTINGS,CMD_RESET_POS,CMD_TOGGLE_VISIBLE},
+            [&app,visit=std::move(visitMenu),work=std::move(workMenu)](UINT cmd) mutable {
+                runMenuCommand(app,cmd,visit,work);
+            });
+        DestroyMenu(menu);
+        return;
+    }
     HWND menuOwner = app.menuOwnerHwnd ? app.menuOwnerHwnd : app.hwnd;
     SetForegroundWindow(menuOwner);
     paper::MenuImages icons;
@@ -2181,37 +2257,7 @@ void showContextMenu(AppState& app, POINT screenPt) {
     PostMessageW(menuOwner, WM_NULL, 0, 0);
     DestroyMenu(menu);
 
-    // 菜单已经关了：闭包里弹输入框、改设置都行
-    if (cmd >= CMD_VISIT_BASE && cmd < CMD_VISIT_END) {
-        visitMenu.dispatch(cmd);
-        return;
-    }
-    if (cmd >= CMD_WORK_BASE && cmd < CMD_WORK_END) {
-        workMenu.dispatch(cmd);
-        return;
-    }
-
-    switch (cmd) {
-        case CMD_TOGGLE_VISIBLE: setPetVisible(app, !app.isVisible); break;
-        case CMD_FEED: feedCat(app); break;
-        case CMD_FOCUS_MODE: setFocusMode(app, !CatSettings::shared().focusMode); break;
-        case CMD_MEETING_MODE: setMeetingOn(app, !app.meetingOn); break;
-        case CMD_SETTINGS: openSettings(app); break;
-        case CMD_RESET_POS:
-            app.settings.loadFromRegistry();
-            app.settings.posX = -99999;
-            app.settings.posY = -99999;
-            applyWindowScaleAndPosition(app, false);
-            break;
-        case CMD_CHECK_UPDATE:
-            if (app.menuOwnerHwnd) startAsyncUpdateCheck(app.menuOwnerHwnd, true, 0);
-            break;
-        case CMD_OPEN_UPDATE: startInAppUpdate(app); break;
-        // The elevated copy starts with --takeover and waits for this one to exit.
-        case CMD_RELAUNCH_ADMIN: relaunchElevated(app, false); break;
-        case CMD_QUIT: quitApp(app); break;
-        default: break;
-    }
+    runMenuCommand(app,cmd,visitMenu,workMenu);
 }
 
 /// 生活陪伴每 5 秒一次（macOS 版 AppDelegate.startLifeCompanion 的 tick）：时间、电量、键鼠活动 → 小猫的反应
@@ -2263,7 +2309,12 @@ bool physicsLooksSane(const CatPhysics& p) {
 }
 
 void tickAndRender(AppState& app) {
+#ifdef COOLCAT_WEBP
+    if(CatSettings::shared().visits && CatSettings::shared().visitDoorMode!=VisitDoorMode::antisocial)
+        animation::store.start(true);
+#endif
     if (!app.isVisible || !app.hwnd) {
+        if (app.arcadeDock) app.arcadeDock->hide();
         app.roamShell.hideAll(app.visits.get());
         return;
     }
@@ -2317,6 +2368,15 @@ void tickAndRender(AppState& app) {
     // 公共层里按「点」算大小的地方（踢文件图标、举牌边距）跟着小猫所在屏幕的 DPI
     screenPixelsPerPoint() = dpiScale(app.hwnd);
     app.roamShell.update(dt, now, *app.physics, toMacScreen(wr), pixelsPerPoint(app), app.isVisible, *app.visits);
+    if (app.rankedArena) {
+        if (!app.arcadeDock) {
+            app.arcadeDock = std::make_unique<ArcadeDock>(*app.visits,*app.rankedArena,cloudVisitClient(),
+                [&app](SettingsPane pane){ openSettings(app,pane); },
+                [&app]{ CatSettings::shared().setVisits(true); applyVisitSettings(app); });
+            app.arcadeDock->showTools=[&app]{ showContextMenu(app,{},true); };
+        }
+        app.arcadeDock->update(wr,dpiScale(app.hwnd),now,app.settings);
+    }
     if (!physicsLooksSane(*app.physics)) {
         // A single non-finite value would otherwise make every later frame draw nothing (the cat
         // "vanishes" until restart). Rebuild the pose but keep the session statistics.
@@ -2512,7 +2572,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             if (app) {
                 POINT pt = {};
                 GetCursorPos(&pt);
-                showContextMenu(*app, pt);
+                showContextMenu(*app, pt, true);
             }
             return 0;
 
@@ -2782,6 +2842,9 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     Gdiplus::GdiplusStartup(&gdipToken, &gdipInput, nullptr);
     // 串门的图片（WIC）、文件对话框、拖放要 COM（STA）：建任何窗口之前
     const HRESULT oleResult = OleInitialize(nullptr);
+#ifdef COOLCAT_WEBP
+    animation::store.init();
+#endif
 
     // Refresh auto-start exe path if user enabled auto-start and moved CoolCat.exe
     if (isAutoStartEnabled()) {
@@ -3021,6 +3084,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     app.settingsWindow.reset();
     app.settingsHost.reset();
     VisitImageViewer::shared().close();
+    app.arcadeDock.reset();
     app.notebookWindow.reset();
     app.visitCompose.reset();
     app.visits.reset();

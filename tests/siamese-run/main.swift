@@ -75,6 +75,44 @@ func verify(_ pose: SiameseRun.Pose, _ t: CGFloat, _ facing: CGFloat) {
     }
 }
 
+// Exercise the sore limb without gauze or the other legs masking a gap.
+// Check the projected thickness on either side of each bone through the fold.
+let artContext = canvas(40, 40)
+var previous = run.pose(at: SiameseRun.launch + SiameseRun.period, limp: true)
+var loaded = 0
+for i in 1...240 {
+    let t = SiameseRun.launch + (1 + CGFloat(i) / 240) * SiameseRun.period
+    let hurt = run.pose(at: t, limp: true)
+    let leg = hurt.front
+    if leg.planted {
+        loaded += 1
+        precondition(leg.toe == run.pose(at: t).front.toe, "Moved the planted paw")
+    }
+    let old = previous.front
+    precondition(hypot(leg.wrist.x - old.wrist.x, leg.wrist.y - old.wrist.y) < 12, "Wrist jumped at \(t)")
+    precondition(hypot(leg.wrist.x - leg.joint.x, leg.wrist.y - leg.joint.y) > 35, "Wrist folded into elbow")
+    let art = SiameseRunArt(g: artContext, time: t, p: hurt, jump: nil)
+    let shape = art.limb(leg, fore: true)
+    for (a, b) in [(leg.root, leg.joint), (leg.joint, leg.wrist), (leg.wrist, leg.toe)] {
+        let dx = b.x - a.x, dy = b.y - a.y
+        let length = hypot(dx, dy)
+        for j in 0...10 {
+            let u = CGFloat(j) / 10
+            for side: CGFloat in [-11, 0, 11] {
+                let q = CGPoint(x: a.x + u * dx - dy * side / length, y: a.y + u * dy + dx * side / length)
+                precondition(shape.contains(q), "Sore foreleg pinched at \(t), \(q)")
+            }
+        }
+    }
+    if i % 2 == 0 {
+        verify(hurt, t, -1)
+        verify(hurt, t, 1)
+    }
+    previous = hurt
+}
+precondition(loaded > 0 && loaded < 48)
+print("Limp: stable contacts, continuous foreleg width, both directions, 240 samples")
+
 for count in 0...3 {
     let route = SiameseRun(cycles: count)
     var last = route.pose(at: 0)

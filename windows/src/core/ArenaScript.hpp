@@ -3,12 +3,12 @@
 // 对应 Sources/ArenaScript.swift：八角笼约架的剧本，只由种子和谁赢算出来，两边屏幕各演各的、演的是同一场。
 // 随机数的取用顺序、伤害分配和 Swift 一模一样（tests/combat 的指纹 Windows 也要对得上）
 //
-//     0.0  笼子从天而降          1.0  两只猫跳进笼子      2.2  亮相（名字、战斗力、VS）
+//     0.0  升台（剧本时间）          1.0  两只猫跳进笼子      2.2  亮相（名字、战斗力、VS）
 //     3.4  对峙                  4.4  三个回合：第 1、3 回合一拳一拳对打，第 2 回合滚成一团烟尘
 //     12.2 K.O.（输的被打飞）    13.8 结果（涨跌）        17.0 笼子升走          17.8 散场
 //
 // 准备时间（prep，两边都认得围观时 10 秒）：亮相演完先定格在亮相上，倒数 prep 秒给同事们押注，之后整条时间线往后挪 prep 秒。
-// 剧本里的时间都按没有准备时间算：外面拿到的时间（rawTime）先用 scriptTime 换一下
+// 剧本里的时间都按没有准备时间算：客户端先用 playbackTime 把开场时间换成剧本时间
 //
 // 坐标：x 是笼子地面上的位置（−1 左边笼壁 … 1 右边笼壁，发起方在左），lift 是离地多高（笼子地面宽的一半为 1）
 
@@ -93,6 +93,21 @@ struct ArenaScript {
     /// 亮相后定格倒数多少秒（0 = 不停，旧版本对旧版本）
     double prep = 0;
     std::vector<Strike> strikes;
+    // One marker per contact (three for claws), in the server's clock.
+    struct Contact {
+        int ms, target, hp;
+        bool operator==(const Contact& o) const { return ms==o.ms && target==o.target && hp==o.hp; }
+    };
+    std::vector<Contact> contacts;
+    struct Action { double start; std::string id; bool miss; };
+    std::vector<Action> actions;
+    std::vector<std::array<int,2>> rageAfter;
+    std::vector<std::pair<int,int>> roundStarts;
+    bool knockout = true;
+    bool ranked() const { return !contacts.empty(); }
+    double fightEnd() const { return ranked() ? contacts.back().ms/1000.0 + 0.28 : roundsEnd; }
+    double verdictEnd() const { return fightEnd() + (knockout ? 1.6 : 0.0); }
+    double awardEnd() const { return verdictEnd() + 3.2; }
 
     ArenaScript() = default;
     ArenaScript(int64_t seedValue, bool challengerWinsValue, double prepValue = 0)
@@ -101,13 +116,28 @@ struct ArenaScript {
           strikes(makeStrikes(seedValue, challengerWinsValue ? Side::challenger : Side::challenged)) {}
 
     bool operator==(const ArenaScript& o) const {
-        return seed == o.seed && challengerWins == o.challengerWins && prep == o.prep && strikes == o.strikes;
+        return rageAfter == o.rageAfter && contacts == o.contacts && roundStarts == o.roundStarts && knockout == o.knockout && seed == o.seed && challengerWins == o.challengerWins && prep == o.prep && strikes == o.strikes;
     }
 
     // MARK: Prep
 
     /// 整场多长（含准备时间）
-    double totalDuration() const { return duration + prep; }
+    // Same presentation clock as ArenaScript.swift. Wager deadlines stay on LAN time.
+    static constexpr double openingEnd = 11.5;
+    double hold() const { return std::max(0., betsClose() - 7.7); }
+    double playbackDuration() const { return awardEnd() + 0.8 + openingEnd - faceOffEnd + hold(); }
+    double openingTime(double raw) const {
+        if (raw < 7.7 || raw >= 7.7 + hold()) return raw < 7.7 ? raw : raw - hold();
+        return 7.7 + 0.38 * std::sin(4 * 3.141592653589793 * (raw - 7.7) / hold());
+    }
+    double playbackTime(double raw) const {
+        double t = raw - (openingEnd + hold());
+        if (t >= 0) return faceOffEnd + t;
+        if (raw <= 7.7) return std::max(0.,raw)*introEnd/7.7;
+        return introEnd + std::max(0.,raw-7.7-hold())/(openingEnd-7.7)*(faceOffEnd-introEnd);
+    }
+
+    double totalDuration() const { return awardEnd() + 0.8 + prep; }
     /// 押注截止（rawTime）：准备时间倒数完，开始对峙
     double betsClose() const { return introEnd + prep; }
 
@@ -138,10 +168,10 @@ struct ArenaScript {
         if (time < entranceEnd) return Phase::entrance;
         if (time < introEnd) return Phase::intro;
         if (time < faceOffEnd) return Phase::faceOff;
-        if (time < roundsEnd) return Phase::rounds;
-        if (time < knockoutEnd) return Phase::knockout;
-        if (time < resultEnd) return Phase::result;
-        if (time < duration) return Phase::lift;
+        if (time < fightEnd()) return Phase::rounds;
+        if (time < verdictEnd()) return Phase::knockout;
+        if (time < awardEnd()) return Phase::result;
+        if (time < awardEnd() + 0.8) return Phase::lift;
         return Phase::over;
     }
 
@@ -155,12 +185,18 @@ struct ArenaScript {
     /// 第几回合（0 起）、开打多久了
     std::optional<Round> round(double time) const {
         if (phase(time) != Phase::rounds) return std::nullopt;
+        if (ranked()) {
+            for (auto it=roundStarts.rbegin(); it!=roundStarts.rend(); ++it)
+                if (it->second/1000.0 <= time) return Round{it->first-1,time-it->second/1000.0};
+            return std::nullopt;
+        }
         const int index = std::min(roundCount - 1, static_cast<int>((time - faceOffEnd) / roundLength));
         return Round{index, time - roundStart(index)};
     }
 
     /// 烟尘回合演到第几秒（不在烟尘里打 = nil）
     std::optional<double> cloudTime(double time) const {
+        if (ranked()) return std::nullopt;
         const double start = roundStart(cloudRound) + bannerTime;
         const double end = roundStart(cloudRound + 1);
         if (time >= start && time < end) return time - start;
@@ -171,6 +207,12 @@ struct ArenaScript {
 
     /// 血量 0…100：挨一拳 0.25 秒内掉下去
     double health(Side side, double time) const {
+        if (ranked()) {
+            const int index = side == Side::challenger ? 0 : 1;
+            for (auto it=contacts.rbegin(); it!=contacts.rend(); ++it)
+                if (it->target==index && it->ms/1000.0 <= time) return it->hp;
+            return 100;
+        }
         double value = 100;
         for (const Strike& strike : strikes) {
             if (strike.attacker == side || !(strike.time <= time)) continue;
@@ -237,7 +279,7 @@ struct ArenaScript {
                 const bool won = side == winner();
                 result.pose = won ? RoamPose::stand : RoamPose::crouch;
                 result.crouch = won ? 0 : 0.6f;
-                result.x = won ? dir * stance : dir * 0.78f;
+                result.x = won || !knockout ? dir * stance : dir * 0.78f;
                 result.effects = {Effect{won ? Effect::Kind::victory : Effect::Kind::tear, 0}};
                 break;
             }
@@ -277,7 +319,10 @@ private:
                     result.pose = back < 0.5f ? RoamPose::land : RoamPose::stalk;
                     result.x = dir * (reach + (stance - reach) * back);
                 }
-            } else if (delta >= 0) {
+            } else if (strike.damage == 0 && delta > -0.14 && delta < 0.25) {
+                result.pose = RoamPose::air;
+                result.lift = 0.16f * static_cast<float>(std::sin((delta+0.14)/0.39*3.1415926536));
+            } else if (delta >= 0 && strike.damage > 0) {
                 // 挨打：往后一滑、抖一下，重的冒金星
                 const float hurt = static_cast<float>(std::min(1.0, delta / 0.3));
                 result.x = dir * (stance + 0.1f * std::sin(hurt * kPi * 0.5f));
@@ -296,7 +341,7 @@ private:
     Fighter knockoutFighter(Side side, Fighter base, double time) const {
         Fighter result = std::move(base);
         const float dir = side == Side::challenger ? -1.0f : 1.0f;
-        const double age = time - roundsEnd;
+        const double age = time - fightEnd();
         if (side == winner()) {
             result.pose = RoamPose::stand;
             result.effects = {Effect{Effect::Kind::anger, 1}};

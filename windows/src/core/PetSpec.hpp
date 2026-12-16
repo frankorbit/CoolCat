@@ -115,6 +115,8 @@ struct PetSpec {
     std::optional<bool> whiteFace;
     /// 白腿：伸出去的前腿整条用副色（白），不画深色腿
     std::optional<bool> whiteLegs;
+    std::optional<std::string> seatedForm=std::nullopt, faceStyle=std::nullopt;
+    std::optional<std::string> innerEar=std::nullopt, nose=std::nullopt;
 
     Color mainColor() const;
     Color secondaryColor() const;
@@ -240,7 +242,8 @@ inline bool operator==(const PetSpec& a, const PetSpec& b) {
     return a.id == b.id && a.name == b.name && a.style == b.style && a.main == b.main &&
            a.secondary == b.secondary && a.accent == b.accent && a.eye == b.eye && a.eye2 == b.eye2 &&
            a.shape == b.shape && a.tricolor == b.tricolor && a.whiteFace == b.whiteFace &&
-           a.whiteLegs == b.whiteLegs;
+           a.whiteLegs == b.whiteLegs && a.seatedForm==b.seatedForm && a.faceStyle==b.faceStyle &&
+           a.innerEar==b.innerEar && a.nose==b.nose;
 }
 inline bool operator!=(const PetSpec& a, const PetSpec& b) { return !(a == b); }
 
@@ -410,6 +413,8 @@ inline std::vector<std::string> PetSpec::validate() const {
             errors.push_back(std::string(label) + " 必须是 6 位十六进制颜色（例如 \"#E9A15B\"）");
         }
     }
+    if(innerEar && !HexColor::isValid(*innerEar)) errors.emplace_back("innerEar 必须是 6 位十六进制颜色");
+    if(nose && !HexColor::isValid(*nose)) errors.emplace_back("nose 必须是 6 位十六进制颜色");
     if (eye2 && !HexColor::isValid(*eye2)) {
         errors.emplace_back("eye2 必须是 6 位十六进制颜色（例如 \"#E8B64A\"）");
     }
@@ -507,6 +512,10 @@ inline Json PetSpec::encode() const {
     out.set("shape", shape.encode());
     if (tricolor) out.set("tricolor", *tricolor);
     if (whiteFace) out.set("whiteFace", *whiteFace);
+    if(seatedForm) out.set("seatedForm",*seatedForm);
+    if(faceStyle) out.set("faceStyle",*faceStyle);
+    if(innerEar) out.set("innerEar",*innerEar);
+    if(nose) out.set("nose",*nose);
     if (whiteLegs) out.set("whiteLegs", *whiteLegs);
     return out;
 }
@@ -538,6 +547,11 @@ inline std::optional<PetSpec> PetSpec::decode(const Json& json) {
         if (!shape) return std::nullopt;
         spec.shape = *shape;
     }
+    spec.seatedForm=codable::optionalString(json,"seatedForm",ok);
+    spec.faceStyle=codable::optionalString(json,"faceStyle",ok);
+    spec.innerEar=codable::optionalString(json,"innerEar",ok);
+    spec.nose=codable::optionalString(json,"nose",ok);
+    if((spec.seatedForm && *spec.seatedForm!="xiaoheiHuman") || (spec.faceStyle && *spec.faceStyle!="minimal")) return std::nullopt;
     spec.tricolor = codable::optionalBool(json, "tricolor", ok);
     spec.whiteFace = codable::optionalBool(json, "whiteFace", ok);
     spec.whiteLegs = codable::optionalBool(json, "whiteLegs", ok);

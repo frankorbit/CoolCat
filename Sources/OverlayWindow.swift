@@ -549,7 +549,8 @@ final class SiamesePreviewView: NSView {
                                        lookAround: lookAround?.pose(at: now) ?? .init(),
                                        knead: knead?.pose(at: now) ?? .init(),
                                        lick: lick?.pose(at: now) ?? .init(),
-                                       motion: motion?.pose(at: now - motionStart) ?? .init(), cursor: pointer)
+                                       motion: motion?.pose(at: now - motionStart) ?? .init(), cursor: pointer,
+                                       keyboard: CatSettings.shared.keyboardTheme, showLegends: CatSettings.shared.showKeyLegends)
         if demo == .petting, let touched, let lastTouch,
            hypot(touched.x - lastTouch.x, touched.y - lastTouch.y) > 1 {
             demo = .none

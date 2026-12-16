@@ -202,6 +202,7 @@ final class VisitNetwork {
         var ringAware = false
         /// 登记里写着的战斗力（局域网 pw=、公网同步的 power；旧版本没写，nil）
         var power: Int?
+        var stamina: Int?
 
         var canKnock: Bool { door == .closed && version >= VisitService.knockSince }
         var canVisit: Bool { door == .open || canKnock }
@@ -246,6 +247,10 @@ final class VisitNetwork {
                 if let index = all.firstIndex(where: { $0.id == friend.peer_id }) {
                     // Preserve both routes for the same device; LAN remains first choice.
                     all[index].cloudUserID = friend.id
+                    if let stamina = friend.stamina {
+                        all[index].power = friend.power.map(CombatPower.clamp)
+                        all[index].stamina = Stamina.clamp(stamina)
+                    }
                     continue
                 }
                 let cleanName = CatProfile.cleanName(friend.name)
@@ -254,7 +259,8 @@ final class VisitNetwork {
                                 endpoint: nil, cloudUserID: friend.id, version: friend.version,
                                 door: VisitDoorMode(rawValue: friend.door) ?? .closed,
                                 clawAware: friend.claw ?? false, arenaAware: arena,
-                                power: arena ? friend.power.map(CombatPower.clamp) : nil))
+                                power: arena ? friend.power.map(CombatPower.clamp) : nil,
+                                stamina: friend.stamina.map(Stamina.clamp)))
             }
         }
         all.sort { $0.name == $1.name ? $0.id < $1.id : $0.name < $1.name }

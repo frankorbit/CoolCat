@@ -7,6 +7,8 @@
 #include <vector>
 
 #include "ArenaScript.hpp"
+#include "BattleReport.hpp"
+#include <fstream>
 #include "CombatPower.hpp"
 #include "FishJar.hpp"
 #include "VisitProtocol.hpp"
@@ -44,6 +46,42 @@ std::string fingerprint(const ArenaScript& script) {
 
 int main() {
     using Bout = CombatPower::Bout;
+
+    {
+        MemoryDefaults guest;
+        AccountCombat account(guest);
+        MyCombatPower power(guest, &account);
+        MyStamina stamina(guest, 0, &account);
+        power.record(Bout::casual, true);
+        stamina.spend(Bout::casual, true, 0);
+        account.signIn(7);
+        check(!account.ready() && stamina.isTired(), "no guest stats before first sync");
+        auto state = Json::object().set("power", 42).set("stamina", 62).set("fedToday", 2);
+        account.receive(7, state);
+        power.record(Bout::challenged, false);
+        stamina.spend(Bout::challenged, false, 0);
+        stamina.feed(0);
+        stamina.tick(600, true);
+        account.recordMeal();
+        check(power.value() == 42 && stamina.value() == 62 && account.fedToday() == 3, "server owns both values");
+        AccountCombat restarted(guest);
+        restarted.restore();
+        check(restarted.power() == 42 && restarted.stamina() == 62 && restarted.pending().size() == 2, "offline restart");
+        auto first = *account.pending()[0].find("event");
+        auto last = *account.pending()[1].find("event");
+        check(first.dump() == restarted.pending()[0].find("event")->dump() && first.dump() != last.dump(), "stable event IDs");
+        restarted.signOut();
+        restarted.signIn(8);
+        restarted.receive(7, state);
+        check(!restarted.ready() && restarted.pending().empty(), "no cross-account events");
+        restarted.signIn(7);
+        restarted.receive(7, state.set("stamina", 32).set("effortAck", Json::Array{first}));
+        check(restarted.pending().size() == 1 && restarted.fedToday() == 3, "partial acknowledgement");
+        restarted.receive(7, state.set("stamina", 47).set("effortAck", Json::Array{first, last}).set("fedToday", 3));
+        check(restarted.pending().empty() && restarted.fedToday() == 3, "feed acknowledged once");
+        account.signOut();
+        check(power.value() == 11 && stamina.value() == 90, "guest save preserved");
+    }
 
     // MARK: 规则
     check(CombatPower::delta(Bout::casual, true) == 1 && CombatPower::delta(Bout::casual, false) == -1, "casual ±1");
@@ -253,12 +291,44 @@ int main() {
     }
 
     const ArenaScript sample(7, true);
+    for (const auto& battle : {sample,prepped}) {
+        const double intro = battle.prep>0 ? 17.2 : 11.5;
+        check(near(battle.playbackTime(intro),4.4),"first round after opening");
+        check(near(battle.playbackTime(battle.playbackDuration()),ArenaScript::duration),"full exit");
+        for (int tick=0; tick<int(intro*60); ++tick) {
+            double t=battle.playbackTime(tick/60.);
+            check(t<4.4 && battle.health(ArenaScript::Side::challenger,t)==100 &&
+                battle.health(ArenaScript::Side::challenged,t)==100,"no damage before FIGHT");
+        }
+    }
     check(sample.fighter(ArenaScript::Side::challenger, 0.5).hidden, "fighters are hidden while the cage drops");
     check(sample.fighter(ArenaScript::Side::challenger, ArenaScript::introEnd).x < 0, "challenger on the left");
     const double cloudMid = ArenaScript::roundStart(ArenaScript::cloudRound) + ArenaScript::bannerTime + 1;
     check(sample.cloudTime(cloudMid) && sample.fighter(ArenaScript::Side::challenged, cloudMid).hidden,
           "fighters vanish into the dust cloud");
 
+    if (auto path = std::getenv("COOLCAT_TEST_REPORTS")) {
+        std::ifstream in(path);
+        std::string payload;
+        std::getline(in,payload);
+        auto reports = Json::parse(payload);
+        check(reports && reports->asObject() && reports->asObject()->size()==4, "official fixtures");
+        if (reports && reports->asObject()) for (const auto& entry:*reports->asObject()) {
+            auto a = ranked::parse(entry.second,1), b = ranked::parse(entry.second,2), c = ranked::parse(entry.second,3);
+            check(a && b && c, "server battle decoding");
+            if (!a || !b || !c) continue;
+            auto& script = a->match.script;
+            check(script==b->match.script && script==c->match.script && b->match.mirror()==-1, "mirrored ranked scripts");
+            check(script.rageAfter.size()==script.strikes.size(),"official rage timeline");
+            check(!script.cloudTime(8), "no local cloud round");
+            check(script.phase(script.fightEnd())==(script.knockout ? ArenaScript::Phase::knockout : ArenaScript::Phase::result),
+                  "no fake KO on decision");
+            for (const auto& part:script.contacts) {
+                const auto side = part.target==0 ? ArenaScript::Side::challenger : ArenaScript::Side::challenged;
+                check(script.health(side,part.ms/1000.0)==part.hp,"exact contact HP");
+            }
+        }
+    }
     if (failures > 0) {
         std::fprintf(stderr, "%d windows combat check(s) failed\n", failures);
         return 1;

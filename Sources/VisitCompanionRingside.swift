@@ -15,6 +15,7 @@ struct RingsideWatch {
     let window: RingsideWindow
     /// 揭晓了：种子、谁赢
     var result: (seed: Int, challengerWins: Bool)?
+    var playback: ArenaPlayback?
     /// 押了哪边、几条
     var bet: (side: ArenaScript.Side, stake: Int)?
     /// 押中了拿回多少（揭晓时就放进罐子；散场时才说）
@@ -78,7 +79,8 @@ extension VisitCompanion {
         bout.ringside = broadcast
         arenaBout = bout
         for link in broadcast.links {
-            link.send(.ringResult(seed: broadcast.seed, challengerWins: broadcast.challengerWins), thenClose: true)
+            link.send(.ringResult(seed: broadcast.seed, challengerWins: broadcast.challengerWins,
+                                  skills: bout.match.playback?.plan), thenClose: true)
         }
     }
 
@@ -86,23 +88,27 @@ extension VisitCompanion {
 
     /// 同事请我围观：走得开就弹小笼子，走不开直接挂断（不打扰）
     func receivedRingside(challenger: CatProfile, challenged: CatProfile, chance: Double, prep: Double,
-                          link: VisitLink) {
+                          resources: [ArenaSkillPlan.Resource]?, link: VisitLink) {
         let key = ObjectIdentifier(link)
         pendingGuests[key] = nil
         guard ringsideRefusal() == nil, chance.isFinite, prep > 0 else {
             link.close()
             return
         }
+        ArenaLibrary.shared.prepare(challenger, challenged, resources: resources)
         let window = RingsideWindow()
         window.onBet = { [weak self] side in self?.betOnRingside(side) }
         window.onDismiss = { [weak self] in self?.hideRingside() }
         let odds = min(CombatPower.maxChance, max(CombatPower.minChance, chance))
         ringside = RingsideWatch(link: link, challenger: challenger, challenged: challenged, chance: odds,
                                  prep: min(ArenaScript.maxPrep, prep), start: CACurrentMediaTime(), window: window)
+        if let resources {
+            ringside?.playback = ArenaPlayback(receiving: .init(resources: resources, casts: []), prelude: true)
+        }
         link.onMessage = { [weak self, weak link] message in
             guard let self, let link, self.ringside?.link === link,
-                  case let .ringResult(seed, challengerWins) = message else { return }
-            self.revealedRingside(seed: seed, challengerWins: challengerWins)
+                  case let .ringResult(seed, challengerWins, skills) = message else { return }
+            self.revealedRingside(seed: seed, challengerWins: challengerWins, skills: skills)
         }
         link.onClose = { [weak self, weak link] in
             guard let self else { return }
@@ -136,9 +142,11 @@ extension VisitCompanion {
     }
 
     /// 揭晓：押中了马上把鱼干放进罐子（散场前关掉 App 也不吃亏），散场时再说
-    private func revealedRingside(seed: Int, challengerWins: Bool) {
+    private func revealedRingside(seed: Int, challengerWins: Bool, skills: ArenaSkillPlan?) {
         guard var watch = ringside, watch.result == nil else { return }
         watch.result = (seed, challengerWins)
+        let previous = watch.playback
+        watch.playback = skills.map { ArenaPlayback(receiving: $0, previous: previous) }
         if let bet = watch.bet, (bet.side == .challenger) == challengerWins {
             watch.payout = Wager.payout(stake: bet.stake, chance: watch.chance(of: bet.side))
             MyFishJar.shared.add(watch.payout)
@@ -178,7 +186,7 @@ extension VisitCompanion {
             cancelRingside(notice: "🥊 「\(watch.name(of: .challenger))」和「\(watch.name(of: .challenged))」那一场没等到结果")
             return
         }
-        guard time < script.totalDuration else {
+        guard time < script.playbackDuration else {
             finishRingside(watch)
             return
         }
@@ -187,7 +195,9 @@ extension VisitCompanion {
             if watch.window.isVisible { watch.window.orderOut(nil) }
             return
         }
-        watch.window.show(match: ringsideMatch(watch), time: time, bar: ringsideBar(watch, time: time),
+        // Do not play a placeholder seed while the reveal is in flight.
+        let playTime = watch.result == nil ? min(time, script.betsClose - 0.01) : time
+        watch.window.show(match: ringsideMatch(watch), time: playTime, bar: ringsideBar(watch, time: time),
                           on: screen, unit: unit * Self.ringsideScale)
     }
 
@@ -212,13 +222,14 @@ extension VisitCompanion {
     private func ringsideMatch(_ watch: RingsideWatch) -> ArenaMatch {
         let script = watch.script
         let before = (CombatPower.of(watch.challenger), CombatPower.of(watch.challenged))
-        let after = (CombatPower.applying(.challenger, won: script.challengerWins, chance: watch.chance, to: before.0),
-                     CombatPower.applying(.challenged, won: !script.challengerWins, chance: 1 - watch.chance,
+        let after = (watch.challenger.accountCombat == true ? before.0 : CombatPower.applying(.challenger, won: script.challengerWins, chance: watch.chance, to: before.0),
+                     watch.challenged.accountCombat == true ? before.1 : CombatPower.applying(.challenged, won: !script.challengerWins, chance: 1 - watch.chance,
                                           to: before.1))
         var match = ArenaMatch(script: script, mySide: .challenger,
                                myName: watch.challenger.displayName, opponent: watch.challenged,
                                myPower: (before.0, after.0), theirPower: (before.1, after.1))
         match.leftCat = watch.challenger
+        match.playback = watch.playback
         match.prepCaption = "押注中：点下面的筹码押小鱼干"
         let winner = watch.name(of: script.winner)
         if let bet = watch.bet {
@@ -247,7 +258,7 @@ extension VisitCompanion {
                 : "⏱ \(left) 秒 · 点筹码押 1 条，最多 \(Wager.maxStake) 条，只能押一边"
         } else if watch.result == nil {
             bar.status = "等裁判揭晓…"
-        } else if script.phase(at: script.scriptTime(time)) >= .result {
+        } else if script.phase(at: script.playbackTime(time)) >= .result {
             let winner = watch.name(of: script.winner)
             if let bet = watch.bet {
                 bar.status = watch.payout > 0 ? "🎰 「\(winner)」赢了 · \(bet.stake) 条换回 \(watch.payout) 条"

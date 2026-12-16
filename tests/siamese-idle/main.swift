@@ -81,6 +81,88 @@ for key in PhysicalKey.allCases {
     precondition(active.target.x > 240 && active.target.x < 1080)
     precondition(motion.pose(at: 1.2).attention == 0)
 }
+// Measure the actual transform received by the dressing, after all of
+// the paw transforms. A fixed offset in toe space fails the row changes.
+let wristContext = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+func checkWrist(_ typing: SiameseTyping.Pose, time: CGFloat) -> CGFloat {
+    var marks = 0
+    var angle: CGFloat = 0
+    var look = SiameseIdle.Interaction()
+    look.wristGear = { g, p, turn in
+        marks += 1
+        let anchor = p.applying(g.ctm)
+        let edge = CGPoint(x: p.x + cos(turn), y: p.y + sin(turn)).applying(g.ctm)
+        angle = atan2(edge.y - anchor.y, edge.x - anchor.x)
+        let x = 410 + typing.left.dx, y = 988 + typing.left.dy
+        let distance = hypot(x - anchor.x, y - anchor.y)
+        precondition((51...75).contains(distance), "Gauze shifted onto toes or elbow")
+        if typing.left.reach > 0.99 {
+            let elbow = CGPoint(x: 324 + 0.15 * typing.left.dx, y: 926 - 47 * typing.left.lift)
+            let along = atan2(elbow.x - x, y - elbow.y)
+            precondition(abs(angle - along) < 0.23, "Gauze not perpendicular to the forearm")
+        }
+    }
+    SiameseIdle.draw(in: wristContext, bounds: CGRect(x: 0, y: 0, width: 1254, height: 1254),
+                     time: time, typing: typing, reaction: look)
+    precondition(marks == 1)
+    return angle
+}
+for key in PhysicalKey.allCases {
+    var input = SiameseTyping()
+    input.press(key, at: 0)
+    for i in 0...24 {
+        let t = CGFloat(i) / 60
+        let angle = checkWrist(input.pose(at: t), time: t)
+        if !key.prefersLeftPaw || i == 24 { precondition(abs(angle + 0.53) < 0.001) }
+    }
+}
+var fast = SiameseTyping()
+for i in 0..<96 {
+    let t = CGFloat(i) / 120
+    if i % 15 == 0 { fast.press(i % 30 == 0 ? .enter : .k9, at: t) }
+    _ = checkWrist(fast.pose(at: t), time: t)
+}
+print("Verified cuff attachment over \(PhysicalKey.allCases.count) keys, 25 samples each, and 96 interrupted samples")
+// Change the chest backing and keyboard independently of the paw. They
+// must be completely hidden along the forearm, even halfway through release.
+func checkTypingCoverage(_ key: PhysicalKey, wrapped: Bool) {
+    var motion = SiameseTyping()
+    motion.press(key, at: 0)
+    let near = key.prefersLeftPaw
+    let size = 48
+    for frame in 1...21 {
+        let time = CGFloat(frame) / 60
+        let pose = motion.pose(at: time)
+        let paw = near ? pose.left : pose.right
+        let open = min(1, paw.reach * 4.6)
+        let home = CGPoint(x: near ? 410 : 618, y: near ? 988 : 970)
+        let tip = CGPoint(x: home.x + paw.dx, y: home.y + paw.dy)
+        let elbowX = near ? 324 + 0.15 * paw.dx : 691 + 0.12 * paw.dx
+        let base = CGPoint(x: home.x + (elbowX - home.x) * open,
+                           y: home.y + (926 - 47 * paw.lift - home.y) * open)
+        func sample(_ dark: Bool) -> Data {
+            let ctx = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size * 4,
+                                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            ctx.translateBy(x: CGFloat(size)/2 - (base.x + tip.x)/2, y: CGFloat(size)/2 - (base.y + tip.y)/2)
+            var look = SiameseIdle.Interaction()
+            if wrapped { look.wristGear = { _, _, _ in } }
+            look.bodyGear = { g, _, _ in
+                g.setFillColor(gray: dark ? 0 : 1, alpha: 1)
+                g.fill(CGRect(x: 0, y: 600, width: 1254, height: 654))
+            }
+            SiameseIdle.draw(in: ctx, bounds: CGRect(x: 0, y: 0, width: 1254, height: 1254),
+                            time: time, typing: pose, reaction: look, keyboard: dark ? .midnightHacker : .classicMilk)
+            return pixels(ctx.makeImage()!)
+        }
+        precondition(sample(true) == sample(false), "Typing forearm shows background: \(key), frame \(frame), wrapped \(wrapped)")
+    }
+}
+for key in PhysicalKey.allCases {
+    checkTypingCoverage(key, wrapped: true)
+    checkTypingCoverage(key, wrapped: false)
+}
+print("Verified solid forearms over opposite backgrounds for \(PhysicalKey.allCases.count * 21 * 2) typing samples")
 var repeats = SiameseTyping()
 repeats.press(.f, at: 0)
 repeats.press(.f, at: 0.04)

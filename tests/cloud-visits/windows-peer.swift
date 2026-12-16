@@ -1,24 +1,70 @@
 import Foundation
 import CoreGraphics
-struct PetSpec: Codable, Equatable {}
+struct PetSpec: Codable, Equatable {
+    var id = "custom-apricot", name = "杏子", style = "bicolor"
+    var main = "#FC8712", secondary = "#FFFAE7", accent = "#AB5910", eye = "#AF5711"
+}
 func check(_ value: @autoclosure () -> Bool, _ label: String) { if !value() { fputs("FAIL: \(label)\n", stderr); exit(1) } }
 @main struct Interop {
     static func main() {
-        let a = CloudVisitClient(baseURL: URL(string: CommandLine.arguments[1])!, persists: false)
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let stats = AccountCombat(defaults: defaults)
+        let a = CloudVisitClient(baseURL: URL(string: CommandLine.arguments[1])!, persists: false, combat: stats)
         func wait(_ label: String, _ condition: () -> Bool) {
             let end = Date().addingTimeInterval(25)
             while !condition() && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
             if !condition() { print(a.status) }; check(condition(), label)
         }
+        a.battleCard = { (CatProfile(name:"阿橘",breed:"大橘",coat:"orange",eye:"amber",petID:"custom-apricot",accessory:"bow",petSpec:PetSpec(),injuries:["scratch"]),false) }
         a.configure(enabled: true, peerID: "device-swift-alice", name: "阿橘", door: .open)
         var logged = false
         a.login(username: "alice", password: "local-test-password") { logged = $0 }
         wait("Swift login") { logged && a.connected }
+        check(a.rankedUnavailableReason == nil, "ranked ready after V2 poll")
+        check(stats.ready && stats.power == 10 && stats.stamina == 90, "Swift restores same C++ account")
+        stats.recordMeal()
+        wait("Swift feed ack") { stats.pending.isEmpty }
+        check(stats.stamina == 100 && stats.fedToday == 1, "Swift feed once after device change")
+        print("PASS: Windows lost response, Mac account restore and feed")
+        stats.spend(.challenged, won: false)
+        wait("Swift duel stamina ack") { stats.pending.isEmpty }
+        check(stats.power == 10 && stats.stamina == 70, "Swift server duel cost only")
         a.setVisibility(.public)
         wait("cross-platform directory") { a.directory.count == 1 && !a.busy }
         var requested = false
         a.requestFriend("bobby") { requested = $0 }
         wait("cross-platform friend approval") { requested && a.friends.first?.online == true }
+        check(a.friends[0].stamina == 90, "Swift sees C++ account stamina")
+        check(a.friends[0].ranked == true, "C++ ranked capability")
+        var invitation: BattleTicket?
+        a.battleCommand(["op":"challenge","peer":a.friends[0].id]) { result in
+            invitation = try? JSONDecoder().decode(BattleResponse.self,from:result.get()).match
+        }
+        wait("server invitation") { invitation != nil }
+        wait("C++ accepted") { a.battle?.last == invitation?.id }
+        var ticket: BattleTicket?
+        a.battleCommand(["op":"read","id":invitation!.id]) { result in
+            ticket = try? JSONDecoder().decode(BattleResponse.self,from:result.get()).match
+        }
+        wait("official report") { ticket?.report != nil }
+        check(ticket!.fighters.map(\.stamina) == [70, 90], "ranked uses both synced stamina values")
+        check(stats.stamina == (ticket!.report!.winner == 0 ? 50 : 40), "ranked charged once")
+        let cards = ticket!.fighters.map(\.card)
+        check(cards[0].petSpec?.id == "custom-apricot" && cards[0].accessory == "bow", "Swift outfit snapshot")
+        check(cards[1].petID == "siamese-v2" && cards[1].siameseSanta == true, "C++ Santa appearance")
+        let script = ArenaScript(report:ticket!.report!)!
+        var fingerprint = "official " + ticket!.id
+        for e in ticket!.report!.events {
+            for part in e.parts {
+                let t = script.playbackTime(Double(part.ms)/1000 + 7.1 + 1e-8)
+                let hp = [script.health(of:.challenger,at:t),script.health(of:.challenged,at:t)].map { Int($0) }
+                fingerprint += " \(part.ms)-\(hp[0])-\(hp[1])"
+                if part.ms == e.contactMs { check(hp == e.hp, "Swift server HP at contact") }
+            }
+        }
+        print(fingerprint + " end-\(Int((script.playbackDuration*1000).rounded()))")
         var retained: [VisitLink] = []
         var knocks = 0, guestClosed = false, hostClosed = false, remove = false, challenged = false
         var cppGrabbed = false, cppFought = false
@@ -76,11 +122,11 @@ func check(_ value: @autoclosure () -> Bool, _ label: String) { if !value() { fp
         guest.send(.knock(profile: CatProfile(name: "阿橘", breed: "大橘", coat: "orange", eye: "amber", petID: nil, accessory: "none"), version: 7, letter: "下午一起喝咖啡吗？", image: String(repeating: "a", count: 400000)))
         wait("C++ host final reply") { guestClosed }
         check(received == ["answering", "welcome", "read", "happened", "fought", "bye"], "C++ message ordering")
-        check(a.friends[0].arena == true && a.friends[0].power == 33, "C++ arena capability synced to Swift")
+        check(a.friends[0].arena == true && a.friends[0].power == 10, "C++ arena capability synced to Swift")
         var dueled = false, arenaClosed = false
         let arena = a.connect(to: a.friends[0].id)
         arena.onMessage = { message in
-            guard case let .duel(card, seed, challengerWins, injuries, _) = message else { return }
+            guard case let .duel(card, seed, challengerWins, injuries, _, _) = message else { return }
             check(card.name == "小白" && seed == 99 && !challengerWins && injuries == ["scratch"], "C++ duel decodes in Swift")
             dueled = true
         }

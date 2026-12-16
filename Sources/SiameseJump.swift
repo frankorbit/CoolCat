@@ -44,7 +44,7 @@ struct SiameseJump {
         }
     }
 
-    init(at time: CGFloat) {
+    init(at time: CGFloat, limp: Bool = false) {
         self.time = time
         let c = Curve(t: time)
         let air = Self.touchdown - Self.takeoff
@@ -141,14 +141,22 @@ struct SiameseJump {
             if time >= Self.touchdown {
                 toe = CGPoint(x: rest + x - Self.distance, y: floor)
             }
+            // Meet the floor with the sound paw first. Keep the injured
+            // wrist curled through compression and follow-through.
+            let protect = limp && !far
+            let compression = max(0, 1 - abs(time - Self.touchdown - 0.075) / 0.27)
+            let lift: CGFloat = protect ? 34 - 17 * sin(.pi * u) + 14 * compression * compression : 0
+            toe.y -= lift
+            toe.x += 0.36 * lift
             let offset = c.point([
                 (25, -12), (30, -7), (24, -20), (-9, -35), (4, -30), (27, -16),
                 (26, -16), (27, -10), (31, -6), (29, -8), (28, -9), (25, -12),
             ])
             return SiameseRun.Leg(
                 root: CGPoint(x: shoulder.x + (far ? -31 : 9), y: shoulder.y + 8),
-                joint: joint, wrist: CGPoint(x: toe.x + offset.x, y: toe.y + offset.y),
-                toe: toe, planted: time <= 0.66 || time >= Self.touchdown)
+                joint: CGPoint(x: joint.x + 0.19 * lift, y: joint.y - 0.45 * lift),
+                wrist: CGPoint(x: toe.x + offset.x, y: toe.y + offset.y),
+                toe: toe, planted: !protect && (time <= 0.66 || time >= Self.touchdown))
         }
         func leg(_ far: Bool) -> SiameseRun.Leg {
             let knee =

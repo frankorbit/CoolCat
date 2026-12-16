@@ -8,6 +8,34 @@ import CoreGraphics
 enum ArenaPreview {
     static let fps = 10.0
 
+    /// A fixed local replay. Seed 52 gives the challenger three open attacks and the finish.
+    static func siameseMatch() -> ArenaMatch {
+        let cat = CatProfile(name:"暹罗", breed:"新版暹罗猫", coat:CatCoatTheme.siamese.rawValue,
+                             eye:EyeColorTheme.siameseBlue.rawValue, petID:SiamesePet.id,
+                             accessory:CatAccessory.none.rawValue, power:26, stamina:90)
+        let opponent = CatProfile(name:"阿橘", breed:"橘猫", coat:CatCoatTheme.orangeWhite.rawValue,
+                                  eye:EyeColorTheme.softAmber.rawValue, petID:nil,
+                                  accessory:CatAccessory.none.rawValue, power:23, stamina:80)
+        let chance = CombatPower.winChance(mine:26, theirs:23, myStamina:90, theirStamina:80)
+        let mine = CombatPower.applying(.challenger,won:true,chance:chance,to:26)
+        let other = CombatPower.applying(.challenged,won:false,chance:1-chance,to:23)
+        return ArenaMatch(script:ArenaScript(seed:52, challengerWins:true), mySide:.challenger,
+                          myName:cat.displayName,opponent:opponent,myPower:(26,mine),theirPower:(23,other),localCard:cat)
+    }
+
+    static func renderSiamese(toDirectory dir: String) {
+        var match = siameseMatch()
+        ArenaLibrary.shared.preloadBundled(SiamesePet.id)
+        if !ArenaLibrary.shared.snapshot(match).isEmpty { match.playback = ArenaPlayback(host: match) }
+        for i in 0..<Int(match.script.playbackDuration * 30) {
+            autoreleasepool {
+                let image = renderFrame(match,time:Double(i)/30)
+                ShowcaseArt.write(image,to:dir + String(format:"/skill-%03d.png",i))
+            }
+        }
+    }
+
+
     static func render(toDirectory dir: String) {
         let opponent = CatProfile(name: "煤球", breed: "橘猫", coat: CatCoatTheme.allCases.last?.rawValue ?? "",
                                   eye: EyeColorTheme.allCases.first?.rawValue ?? "", petID: nil,
@@ -23,8 +51,8 @@ enum ArenaPreview {
                 ? (before: 23, after: CombatPower.applying(.challenged, won: !won, chance: 1 - chance, to: 23))
                 : (before: 23, after: CombatPower.applying(.challenger, won: !won, chance: 1 - chance, to: 23))
             let match = ArenaMatch(script: script, mySide: side, myName: "小猫", opponent: opponent,
-                                   myPower: mine, theirPower: theirs)
-            let frames = Int(ArenaScript.duration * fps)
+                                   myPower: mine, theirPower: theirs, localCard: CatProfile.mine)
+            let frames = Int(script.playbackDuration * fps)
             for frame in 0...frames {
                 let image = renderFrame(match, time: Double(frame) / fps)
                 ShowcaseArt.write(image, to: dir + String(format: "/arena-\(prefix)-%03d.png", frame))
@@ -45,6 +73,7 @@ enum ArenaPreview {
         let script = ArenaScript(seed: 20_261_207, challengerWins: true, prep: VisitService.ringPrep)
         var fighter = ArenaMatch(script: script, mySide: .challenged, myName: "小猫", opponent: red,
                                  myPower: (31, 28), theirPower: (18, 21))
+        fighter.localCard = CatProfile.mine
         fighter.prepCaption = "请了 3 位同事围观押注"
         ShowcaseArt.write(renderFrame(fighter, time: ArenaScript.introEnd + 2.6), to: dir + "/fighter-prep.png")
 
@@ -67,8 +96,8 @@ enum ArenaPreview {
             result.jar = 7 + payout
             result.status = "🎰 「阿橘」赢了 · 3 条换回 \(payout) 条"
             return [("open", ArenaScript.introEnd + 4, bar),
-                    ("closed", script.betsClose + ArenaScript.roundStart(0) - ArenaScript.introEnd + 1.2, closed),
-                    ("result", script.betsClose + ArenaScript.knockoutEnd - ArenaScript.introEnd + 1, result)]
+                    ("closed", script.playbackDuration - ArenaScript.duration + ArenaScript.roundStart(0) + 1.2, closed),
+                    ("result", script.playbackDuration - ArenaScript.duration + ArenaScript.knockoutEnd + 1, result)]
         }()
         for (name, time, state) in shots {
             ShowcaseArt.write(renderRingsideFrame(spectator, time: time, bar: state),

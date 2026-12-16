@@ -25,7 +25,7 @@ SOURCES=("$CHECK_DIR/CatPhysics.swift" "$CHECK_DIR/CatRenderer.swift")
 for file in "$ROOT"/Sources/*.swift; do
     case "$(basename "$file")" in main.swift|CatPhysics.swift|CatRenderer.swift) ;; *) SOURCES+=("$file") ;; esac
 done
-swiftc -swift-version 5 -suppress-warnings -module-cache-path "$CHECK_DIR/cache" \
+swiftc -I "$ROOT/shared/Arcade" -swift-version 5 -suppress-warnings -module-cache-path "$CHECK_DIR/cache" \
     "${SOURCES[@]}" "$CHECK_DIR/OriginalRenderer.swift" "$ROOT/tests/eye-closure/main.swift" -o "$CHECK_DIR/check" \
     -framework AppKit -framework CoreGraphics -framework QuartzCore -framework IOKit -framework CoreAudio \
     -framework CoreMediaIO -framework Accelerate -framework ApplicationServices -framework SwiftUI \

@@ -41,7 +41,7 @@ final class RoamWindow: NSPanel {
         let canvas = CGRect(origin: origin, size: size)
         let petID = walkerView.visitor.map { $0.petSpec?.id ?? $0.petID } ?? CatSettings.shared.customPetID
         let frame: CGRect
-        if petID == XiaoheiVector.petID {
+        if petID == XiaoheiVector.petID || petID == SiamesePet.id {
             // A moving fractional rect otherwise alternates between two integral
             // widths. Keep a fixed panel and draw the fraction inside it.
             walkerView.preciseFrame = canvas
@@ -119,6 +119,7 @@ extension RoamWindow {
             petting: decor.petting, musicBeat: decor.musicBeat,
             musicNotes: decor.musicNotes, headphones: decor.headphones
         )
+        pose.trick = roam.trick
         if let look { pose.apply(look) }
         pose.injuries = decor.injuries
         window.walkerView.pose = pose
@@ -157,12 +158,20 @@ extension RoamWindow {
 
 final class RoamView: NSView {
     private var xiaoheiContacts=XiaoheiContacts()
+    private var poseStarted: CGFloat = 0
     fileprivate var preciseFrame: CGRect?
-    var pose = CatRenderer.WalkerPose(pose: .stand, phase: 0, facing: 1, air: 0, time: 0, blink: false)
+    var pose = CatRenderer.WalkerPose(pose: .stand, phase: 0, facing: 1, air: 0, time: 0, blink: false) {
+        didSet {
+            if oldValue.pose != pose.pose || pose.time < oldValue.time || pose.time - oldValue.time > 0.5 {
+                poseStarted = pose.time
+            }
+        }
+    }
     /// 沿屏幕边裁剪（画布坐标）：屏幕外的部分不画，多屏时不会画到隔壁屏上
     var clip: (edge: RoamEdge, at: CGFloat)?
     /// 串门来的客人猫：照它的名片画（nil = 画你自己的猫）
     var visitor: CatProfile?
+    var visitPack: VisitPack? { didSet { needsDisplay = true } }
     /// 顶在头上的名字牌（客人猫）
     var nameTag: String?
     /// 被揍、被拴时画在猫身上的特效（VisitorEffectArt）
@@ -209,13 +218,14 @@ final class RoamView: NSView {
         CatRenderer.drawing(as: visitor) {
             CatRenderer.refreshWalkerPet(coat:CatRenderer.walkerLook.coat)
             var rendered=pose
+            rendered.poseAge = max(0, pose.time - poseStarted)
             if CatRenderer.pet?.id==XiaoheiVector.petID,let window {
                 let frame = preciseFrame ?? window.frame
                 let origin=CGPoint(x:frame.minX+CatRenderer.walkerFeet.x*unit,
                     y:-frame.maxY+CatRenderer.walkerFeet.y*sy)
                 rendered=xiaoheiContacts.update(pose,origin:origin,scale:unit,verticalScale:sy)
             } else {xiaoheiContacts=XiaoheiContacts()}
-            CatRenderer.drawWalker(in: ctx, pose: rendered)
+            CatRenderer.drawWalker(in: ctx, pose: rendered, visitPack: visitPack)
         }
         drawEffects(in: ctx, front: true)
         if let nameTag, !nameTag.isEmpty {

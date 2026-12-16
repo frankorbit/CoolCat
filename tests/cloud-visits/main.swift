@@ -40,11 +40,17 @@ if CommandLine.arguments.count > 2 {
 for (client, name) in [(a, "alice"), (b, "bobby")] {
     client.configure(enabled: true, peerID: "device-" + name, name: name, door: .open)
     var done = false, ok = false
-    client.login(username: name, password: "local-test-password") { ok = $0; done = true }
+    check(client.rankedUnavailableReason == "请到「设置 → 公网社交」登录小聚账号", "ranked signed out")
+    client.login(username: name, password: "local-test-password") {
+        ok = $0; done = true
+        check(client.rankedUnavailableReason == "暂未连上小聚，正在自动重试…", "ranked awaiting first poll")
+    }
     wait("login \(name)") { done }
     check(ok, client.status)
 }
 wait("connected") { a.connected && b.connected }
+check(a.rankedUnavailableReason == "已连接小聚，服务器暂未返回正式赛数据", "connected without battle")
+print("PASS: Swift ranked menu distinguishes signed out, connecting and missing battle")
 if let friend = a.friends.first {
     a.updateFriend(friend, action: "remove")
     wait("reset fixtures") { a.friends.isEmpty && b.friends.isEmpty }
@@ -120,7 +126,7 @@ b.onIncoming = { link in
 }
 guest = a.connect(to: a.friends[0].id)
 guest!.onMessage = { message in
-    guard case let .duel(_, seed, challengerWins, injuries, _) = message else { return }
+    guard case let .duel(_, seed, challengerWins, injuries, _, _) = message else { return }
     check(seed == 4242 && !challengerWins && injuries == ["scratch"], "duel survives relay")
     dueled = true
 }

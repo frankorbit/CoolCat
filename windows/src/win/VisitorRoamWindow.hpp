@@ -152,6 +152,8 @@ public:
 
         CatRenderer::WalkerPose next;
         next.pose = roam.pose();
+        if (next.pose!=lastPose_ || time<poseStart_) {lastPose_=next.pose;poseStart_=time;}
+        next.poseAge=time-poseStart_;
         // 步态相位一直累加：取模后再转 float（每半个周期落一步，取 2π 的整数倍不影响落步时刻）
         next.phase = static_cast<float>(std::fmod(roam.gaitPhase, 2 * kPi * 512));
         next.facing = roam.facing;
@@ -164,7 +166,7 @@ public:
         next.curl = roam.napCurl();
         next.asleep = roam.napAsleep();
         next.hunting = roam.isPlaying();
-        next.santaHat = decor.santaHat;
+        next.santaHat = decor.santaHat || profile.siameseSanta.value_or(false);
         next.signLines = signLines;
         next.shake = roam.shakeProgress();
         next.pawSnow = decor.pawSnow;
@@ -218,6 +220,8 @@ public:
     }
 
 private:
+    RoamPose lastPose_ = RoamPose::stand;
+    float poseStart_ = 0;
     /// 屏幕边换算到画布坐标：跳进来、跳出去时屏幕外的部分不画
     static std::optional<RoamDirector::ClipEdge> visitorClip(const RoamDirector& roam, const Rect& frame,
                                                              float petScale) {

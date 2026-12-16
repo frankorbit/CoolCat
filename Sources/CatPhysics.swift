@@ -8,12 +8,6 @@ private let danceLog = Logger(subsystem: "ai.today.coolcat", category: "dance")
 
 // MARK: - Themes & Settings
 
-enum KeyboardTheme: String, CaseIterable {
-    case classicMilk = "经典奶白暖黄 (原版)"
-    case midnightHacker = "暗夜极客黑"
-    case retroCream = "复古奶油灰"
-}
-
 enum CatCoatTheme: String, CaseIterable {
     case classicBlack = "经典小黑猫 (原版)"
     case siamese = "挖煤暹罗猫"
@@ -67,6 +61,33 @@ final class CatSettings {
     }
     var showMouseBadges: Bool {
         didSet { UserDefaults.standard.set(showMouseBadges, forKey: "CoolCat.ShowMouseBadges") }
+    }
+    var shortcutTheme: Int {
+        didSet { UserDefaults.standard.set(shortcutTheme, forKey: "CoolCat.ShortcutTheme") }
+    }
+    var shortcutSide: Int {
+        didSet { UserDefaults.standard.set(shortcutSide, forKey: "CoolCat.ShortcutSide") }
+    }
+    var shortcutSize: Int {
+        didSet { UserDefaults.standard.set(shortcutSize, forKey: "CoolCat.ShortcutSize") }
+    }
+    var shortcutGap: Int {
+        didSet { UserDefaults.standard.set(shortcutGap, forKey: "CoolCat.ShortcutGap") }
+    }
+    var shortcutLift: Int {
+        didSet { UserDefaults.standard.set(shortcutLift, forKey: "CoolCat.ShortcutLift") }
+    }
+    var showToolsShortcut: Bool {
+        didSet { UserDefaults.standard.set(showToolsShortcut, forKey: "CoolCat.ShowToolsShortcut") }
+    }
+    var showMailShortcut: Bool {
+        didSet { UserDefaults.standard.set(showMailShortcut, forKey: "CoolCat.ShowMailShortcut") }
+    }
+    var showArenaShortcut: Bool {
+        didSet { UserDefaults.standard.set(showArenaShortcut, forKey: "CoolCat.ShowArenaShortcut") }
+    }
+    var showVisitShortcut: Bool {
+        didSet { UserDefaults.standard.set(showVisitShortcut, forKey: "CoolCat.ShowVisitShortcut") }
     }
     var showKeyLegends: Bool {
         didSet { UserDefaults.standard.set(showKeyLegends, forKey: "CoolCat.ShowKeyLegends") }
@@ -146,7 +167,11 @@ final class CatSettings {
     /// 菜单、设置里专注模式的说明
     static let focusModeHint = "小猫守在键盘前：不自己出门溜达、串门、陪客人玩，agent 等你批准时在键盘前挥爪"
         + "（陪番茄钟时照常醒来去举牌）；你叫它做的事（番茄钟、踢文件、去串门）照常"
-    /// 正在用的自定义宠物（PetLibrary 里的 id）；nil = 内置猫
+    var supportsRoamTricks: Bool {
+        customPetID == XiaoheiVector.petID || customPetID == SiamesePet.id
+    }
+
+    /// 当前 PetSpec 的 id，经典毛色为 nil。
     var customPetID: String? {
         didSet { if persistChanges { UserDefaults.standard.set(customPetID, forKey: "CoolCat.CustomPetID") } }
     }
@@ -254,6 +279,15 @@ final class CatSettings {
         let d = UserDefaults.standard
         showKeyBadges = d.object(forKey: "CoolCat.ShowKeyBadges") as? Bool ?? true
         showMouseBadges = d.object(forKey: "CoolCat.ShowMouseBadges") as? Bool ?? true
+        shortcutTheme = min(2,max(0,d.object(forKey: "CoolCat.ShortcutTheme") as? Int ?? 0))
+        shortcutSide = min(2,max(0,d.object(forKey: "CoolCat.ShortcutSide") as? Int ?? 0))
+        shortcutSize = min(150,max(75,d.object(forKey: "CoolCat.ShortcutSize") as? Int ?? 100))
+        shortcutGap = min(180,max(-24,d.object(forKey: "CoolCat.ShortcutGap") as? Int ?? 0))
+        shortcutLift = min(240,max(-160,d.object(forKey: "CoolCat.ShortcutLift") as? Int ?? 0))
+        showToolsShortcut = d.object(forKey: "CoolCat.ShowToolsShortcut") as? Bool ?? true
+        showMailShortcut = d.object(forKey: "CoolCat.ShowMailShortcut") as? Bool ?? true
+        showArenaShortcut = d.object(forKey: "CoolCat.ShowArenaShortcut") as? Bool ?? true
+        showVisitShortcut = d.object(forKey: "CoolCat.ShowVisitShortcut") as? Bool ?? true
         showKeyLegends = d.object(forKey: "CoolCat.ShowKeyLegends") as? Bool ?? true
         footEasterEgg = d.object(forKey: "CoolCat.FootEasterEgg") as? Bool ?? true
         petInteraction = d.object(forKey: "CoolCat.PetInteraction") as? Bool ?? true
@@ -486,6 +520,7 @@ final class CatPhysics {
     // 跳舞 & 空闲小动作（姿态由导演给出，这里叠加到弹簧目标上）
     private var dance = DanceDirector()
     private var idle = IdleDirector()
+    private(set) var siamese = SiamesePet()
     /// 本帧的姿态叠加
     private(set) var overlay = PoseOverlay.none
     /// 0..1 跳舞程度（平滑进出）
@@ -538,6 +573,7 @@ final class CatPhysics {
 
     // 逗猫 & 喂食
     private var play = PlayDirector()
+    var swatLeft: Bool { play.swat?.side == .left }
     private(set) var playStalk: CGFloat = 0
     private(set) var playWiggle: CGFloat = 0
     /// 出爪中：哪只爪、伸展程度（给渲染画速度线）
@@ -550,6 +586,8 @@ final class CatPhysics {
     /// 预览/调试：直接指定光标在画布上的位置
     var debugCursorCanvas: CGPoint?
     var debugPlayAvailable = false
+    var mealsToday: Int { AccountCombat.shared.fedToday ?? feedLog.count }
+    private var feedingAccount: Int?
     private(set) var feedLog = FeedLog(today: LifeCompanion.dayKey(Date(), calendar: .current))
     /// 非 nil = 正在吃小鱼干（已吃了几秒）
     private(set) var feedAge: CGFloat?
@@ -787,6 +825,9 @@ final class CatPhysics {
 
     func triggerKeyDown(_ key: PhysicalKey, at timestamp: CFTimeInterval? = nil) {
         let now = timestamp ?? CACurrentMediaTime()
+        if CatSettings.shared.customPetID == SiamesePet.id {
+            siamese.press(key, at: time)
+        }
         let vk = key.visualKey
         keyGlow[vk] = 1.0
         if key.prefersLeftPaw { leftStrikeTime = time } else { rightStrikeTime = time }
@@ -963,8 +1004,14 @@ final class CatPhysics {
     private static var todayKey: String { LifeCompanion.dayKey(Date(), calendar: .current) }
 
     /// 记一次互动；升级时撒花、提示、自动换上新解锁的装扮
+    var onBondEvent: ((BondSource) -> Void)?
     private func addBond(_ source: BondSource, bonus: Int = 0) {
         guard debugBond == nil else { return }
+        if source == .feed && AccountCombat.shared.fedToday != nil {
+            AccountCombat.shared.recordMeal()
+        } else {
+            onBondEvent?(source)
+        }
         let gain = bond.record(source, today: Self.todayKey, bonus: bonus)
         guard let up = gain.levelUp else { return }
         var text = "💞 亲密度升级：Lv\(up.level) \(up.title)"
@@ -1050,7 +1097,13 @@ final class CatPhysics {
         feedLog.roll(to: LifeCompanion.dayKey(Date(), calendar: .current))
         guard feedAge == nil, feedRefuseAge == nil else { return }
         sleepiness = 0
-        if feedLog.isFull {
+        let account = AccountCombat.shared
+        if account.active && !account.ready {
+            toast = Toast(text: "等待同步小聚体力，请稍后再喂", style: .habit)
+            return
+        }
+        feedingAccount = account.uid
+        if mealsToday >= FeedLog.dailyLimit {
             feedRefuseAge = 0
             toast = Toast(text: "吃不下啦，肚子圆滚滚～ 🐟×\(FeedLog.dailyLimit)", style: .habit)
         } else {
@@ -1058,7 +1111,7 @@ final class CatPhysics {
             fishBites = 0
             // 吃一条回点体力
             MyStamina.shared.feed()
-            toast = Toast(text: "🐟 小鱼干来啦！⚡ 体力 \(MyStamina.shared.value)", style: .habit)
+            toast = Toast(text: AccountCombat.shared.active ? "🐟 小鱼干来啦！" : "🐟 小鱼干来啦！⚡ 体力 \(MyStamina.shared.value)", style: .habit)
         }
     }
 
@@ -1094,9 +1147,11 @@ final class CatPhysics {
             if before < 3.5 && age >= 3.5 { spawnHeart() }
             if age >= CatPhysics.feedDuration {
                 feedAge = nil
-                feedLog.recordMeal()
-                toast = Toast(text: "嗝～ 今天第 \(feedLog.count) 条小鱼干", style: .habit)
-                addBond(.feed)
+                if feedingAccount == AccountCombat.shared.uid {
+                    if AccountCombat.shared.fedToday == nil { feedLog.recordMeal() }
+                    addBond(.feed)
+                    toast = Toast(text: "嗝～ 今天第 \(mealsToday) 条小鱼干", style: .habit)
+                }
             } else {
                 feedAge = age
             }
@@ -1247,6 +1302,10 @@ final class CatPhysics {
 
     /// 嘴巴在画布上的位置（跟随头部的位移/转动），用于捂嘴、洗脸
     var mouthCanvasPoint: CGPoint {
+        if CatSettings.shared.customPetID == SiamesePet.id {
+            let center = SiamesePet.head(in: self)
+            return CGPoint(x: center.x - 2, y: center.y + 26)
+        }
         if CatSettings.shared.customPetID == XiaoheiVector.petID {
             return XiaoheiDeskMotion(self).mouthCenter
         }
@@ -1818,6 +1877,13 @@ final class CatPhysics {
         nuzzleHold = nuzzleOK ? nuzzleHold + dt : 0
         let nuzzleTarget: CGFloat = nuzzleHold > 0.8 ? 1 : 0
         nuzzle += (nuzzleTarget - nuzzle) * min(1, dt * (nuzzleTarget > nuzzle ? 3 : 5))
+        if CatSettings.shared.customPetID == SiamesePet.id {
+            siamese.update(at: time, idle: idle.action, age: idle.age, nuzzle: nuzzleTarget > 0,
+                           stroke: now - lastPetTime < 0.12 ? petCursorCanvasPos : nil,
+                           busy: !CatSettings.shared.idleAnimations || typingRecent || busyElsewhere
+                               || feedAge != nil || feedRefuseAge != nil || heldProp != nil || leftPawOnMouse
+                               || danceAmount > 0.01 || sleepiness > 0.2 || hunt > 0.1 || micActive)
+        }
         if nuzzle > 0.6 {
             petSparkleCooldown -= dt
             if petSparkleCooldown <= 0 {
@@ -2065,6 +2131,10 @@ final class CatPhysics {
         rightPaw.step(dt: dt, stiffness: 360, damping: 24)
         hindFoot.step(dt: dt, stiffness: 320, damping: 22)
         hindFootActive.step(dt: dt, stiffness: 260, damping: 22)
+
+        if CatSettings.shared.customPetID == SiamesePet.id {
+            siamese.reach.step(self, dt: dt, key: footKey)
+        }
 
         // 4. Expressive body lean, squash, head & ears
         var targetShiftX: CGFloat = 0

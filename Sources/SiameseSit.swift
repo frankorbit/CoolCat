@@ -12,7 +12,7 @@ struct SiameseSit {
     let rear, farRear: HindLeg
     let tail: [CGPoint]
     let wrapping: Bool
-    let front = CGPoint(x: 287, y: 465)
+    private(set) var front = CGPoint(x: 287, y: 465)
     let farFront = CGPoint(x: 229, y: 461)
 
     struct HindLeg {
@@ -20,7 +20,11 @@ struct SiameseSit {
         let planted: Bool
     }
 
-    init(at t: CGFloat) {
+    init(at t: CGFloat, limp: Bool = false) {
+        if limp {
+            front.x += 9
+            front.y -= 23 + 7 * cos(min(1, max(0, t)) * .pi)
+        }
         time = t
         func ease(_ start: CGFloat, _ end: CGFloat) -> CGFloat {
             let u = min(1, max(0, (t - start) / (end - start)))
@@ -97,7 +101,7 @@ struct SiameseSit {
         tail = curve
     }
 
-    func draw(in g: CGContext, bounds: CGRect, facing: CGFloat = -1) {
+    func draw(in g: CGContext, bounds: CGRect, facing: CGFloat = -1, response: SiameseResponse = .init()) {
         let scale = min(bounds.width / Self.stage.width, bounds.height / Self.stage.height)
         g.saveGState()
         defer { g.restoreGState() }
@@ -106,6 +110,6 @@ struct SiameseSit {
         g.translateBy(x: -Self.stage.width / 2, y: -Self.stage.height + Self.topInset)
         g.setLineCap(.round)
         g.setLineJoin(.round)
-        SiameseSitArt(g: g, p: self).draw()
+        SiameseSitArt(g: g, p: self, response: response).draw()
     }
 }

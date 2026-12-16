@@ -34,6 +34,7 @@
 #include "Trinkets.hpp"
 #include "VisitFight.hpp"
 #include "VisitInteraction.hpp"
+#include "SiamesePlayback.hpp"
 
 namespace coolcat {
 
@@ -372,10 +373,14 @@ public:
         }
 
         // 1. 迷你白鼠标（键盘左边）
+        const bool isNew = pet && pet->id=="siamese-v2" && animation::library.get(3);
+        const bool packed = isNew && (!physics.catAway || animation::desk(ctx,physics,settings));
+        if (!packed) {
         drawMouse(ctx, physics, settings.keyboardTheme);
 
         // 2. 斜放的迷你 65% 机械键盘 + 按键发光
         drawKeyboard(ctx, physics, settings.keyboardTheme, settings.eyeTheme, settings.showKeyLegends);
+        }
 
         // 小猫出门溜达了：座位空着，只画键盘、鼠标、按键气泡和授权提示
         if (physics.catAway) {
@@ -400,11 +405,15 @@ public:
         drawSnow(ctx, physics.snow);
 
         // 3. 尾巴（在身体后面）
+        Pt headCenter{152,123};
+        if (packed && animation::desk(ctx,physics,settings)) {
+            drawGift(ctx,physics);
+        } else {
         drawTail(ctx, seatX, seatY, physics, coat);
 
         // 4. 3D 投影的耳朵（画在头顶轮廓后面，暹罗的重点色耳朵才能从奶白头骨里干净地长出来）
         const float siameseLift = (coat == CatCoatTheme::siamese) ? -3.0f : 0.0f;
-        const Pt headCenter{
+        headCenter=Pt{
             seatX + physics.bodyTilt.value * 36 + physics.headYaw.value * 7.5f,
             126 + siameseLift + physics.headOffsetY.value + physics.headPitch.value * 4.8f + breath * 1.1f
                 - (1 - headSize()) * 40  // 小脑袋往上抬，露出细脖子
@@ -458,6 +467,7 @@ public:
         // 8a. 爪子捧着的咖啡 / 奶瓶 / 水杯，电量小图标
         drawHeldProp(ctx, physics);
         drawFishTreat(ctx, physics);
+        }
         drawSwatStreak(ctx, physics);
         drawBatteryBadge(ctx, physics);
 

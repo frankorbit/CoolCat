@@ -329,6 +329,10 @@ private:
 
 /// 满屏漫游的纯逻辑：什么时候出门、走到哪、跳到哪、什么时候回家。坐标都是屏幕坐标（y 向上），位置是脚底中点。
 struct RoamDirector {
+    bool allowsTricks=false;
+    float artMagnification=1;
+    int nextTrick=0;
+    static constexpr float trickDurations[5]={1.72f,2.05f,1.78f,1.85f,3.86f};
     struct Jump {
         Pt from;
         Pt to;
@@ -656,6 +660,8 @@ struct RoamDirector {
         Kick kickState;
         /// sit(remaining:)
         float remaining = 0;
+        // An interruptible, planted pause. Existing return, grab and travel rules still apply.
+        int trick=-1;
         /// fall(vy:)
         float vy = 0;
 
@@ -755,7 +761,7 @@ struct RoamDirector {
                 case Kind::kick: return a.kickState == b.kickState;
                 case Kind::away: return true;
                 case Kind::land: return a.t == b.t && a.duration == b.duration && a.skidding == b.skidding;
-                case Kind::sit: return a.remaining == b.remaining;
+                case Kind::sit: return a.remaining == b.remaining && a.trick==b.trick;
                 case Kind::fall: return a.vy == b.vy;
                 case Kind::carried: return true;
             }
@@ -853,7 +859,7 @@ public:
                 }
                 return RoamPose::stand;
             case Activity::Kind::land: return RoamPose::land;
-            case Activity::Kind::sit: return RoamPose::sit;
+            case Activity::Kind::sit: return a.trick<0?RoamPose::sit:RoamPose::stand;
             case Activity::Kind::peek: return a.peekState.t < a.peekState.start() ? RoamPose::crouch : RoamPose::peek;
             case Activity::Kind::nap: return RoamPose::curl;
             case Activity::Kind::climb: return RoamPose::climb;
@@ -1567,7 +1573,8 @@ private:
                         greetingSit = false;
                         activity = std::nullopt;
                     } else {
-                        activity = Activity::sit(remaining - dt);
+                        activity->remaining=remaining-dt;
+                        if(!allowsTricks) activity->trick=-1;
                     }
                     break;
                 }
@@ -2943,6 +2950,13 @@ private:
         }
         // 刚跳下座位：多半先走远一段再说，不然总在键盘边上打转
         const bool free = forcedHops == 0 && !forcedNap;
+        if(allowsTricks && free && stepsThisTrip==2 && here.contains(pos.x,97*k*artMagnification)
+            && world.screenTop-pos.y>185*k*artMagnification) {
+            activity=Activity::sit(trickDurations[nextTrick]);
+            activity->trick=nextTrick;
+            nextTrick=(nextTrick+1)%5;
+            return;
+        }
         if (free && stepsThisTrip == 1 && id == world.floor.id && random() < 0.7) {
             // Swift 里参数从左到右求值：先挑目的地，再掷要不要狂奔
             const float toX = exploreTarget(here, k);

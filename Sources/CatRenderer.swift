@@ -181,6 +181,9 @@ enum CatRenderer {
         let breath = sin(physics.time * 2.1) * 1.6
         let siameseLift: CGFloat = (CatSettings.shared.coatTheme == .siamese) ? -3.0 : 0.0
         let active = PetLibrary.shared.active
+        if active?.id == SiamesePet.id {
+            return SiamesePet.hitTest(p, physics: physics)
+        }
         let vector = active?.id == XiaoheiVector.petID
         let headCenter = vector
             ? XiaoheiDeskMotion(physics).headCenter
@@ -229,13 +232,22 @@ enum CatRenderer {
         }
 
         // 1. Mini White Mouse (left of keyboard)
-        ctx.saveGState()
-        drawMouse(in: ctx, physics: physics, theme: settings.keyboardTheme)
-        ctx.restoreGState()
+        let newSiamese = pet?.id == SiamesePet.id
+        if newSiamese {
+            if physics.catAway {
+                SiameseIdle.draw(in: ctx, bounds: SiamesePet.desk, time: physics.time, deskOnly: true,
+                                 keyboard: settings.keyboardTheme, showLegends: settings.showKeyLegends,
+                                 keyGlow: physics.keyGlow)
+            }
+        } else {
+            ctx.saveGState()
+            drawMouse(in: ctx, physics: physics, theme: settings.keyboardTheme)
+            ctx.restoreGState()
+        }
 
         // 2. Mini Angled 65% Mechanical Keyboard + Dynamic Keycap Glow
         let human = pet?.seatedForm == .xiaoheiHuman && XiaoheiSprites.available
-        if physics.catAway || !(human || pet?.id == XiaoheiVector.petID) {
+        if !newSiamese && (physics.catAway || !(human || pet?.id == XiaoheiVector.petID)) {
             ctx.saveGState()
             drawKeyboard(in: ctx, physics: physics, theme: settings.keyboardTheme, eyeTheme: settings.eyeTheme, showLegends: settings.showKeyLegends)
             ctx.restoreGState()
@@ -267,13 +279,15 @@ enum CatRenderer {
         // 4. 3D-Projected Ears (behind crown silhouette so Siamese seal-point ears emerge cleanly from cream skull!)
         let siameseLift: CGFloat = (coat == .siamese) ? -3.0 : 0.0
         let portrait = pet?.id == XiaoheiVector.petID ? XiaoheiDeskMotion(physics) : nil
-        let headCenter = portrait?.headCenter ?? CGPoint(
+        let headCenter = newSiamese ? SiamesePet.head(in: physics) : portrait?.headCenter ?? CGPoint(
             x: seatX + physics.bodyTilt.value * 36 + physics.headYaw.value * 7.5,
             y: 126 + siameseLift + physics.headOffsetY.value + physics.headPitch.value * 4.8 + breath * 1.1
                 - (1 - headSize) * 40
         )
         let headphones = max(0, physics.headphonesOn.value)
-        if let portrait {
+        if newSiamese {
+            physics.siamese.draw(in: ctx, physics: physics)
+        } else if let portrait {
             if headphones > 0.01 {
                 drawHeadphones(in: ctx, center: headCenter, physics: physics, coat: coat, eyeTheme: settings.eyeTheme, layer: .back)
             }
@@ -329,41 +343,48 @@ enum CatRenderer {
             drawHeadFeatures(in: ctx, center: headCenter, physics: physics, eyeTheme: settings.eyeTheme, coat: coat)
         } // seated cat / human
 
-        // 7b. 头梁 + 近侧耳机罩盖在头上
-        if headphones > 0.01 {
-            drawHeadphones(in: ctx, center: headCenter, physics: physics, coat: coat, eyeTheme: settings.eyeTheme, layer: .front)
-        }
+        if !newSiamese {
+            // 7b. 头梁 + 近侧耳机罩盖在头上
+            if headphones > 0.01 {
+                drawHeadphones(in: ctx, center: headCenter, physics: physics, coat: coat, eyeTheme: settings.eyeTheme, layer: .front)
+            }
 
-        // 7b2. 亲密度装扮：墨镜 / 蝴蝶结
-        let shadesCenter = portrait.map {
-            CGPoint(x: headCenter.x - sin($0.roll)*17, y: headCenter.y + 19 + $0.pitch*2)
-        } ?? headCenter
-        drawShades(in: ctx, center: shadesCenter, physics: physics)
-        let bowCenter = portrait != nil ? CGPoint(x: headCenter.x-18, y: headCenter.y-9)
-            : headCenter
-        drawBow(in: ctx, center: bowCenter, physics: physics)
+            // 7b2. 亲密度装扮：墨镜 / 蝴蝶结
+            let shadesCenter = portrait.map {
+                CGPoint(x: headCenter.x - sin($0.roll)*17, y: headCenter.y + 19 + $0.pitch*2)
+            } ?? headCenter
+            drawShades(in: ctx, center: shadesCenter, physics: physics)
+            let bowCenter = portrait != nil ? CGPoint(x: headCenter.x-18, y: headCenter.y-9)
+                : headCenter
+            drawBow(in: ctx, center: bowCenter, physics: physics)
 
-        // 7c. 头上的小配件：KPM 皇冠、狂删冒汗
-        let crownCenter = portrait == nil ? headCenter : CGPoint(x: headCenter.x, y: headCenter.y - 21)
-        if physics.crownPop.value > 0.02 || physics.sweatTimer > 0 {
-            drawHeadAccessories(in: ctx, center: crownCenter, physics: physics)
-        }
-        // 7d. 深夜睡帽（皇冠戴着时让位）
-        if physics.crownPop.value < 0.3 {
-            drawNightCap(in: ctx, center: crownCenter, physics: physics)
+            // 7c. 头上的小配件：KPM 皇冠、狂删冒汗
+            let crownCenter = portrait == nil ? headCenter : CGPoint(x: headCenter.x, y: headCenter.y - 21)
+            if physics.crownPop.value > 0.02 || physics.sweatTimer > 0 {
+                drawHeadAccessories(in: ctx, center: crownCenter, physics: physics)
+            }
+            // 7d. 深夜睡帽（皇冠戴着时让位）
+            if physics.crownPop.value < 0.3 {
+                drawNightCap(in: ctx, center: crownCenter, physics: physics)
+            }
+
+        } else if physics.sweatTimer > 0 {
+            drawHeadAccessories(in: ctx, center: headCenter, physics: physics, showCrown: false)
         }
 
         // 7e. 小猫送的礼物（在桌面上，被前爪推出来）
         drawGift(in: ctx, physics: physics)
 
         // 8. Front Arms / Paws (over torso & keyboard/mouse with crisp separation outlines / Siamese chocolate socks!)
-        if portrait == nil && !human {
+        if portrait == nil && !human && !newSiamese {
             drawFrontPaws(in: ctx, seatX: seatX, seatY: seatY, breath: breath, physics: physics, coat: coat)
         }
 
         // 8a. 爪子捧着的咖啡 / 奶瓶 / 水杯，电量小图标
-        drawHeldProp(in: ctx, physics: physics)
-        drawFishTreat(in: ctx, physics: physics)
+        if !newSiamese {
+            drawHeldProp(in: ctx, physics: physics)
+            drawFishTreat(in: ctx, physics: physics)
+        }
         drawSwatStreak(in: ctx, physics: physics)
         drawBatteryBadge(in: ctx, physics: physics)
 
@@ -423,7 +444,7 @@ enum CatRenderer {
         if let age = physics.saveStampAge {
             drawSaveStamp(in: ctx, age: age)
         }
-        if physics.peaceTimer > 0 {
+        if physics.peaceTimer > 0 && !newSiamese {
             drawPeaceSign(in: ctx, physics: physics)
         }
         if physics.cameraFlash > 0.01 {
@@ -665,7 +686,7 @@ enum CatRenderer {
 
             if showLegends {
                 let isSpace = cap.key == .space
-                let legend = isSpace ? "space" : keycapLegend(cap.key)
+                let legend = cap.legend
                 if !legend.isEmpty {
                     var cx = (kTL.x + kTR.x + kBR.x + kBL.x) * 0.25
                     var cy = (kTL.y + kTR.y + kBR.y + kBL.y) * 0.25
@@ -2197,7 +2218,7 @@ enum CatRenderer {
         let pitchRad = pitch * 0.36
         let pal = headphonePalette(coat, eyeTheme: eyeTheme)
         let vectorHead = pet?.id == XiaoheiVector.petID
-        let k = headSize * (vectorHead ? 1.45 : 1)
+        let k = headSize * (vectorHead ? 1.45 : (pet?.id == SiamesePet.id ? 1.25 : 1))
         let wedge = pet?.shape.headShape == .wedge
         let headScale: CGFloat = wedge ? 1 : CGFloat(pet?.shape.headWidth ?? 1)
         let cheekShift = yaw * 3.0
@@ -2466,7 +2487,7 @@ enum CatRenderer {
     // MARK: - Key Habit Accessories
 
     /// 皇冠和汗滴都画在头部局部坐标里，跟随 2.5D 转头/歪头
-    private static func drawHeadAccessories(in ctx: CGContext, center: CGPoint, physics: CatPhysics) {
+    private static func drawHeadAccessories(in ctx: CGContext, center: CGPoint, physics: CatPhysics, showCrown: Bool = true) {
         ctx.saveGState()
         ctx.translateBy(x: center.x, y: center.y)
         ctx.rotate(by: physics.headTilt.value)
@@ -2474,7 +2495,7 @@ enum CatRenderer {
         let pitchRad = physics.headPitch.value * 0.36
 
         // 皇冠：戴上时从上方弹下来，略微歪戴
-        let pop = physics.crownPop.value
+        let pop = showCrown ? physics.crownPop.value : 0
         if pop > 0.02 {
             let base = projectHead3D(x: 0, y: -31, z: 4, yawRad: yawRad, pitchRad: pitchRad).pt
             ctx.saveGState()
@@ -2848,22 +2869,6 @@ enum CatRenderer {
     }
 
     // MARK: - Geometry & Color Helpers
-
-    private static func keycapLegend(_ key: PhysicalKey) -> String {
-        switch key {
-        case .escape: return "ESC"
-        case .tab: return "⇥"
-        case .capsLock: return "⇪"
-        case .leftShift, .rightShift: return "⇧"
-        case .leftControl, .rightControl: return "⌃"
-        case .leftOption, .rightOption: return "⌥"
-        case .leftCommand, .rightCommand: return "⌘"
-        case .backspace: return "⌫"
-        case .enter: return "↵"
-        case .space: return ""
-        default: return key.badgeLabel
-        }
-    }
 
     private static func offsetY(_ pt: CGPoint, _ dy: CGFloat) -> CGPoint {
         CGPoint(x: pt.x, y: pt.y + dy)

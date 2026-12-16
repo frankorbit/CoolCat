@@ -141,6 +141,7 @@ struct FakeNetwork {
         bool ringAware = false;
         std::optional<int> power = std::nullopt;
         int64_t cloudUserID = 0;
+        std::optional<int> stamina = std::nullopt;
         bool acceptsChallenges() const { return arenaAware; }
         bool canKnock() const { return door == VisitDoorMode::closed && version >= VisitService::knockSince; }
         bool canVisit() const { return door == VisitDoorMode::open || canKnock(); }

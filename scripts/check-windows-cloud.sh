@@ -12,7 +12,7 @@ cleanup(){
 trap cleanup EXIT
 clang++ -std=c++17 -O1 -pthread -I "$ROOT/windows/src/core" "$ROOT/tests/cloud-visits/windows.cpp" -lcurl -o "$TEMP/cpp"
 swiftc -swift-version 5 -module-cache-path "$TEMP/cache" \
- "$ROOT/Sources/CatRoam.swift" "$ROOT/Sources/VisitProtocol.swift" "$ROOT/Sources/CombatPower.swift" "$ROOT/Sources/VisitNetwork.swift" "$ROOT/Sources/CloudVisitClient.swift" \
+ "$ROOT/Sources/CatRoam.swift" "$ROOT/Sources/VisitProtocol.swift" "$ROOT/Sources/BattleReport.swift" "$ROOT/Sources/ArenaScript.swift" "$ROOT/Sources/FightBrawlFX.swift" "$ROOT/Sources/CombatPower.swift" "$ROOT/Sources/VisitNetwork.swift" "$ROOT/Sources/CloudVisitClient.swift" \
  "$ROOT/tests/cloud-visits/windows-peer.swift" -o "$TEMP/swift" \
  -framework CoreGraphics -framework Foundation -framework Security -framework Network -framework Combine
 "${COOLCAT_TEST_PYTHON:-python3}" "$ROOT/tests/cloud-visits/server.py" "$TEMP/url" > "$TEMP/server.log" 2>&1 &
@@ -27,7 +27,12 @@ URL="$(cat "$TEMP/url")"
 "$TEMP/cpp" "$URL" accounts
 "$TEMP/cpp" "$URL" interop > "$TEMP/cpp.log" 2>&1 &
 CPP_PID=$!
-if ! "$TEMP/swift" "$URL"; then cat "$TEMP/cpp.log"; exit 1; fi
+if ! "$TEMP/swift" "$URL" > "$TEMP/swift.log"; then cat "$TEMP/swift.log" "$TEMP/cpp.log"; exit 1; fi
 if ! wait "$CPP_PID"; then cat "$TEMP/cpp.log"; exit 1; fi
 CPP_PID=""
 cat "$TEMP/cpp.log"
+cat "$TEMP/swift.log"
+grep '^official ' "$TEMP/cpp.log" > "$TEMP/cpp.timeline"
+grep '^official ' "$TEMP/swift.log" > "$TEMP/swift.timeline"
+diff -u "$TEMP/cpp.timeline" "$TEMP/swift.timeline"
+echo 'PASS: matching PHP battle id, contact times, HP and playback duration'

@@ -109,6 +109,17 @@ inline void CatRenderer::drawWalker(Canvas& ctx, const WalkerPose& pose) {
     const WalkerLook look = walkerLook();
     const CatCoatTheme coat = look.coat;
     refreshWalkerPet(coat);
+    auto identity=visitorLook && visitorLook->petID ? *visitorLook->petID : (pet?pet->id:std::string());
+    if(!identity.empty() && animation::walker(ctx,pose,identity,look.accessory,visitorLook.has_value())) {
+        if(pose.pose==RoamPose::sign) drawSignBoard(ctx,pose);
+        if(pose.pose==RoamPose::curl && pose.focusLeft)
+            drawFocusTomato(ctx,pose.facing<0?walkerCanvas.width-focusTomatoX:focusTomatoX,walkerFeet.y,*pose.focusLeft,pose.curl);
+        if(pose.trinket && pose.pose!=RoamPose::peek && pose.pose!=RoamPose::climb) {
+            ctx.saveGState(); ctx.translateBy(walkerFeet.x+(pose.facing<0?-46:46),walkerFeet.y-51);
+            drawTrinket(ctx,*pose.trinket); ctx.restoreGState();
+        }
+        return;
+    }
     const WalkerPalette pal = walkerPalette(coat, look.eye);
     if (pose.pose == RoamPose::climb) {
         // 爬窗框：把走路的侧身小猫转 90 度，头朝上、爪子贴着窗框（facing > 0 = 窗框在右边）

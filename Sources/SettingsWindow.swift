@@ -605,6 +605,16 @@ private struct AppearancePane: View {
     @ObservedObject var store: SettingsStore
     @ObservedObject var preview: CatPreviewModel
 
+    private func adjustment(_ title: String, _ key: ReferenceWritableKeyPath<CatSettings,Int>,
+                            _ range: ClosedRange<Double>, _ step: Double, _ unit: String) -> some View {
+        let value = store.binding(key)
+        return SettingsRow(title: title) {
+            Slider(value: Binding(get: { Double(value.wrappedValue) }, set: { value.wrappedValue = Int($0.rounded()) }),
+                   in: range, step: step).frame(width: 190)
+            Text("\(value.wrappedValue)"+unit).font(.system(size: 12, design: .monospaced)).frame(width: 70, alignment: .trailing)
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             CatPreviewCard(preview: preview)
@@ -674,6 +684,46 @@ private struct AppearancePane: View {
                 RowDivider()
                 ToggleRow(title: "显示键帽字符", isOn: store.binding(\.showKeyLegends))
             }
+            SettingsCard(title: "键盘旁的快捷键", footer: "点图标展开，再点一次、点空白处或按 Esc 收起。") {
+                SettingsRow(title: "菜单风格") {
+                    Picker("", selection: store.binding(\.shortcutTheme)) {
+                        Text("像素街机").tag(0)
+                        Text("美式漫画贴纸").tag(1)
+                        Text("奶油风").tag(2)
+                    }.labelsHidden().pickerStyle(SegmentedPickerStyle()).frame(width: 310)
+                }
+                RowDivider()
+                SettingsRow(title: "靠近键盘哪一侧") {
+                    Picker("", selection: store.binding(\.shortcutSide)) {
+                        Text("自动").tag(0)
+                        Text("左侧").tag(1)
+                        Text("右侧").tag(2)
+                    }.labelsHidden().pickerStyle(SegmentedPickerStyle()).frame(width: 240)
+                }
+                RowDivider()
+                adjustment("图标与面板大小", \.shortcutSize, 75...150, 5, "%")
+                RowDivider()
+                adjustment("水平间距", \.shortcutGap, -24...180, 4, " pt")
+                RowDivider()
+                adjustment("上下位置", \.shortcutLift, -160...240, 5, " pt")
+                RowDivider()
+                ActionRow(title: "快捷键布局", subtitle: "数值越大，离键盘越远或位置越高", button: "恢复默认") {
+                    let s = CatSettings.shared
+                    s.shortcutSide = 0
+                    s.shortcutSize = 100
+                    s.shortcutGap = 0
+                    s.shortcutLift = 0
+                    store.objectWillChange.send()
+                }
+                RowDivider()
+                ToggleRow(title: "常用操作（也可右键小猫）", isOn: store.binding(\.showToolsShortcut))
+                RowDivider()
+                ToggleRow(title: "信箱", isOn: store.binding(\.showMailShortcut))
+                RowDivider()
+                ToggleRow(title: "擂台", isOn: store.binding(\.showArenaShortcut))
+                RowDivider()
+                ToggleRow(title: "串门", isOn: store.binding(\.showVisitShortcut))
+            }
         }
     }
 }
@@ -684,7 +734,15 @@ enum CoatOption: Hashable {
     case pet(String)
 
     static var all: [CoatOption] {
-        CatCoatTheme.allCases.map { .classic($0) } + PetLibrary.shared.all.map { .pet($0.id) }
+        var options = CatCoatTheme.allCases.map(CoatOption.classic)
+        for pet in PetLibrary.shared.all {
+            if pet.id == SiamesePet.id, let index = options.firstIndex(of: .classic(.siamese)) {
+                options.insert(.pet(pet.id), at: index + 1)
+            } else {
+                options.append(.pet(pet.id))
+            }
+        }
+        return options
     }
 
     static var current: CoatOption {
@@ -721,6 +779,11 @@ final class CoatThumbnails {
     func image(for option: CoatOption) -> CGImage? {
         if let cached = cache[option] { return cached }
         let settings = CatSettings.shared
+        // Generating gallery thumbnails must never persist a temporary selection.
+        let persist = settings.persistChanges
+        settings.persistChanges = false
+        defer { settings.persistChanges = persist }
+        let crop = option == .pet(SiamesePet.id) ? CGRect(x: 59, y: 0, width: 212, height: 224) : self.crop
         let saved = (settings.coatTheme, settings.eyeTheme, settings.customPetID, settings.accessory)
         defer { (settings.coatTheme, settings.eyeTheme, settings.customPetID, settings.accessory) = saved }
         settings.accessory = .none
@@ -873,8 +936,9 @@ private struct InteractionPane: View {
                     store.host.runDemo(.roam)
                 }
                 RowDivider()
-                if store.settings.customPetID == XiaoheiVector.petID {
-                    ActionRow(title: "小黑特技", subtitle: "跳下键盘，依次表演后空翻、挥爪、连跳、弓背和扑蝶。", button: "表演") {
+                if store.settings.supportsRoamTricks {
+                    let title = store.settings.customPetID == SiamesePet.id ? "暹罗特技" : "小黑特技"
+                    ActionRow(title: title, subtitle: "跳下键盘，依次表演后空翻、挥爪、连跳、弓背和扑蝶。", button: "表演") {
                         store.host.runDemo(.tricks)
                     }
                     RowDivider()
@@ -1023,7 +1087,7 @@ private struct BondPane: View {
                 .padding(12)
             }
             SettingsCard(title: "喂食", footer: "摸摸、逗猫、喂鱼、一起听歌、陪 Claude Code 干完活都会加亲密度；每种每天有上限，不理它也不会掉分。") {
-                SettingsRow(title: "🐟 喂一条小鱼干", subtitle: "今天 \(physics.feedLog.count) / \(FeedLog.dailyLimit) 条，吃饱了会摇头") {
+                SettingsRow(title: "🐟 喂一条小鱼干", subtitle: "今天 \(physics.mealsToday) / \(FeedLog.dailyLimit) 条，吃饱了会摇头") {
                     Button("喂") { store.host.feedPet(); store.refresh() }
                 }
             }
@@ -1628,7 +1692,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
-    func present() {
+    func present(pane: SettingsPane? = nil) {
+        if let pane {
+            window?.contentViewController = NSHostingController(rootView: SettingsRootView(store: store, preview: preview, initial: pane))
+        }
         // 菜单栏 App（LSUIElement）默认不在前台：先激活再显示
         NSApp.activate(ignoringOtherApps: true)
         store.refresh()

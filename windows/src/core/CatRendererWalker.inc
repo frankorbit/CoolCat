@@ -14,6 +14,9 @@ static constexpr float walkerArtScale = 1.25f;
 
 struct WalkerPose {
     RoamPose pose = RoamPose::stand;
+    float poseAge = 0;
+    int trick=-1;
+    float trickProgress=0;
     /// 步态相位（弧度）
     float phase = 0;
     /// 1 = 朝右，-1 = 朝左

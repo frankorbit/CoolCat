@@ -1,0 +1,590 @@
+import AppKit
+import ArcadeArt
+
+enum ArcadeKey: Int, CaseIterable {
+    case mail, arena, visit, tools
+    var title: String { ["小猫信箱", "小猫擂台", "小猫串门", "常用操作"][rawValue] }
+    var enabled: Bool {
+        let s = CatSettings.shared
+        switch self {
+        case .mail: return s.showMailShortcut
+        case .arena: return s.showArenaShortcut
+        case .visit: return s.showVisitShortcut
+        case .tools: return s.showToolsShortcut
+        }
+    }
+}
+
+struct ArcadeRow {
+    let name, detail, button: String
+    let icon, tone: Int32
+    let action: (() -> Void)?
+    init(_ name: String, _ detail: String, _ icon: Int32, _ button: String = "", _ tone: Int32 = 2,
+         action: (() -> Void)? = nil) {
+        self.name = name
+        self.detail = detail
+        self.icon = icon
+        self.button = button
+        self.tone = button.isEmpty ? 0 : tone
+        self.action = action
+    }
+}
+
+// AppKit supplies native text while the same integer-coordinate pixel art runs on both desktops.
+final class ArcadeView: NSView {
+    override var isFlipped: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    var tap: ((NSPoint) -> Void)?
+    var keys: [ArcadeKey] = []
+    var badges = [0,0,0,0]
+    var podium = false
+    var bulletin: BattleState.Bulletin?
+    var elapsed: Double = 0
+    var theme: Int32 = 0
+    var grid = false
+    var heading = ""
+    var commands: [NSMenuItem] = []
+    var selection: ArcadeKey?
+    var rows: [ArcadeRow] = []
+    var footer = ""
+    var page = 0
+    var pages = 1
+    var hover = -1 { didSet { if hover != oldValue { needsDisplay = true } } }
+
+    override func mouseDown(with event: NSEvent) {
+        tap?(convert(event.locationInWindow, from: nil))
+    }
+
+    func hit(_ p: NSPoint) -> Int {
+        guard bounds.contains(p) else { return -1 }
+        if !keys.isEmpty { return Int(p.y) % 44 < 40 ? Int(p.y)/44 : -1 }
+        if selection == .tools {
+            return Int(ccHitTool(grid ? 1 : 0,Int32(commands.count),Int32(p.x),Int32(p.y)))
+        }
+        let y = Int(p.y) - 48
+        guard p.x >= 10, p.x < 271, y >= 0, y % 58 < 54, y/58 < rows.count else { return -1 }
+        return y/58
+    }
+
+    private static func color(_ rgb: UInt32) -> NSColor {
+        NSColor(srgbRed: CGFloat(rgb >> 16)/255, green: CGFloat(rgb >> 8 & 255)/255,
+                blue: CGFloat(rgb & 255)/255, alpha: 1)
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        let ink = CCInk(context: nil, fill: { _,x,y,w,h,rgb in
+            ArcadeView.color(rgb).setFill()
+            NSRect(x: Int(x), y: Int(y), width: Int(w), height: Int(h)).fill()
+        })
+        let skin = CCSkin(ink: ink, round: { _,x,y,w,h,r,fill,edge,n in
+            let rect = NSRect(x:Int(x),y:Int(y),width:Int(w),height:Int(h))
+            let path = NSBezierPath(roundedRect:rect,xRadius:CGFloat(r),yRadius:CGFloat(r))
+            ArcadeView.color(fill).setFill()
+            path.fill()
+            if n>0 { ArcadeView.color(edge).setStroke(); path.lineWidth = CGFloat(n); path.stroke() }
+        }, poly: { _,pts,count,fill,edge,n in
+            guard let pts else { return }
+            let path = NSBezierPath()
+            path.move(to:NSPoint(x:Int(pts[0]),y:Int(pts[1])))
+            for i in 1..<Int(count) { path.line(to:NSPoint(x:Int(pts[i*2]),y:Int(pts[i*2+1]))) }
+            path.close()
+            path.lineJoinStyle = .round
+            ArcadeView.color(fill).setFill()
+            path.fill()
+            if n>0 { ArcadeView.color(edge).setStroke(); path.lineWidth = CGFloat(n); path.stroke() }
+        }, theme: theme)
+        let primary = ccText(skin), muted = ccSoft(skin)
+        func label(_ text: String, _ x: Int, _ y: Int, _ width: Int, _ size: CGFloat,
+                   _ color: UInt32 = 0x20134b, center: Bool = false) {
+            let style = NSMutableParagraphStyle()
+            style.lineBreakMode = .byTruncatingTail
+            style.alignment = center ? .center : .left
+            var attr: [NSAttributedString.Key:Any] = [
+                .font: NSFont.systemFont(ofSize: size, weight: size >= 15 ? .heavy : .semibold),
+                .foregroundColor: Self.color(color), .paragraphStyle: style
+            ]
+            let str = text.replacingOccurrences(of: "\n", with: " ") as NSString
+            var measured = str.size(withAttributes: attr)
+            if bulletin != nil && measured.width > CGFloat(width) {
+                let fit = max(11, floor(size * CGFloat(width) / measured.width))
+                attr[.font] = NSFont.systemFont(ofSize: fit, weight: .bold)
+                measured = str.size(withAttributes: attr)
+            }
+            if self.selection == .tools && !self.grid && width >= 220 && measured.width > CGFloat(width) {
+                style.lineBreakMode = .byWordWrapping
+                str.draw(with:NSRect(x:x,y:y-16,width:width,height:33),
+                         options:[.usesLineFragmentOrigin,.truncatesLastVisibleLine],attributes:attr)
+            } else {
+                let height = Int(ceil(measured.height))
+                str.draw(in:NSRect(x:x,y:y-height/2,width:width,height:height+1), withAttributes:attr)
+            }
+        }
+        if let news = bulletin {
+            NSColor.clear.setFill()
+            bounds.fill(using: .copy)
+            let scene = ccBroadcast(skin,elapsed,news.crowned ? 1 : 0,news.ko ? 1 : 0)
+            if scene.versus != 0 {
+                label(news.winner,Int(scene.left)-65,123,130,16,0xfff3ce,center:true)
+                label(news.loser,Int(scene.right)-65,123,130,16,0xc5faff,center:true)
+            }
+            if scene.result != 0 {
+                let headline = news.crowned ? "新王加冕" : (news.ko ? "击倒获胜" : "赛果揭晓")
+                label("八角笼  /  "+headline,Int(scene.caption)-82,30,164,15,0xffffff,center:true)
+                let x = Int(scene.score), y = 71 + Int(scene.rise)
+                label(news.winner,x-135,y,110,19,0xffdd6a,center:true)
+                label("战胜",x-24,y,48,14,0xc7b5e8,center:true)
+                label(news.loser,x+25,y,110,19,0xffffff,center:true)
+                label("八角笼之王  ·  "+news.champion,Int(scene.belt)-128,117,256,17,0x24112e,center:true)
+            }
+            return
+        }
+        for (i,k) in keys.enumerated() {
+            let n = badges[k.rawValue]
+            ccDrawKey(skin, Int32(i*44), Int32(k.rawValue), selection == k ? 1 : 0, hover == i ? 1 : 0, Int32(n))
+            if n > 0 { label(k == .mail ? String(n) : "!", 25, i*44+8, 17, 11, 0xffffff, center: true) }
+        }
+        guard keys.isEmpty, let selection else { return }
+        ccBackdrop(skin, Int32(bounds.height.rounded()), Int32(selection.rawValue))
+        let tools = selection == .tools
+        label(tools ? heading : podium ? "正式赛榜" : selection.title,52,22,theme == 1 ? 122 : 193,tools && !grid ? 16 : 21,theme == 0 ? 0xffffff : primary)
+        if selection == .arena {
+            ccArenaTab(skin)
+            label(podium ? "‹ 返回" : "排行榜",190,22,78,14,0x4f2409,center:true)
+        }
+        if tools {
+            for (i,cmd) in commands.enumerated() {
+                let x = 12 + (grid ? (i%2)*132 : 0), y = 48 + (grid ? i/2 : i)*44
+                let w = grid ? 126 : 258
+                let enabled = cmd.submenu != nil || (cmd.isEnabled && cmd.action != nil)
+                ccToolTile(skin,Int32(x),Int32(y),Int32(w),hover == i ? 1 : 0,cmd.state == .on ? 1 : 0,enabled ? 1 : 0)
+                var title = cmd.title.trimmingCharacters(in:.whitespaces)
+                if grid {
+                    ccToolIcon(skin,Int32(x+8),Int32(y+6),Int32(i))
+                    title = ["喂小鱼干",cmd.state == .on ? "取消专注" : "专注模式","番茄钟","串门","设置","重置位置","隐藏小猫","更多"][i]
+                } else if cmd.state == .on { title = "✓ " + title }
+                let arrow = cmd.submenu != nil
+                let inset = grid ? 37 : 10
+                label(title,x+inset,y+18,w-inset-(arrow ? 16 : 6),grid ? 15 : 13,enabled ? primary : muted)
+                if arrow { label("›",x+w-15,y+17,14,18,primary) }
+            }
+        }
+        for (i,row) in rows.enumerated() {
+            let y = 48 + 58*i
+            let crown = row.icon == 8
+            ccDrawRow(skin,Int32(i),crown ? 3 : row.icon,hover == i && row.action != nil ? 1 : 0,row.tone)
+            if crown { ccGoldCrown(skin,38,Int32(y+13),1) }
+            let width = row.tone == 0 ? 202 : 134
+            label(row.name, 60, y+16, width, 17,primary)
+            label(row.detail, 60, y+39, width, 13, muted)
+            label(row.button, 198, y+26, 66, podium ? 11 : 15, row.tone == 1 || theme != 0 ? 0xffffff : primary, center: true)
+        }
+        let y = Int(bounds.height)-20
+        label(footer, 16, y, pages > 1 ? 159 : 248, 12, muted)
+        if pages > 1 { label("◀    \(page+1)/\(pages)    ▶", 176, y, 94, 13, primary, center: true) }
+    }
+}
+
+final class ArcadeDock {
+    private let visits: VisitCompanion
+    private let ranked: RankedArena
+    private let settings: (SettingsPane) -> Void
+    private let enableVisits: () -> Void
+    private let rail = ArcadeView(), menu = ArcadeView()
+    private let banner = ArcadeView()
+    private let announcement = NSPanel(contentRect:.zero,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
+    private var reader: VisitBubbleWindow?
+    private var openedAt = 0.0
+    private var newsQueue = [BattleState.Bulletin]()
+    private var seen = Set<String>()
+    private var viewer: Int?
+    private var stamp: Double?
+    private var started = 0.0
+    private let strip = NSPanel(contentRect: .zero, styleMask: [.borderless,.nonactivatingPanel], backing: .buffered, defer: false)
+    private let popup = NSPanel(contentRect: .zero, styleMask: [.borderless,.nonactivatingPanel], backing: .buffered, defer: false)
+    private var nextRefresh = 0.0
+    private var buttons = 0
+    private var monitor: Any?
+    var makeMenu: (() -> NSMenu)?
+    private var stack: [(title: String, items: [NSMenuItem], page: Int)] = []
+    private var source: NSMenu?
+
+    private var arenaFromMenu = false
+    func openStandings() {
+        select(.arena)
+        menu.podium = true
+        arenaFromMenu = true
+        buttons = NSEvent.pressedMouseButtons
+    }
+
+    func openTools() {
+        guard let root = makeMenu?() else { return }
+        // The opening rightMouseDown is outside the dock. Don't count it as click-away.
+        buttons = NSEvent.pressedMouseButtons
+        select(.tools)
+        source = root
+        let entries = root.items.filter { !$0.isSeparatorItem && !$0.isHidden }
+        let more = NSMenuItem(title:"更多",action:nil,keyEquivalent:"")
+        let extra = NSMenu()
+        for item in entries where item.identifier?.rawValue.hasPrefix("shortcut.") != true {
+            root.removeItem(item)
+            extra.addItem(item)
+        }
+        more.submenu = extra
+        let tools = (0..<7).compactMap { i in entries.first { $0.identifier?.rawValue == "shortcut.\(i)" } }
+        stack = [("常用操作",tools+[more],0)]
+        refreshTools()
+    }
+
+    private func refreshTools() {
+        guard let level = stack.last else { return }
+        menu.grid = stack.count == 1
+        menu.heading = menu.grid ? level.title : "‹ 返回 · " + level.title
+        menu.pages = menu.grid ? 1 : max(1,(level.items.count+5)/6)
+        menu.page = level.page
+        menu.commands = Array(level.items.dropFirst(menu.page*6).prefix(menu.grid ? 8 : 6))
+        menu.footer = menu.grid ? (level.items.first?.title ?? "") : "‹ 返回上一级"
+        menu.needsDisplay = true
+    }
+    private func tapTools(_ p: NSPoint, _ index: Int) {
+        if stack.count>1 && (p.y<44 || (p.y>=menu.bounds.height-32 && p.x<176)) {
+            stack.removeLast()
+        } else if index>=0 {
+            let item = menu.commands[index]
+            if let sub = item.submenu {
+                stack.append((item.title,sub.items.filter { !$0.isSeparatorItem && !$0.isHidden },0))
+            } else if item.isEnabled, let action = item.action {
+                dismiss()
+                NSApp.sendAction(action,to:item.target,from:item)
+                return
+            }
+        } else if p.y>=menu.bounds.height-32 && p.x>=176 && menu.pages>1 {
+            stack[stack.count-1].page = (menu.page+menu.pages+(p.x<223 ? -1 : 1)) % menu.pages
+        }
+        refreshTools()
+    }
+
+    init(visits: VisitCompanion, ranked: RankedArena, settings: @escaping (SettingsPane) -> Void,
+         enableVisits: @escaping () -> Void) {
+        self.visits = visits
+        self.ranked = ranked
+        self.settings = settings
+        self.enableVisits = enableVisits
+        for (panel,view) in [(strip,rail),(popup,menu),(announcement,banner)] {
+            panel.isOpaque = false
+            panel.backgroundColor = .clear
+            panel.hasShadow = false
+            panel.hidesOnDeactivate = false
+            panel.contentView = view
+        }
+        announcement.ignoresMouseEvents = true
+        banner.theme = 1
+        rail.tap = { [weak self] p in
+            guard let self else { return }
+            let i = self.rail.hit(p)
+            guard self.rail.keys.indices.contains(i) else { return }
+            let key = self.rail.keys[i]
+            if key == .tools && self.rail.selection != key { self.openTools() }
+            else { self.select(self.rail.selection == key ? nil : key) }
+        }
+        menu.tap = { [weak self] p in
+            guard let self else { return }
+            if self.menu.selection == .arena, p.x >= 186, p.x <= 272, p.y < 43 {
+                self.menu.podium.toggle()
+                self.menu.page = 0
+                self.nextRefresh = 0
+                return
+            }
+            let i = self.menu.hit(p)
+            if self.menu.selection == .tools { self.tapTools(p,i); return }
+            if i >= 0, let action = self.menu.rows[i].action {
+                self.dismiss()
+                action()
+            } else if p.y >= self.menu.bounds.height-32, p.x >= 176, self.menu.pages > 1 {
+                self.menu.page = (self.menu.page + (p.x < 223 ? -1 : 1) + self.menu.pages) % self.menu.pages
+                self.nextRefresh = 0
+            }
+        }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown,.leftMouseDown,.rightMouseDown]) { [weak self] e in
+            if let self, self.rail.selection != nil {
+                if e.type == .keyDown {
+                    if e.keyCode == 53 { self.dismiss() }
+                } else if e.window !== self.strip && e.window !== self.popup { self.dismiss() }
+            }
+            return e
+        }
+    }
+    deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
+
+    private func select(_ key: ArcadeKey?) {
+        closeLetter()
+        menu.podium = false
+        arenaFromMenu = false
+        stack.removeAll()
+        source = nil
+        menu.commands = []
+        menu.rows = []
+        rail.selection = key
+        menu.selection = key
+        rail.needsDisplay = true
+        menu.page = 0
+        nextRefresh = 0
+        if key == nil {
+            popup.orderOut(nil)
+            menu.rows = []
+        }
+    }
+    func readLetter(_ letter: VisitMailbox.Letter) {
+        dismiss()
+        let window = VisitBubbleWindow()
+        let image = letter.imageData.flatMap { VisitLetterImage.image(from:$0) }
+        window.update(content:VisitBubbleContent(header:"来自「"+letter.from+"」",text:letter.text,
+                      showReplyButton:false,showDismissButton:true,style:.openedLetter,image:image))
+        window.setOpenProgress(0)
+        window.onDismiss = { [weak self] in self?.closeLetter() }
+        if let data = letter.imageData, let image {
+            window.onImageClick = { VisitImageViewer.shared.show(image,data:data,from:letter.from) }
+        }
+        openedAt = CACurrentMediaTime()
+        reader = window
+    }
+
+    private func closeLetter() {
+        reader?.orderOut(nil)
+        reader = nil
+    }
+
+    private func updateBroadcast(home: NSWindow, area: NSRect, now: Double) {
+        let cloud = CloudVisitClient.shared
+        if viewer != cloud.user?.id || !cloud.loggedIn {
+            viewer = cloud.user?.id
+            stamp = nil
+            seen.removeAll()
+            newsQueue.removeAll()
+            banner.bulletin = nil
+            if announcement.isVisible { announcement.orderOut(nil) }
+        }
+        guard cloud.loggedIn else { return }
+        if cloud.connected, let state = cloud.battle, stamp != state.now {
+            let items = state.bulletins ?? []
+            seen.formIntersection(items.map(\.key))
+            for item in items where seen.insert(item.key).inserted {
+                if stamp != nil || state.now-item.at < 8 { newsQueue.append(item) }
+            }
+            stamp = state.now
+        }
+        if banner.bulletin != nil && now-started >= Double(CCShowSeconds) {
+            banner.bulletin = nil
+            announcement.orderOut(nil)
+        }
+        if banner.bulletin == nil && !newsQueue.isEmpty {
+            banner.bulletin = newsQueue.removeFirst()
+            started = now
+        }
+        guard banner.bulletin != nil else { return }
+        let scale = min(1,area.width/500)
+        let rect = NSRect(x:(area.midX-250*scale).rounded(),y:area.maxY-156*scale-8,width:500*scale,height:156*scale)
+        if announcement.frame != rect {
+            announcement.setFrame(rect,display:false)
+            banner.setBoundsSize(NSSize(width:500,height:156))
+        }
+        if announcement.level != home.level { announcement.level = home.level }
+        if announcement.collectionBehavior != home.collectionBehavior { announcement.collectionBehavior = home.collectionBehavior }
+        banner.elapsed = now-started
+        banner.needsDisplay = true
+        announcement.alphaValue = ccBannerAlpha(banner.elapsed)
+        if !announcement.isVisible { announcement.orderFrontRegardless() }
+    }
+
+    func dismiss() {
+        closeLetter()
+        if rail.selection != nil { select(nil) }
+    }
+    func hide() {
+        if announcement.isVisible { announcement.orderOut(nil) }
+        dismiss()
+        if strip.isVisible { strip.orderOut(nil) }
+    }
+
+    func update(home: NSWindow, now: Double) {
+        let keys = ArcadeKey.allCases.filter(\.enabled)
+        guard home.isVisible, let area = home.screen?.visibleFrame else { hide(); return }
+        if let reader {
+            reader.setOpenProgress(min(1,max(0,(now-openedAt-VisitCompanion.bubbleClosedHold)/VisitCompanion.bubbleOpenDuration)))
+            reader.place(aboveHead:NSPoint(x:home.frame.midX,y:home.frame.maxY-home.frame.height*0.12),in:area,alpha:1)
+        }
+        updateBroadcast(home:home,area:area,now:now)
+        if keys.isEmpty && rail.selection != .tools && !arenaFromMenu {
+            if strip.isVisible { strip.orderOut(nil) }
+            if rail.selection != nil { select(nil) }
+            return
+        }
+        let pass = CatSettings.shared.fullClickThrough && !NSEvent.modifierFlags.contains(.option)
+        let mouse = NSEvent.mouseLocation
+        let down = NSEvent.pressedMouseButtons
+        if let active = rail.selection, pass || (active != .tools && !arenaFromMenu && !keys.contains(active)) ||
+            (down & ~buttons != 0 && !strip.frame.contains(mouse) && !popup.frame.contains(mouse)) { dismiss() }
+        buttons = down
+        let cloud = CloudVisitClient.shared
+        let invite = cloud.rankedUnavailableReason == nil && cloud.battle?.matches.contains {
+            $0.supported && $0.phase == "invite" && $0.fighters[1].uid == cloud.user?.id
+        } == true
+        let badges = [visits.mailbox.unread, invite ? 1 : 0, visits.knockRequest == nil ? 0 : 1,0]
+        if rail.keys != keys || rail.badges != badges {
+            rail.keys = keys
+            rail.badges = badges
+            rail.needsDisplay = true
+            nextRefresh = 0
+        }
+        let f = home.frame
+        let s = CatSettings.shared
+        let scale = min(CGFloat(s.shortcutSize)/100,area.width/340,area.height/344)
+        let inset = f.width*0.11
+        let pos = ccPlacement(f.minX+inset-area.minX,f.maxX-inset-area.minX,area.width,scale,
+                              Int32(s.shortcutSide),Int32(s.shortcutGap),keys.isEmpty ? 0 : 1)
+        let y = f.minY+f.height*0.09+CGFloat(s.shortcutLift)
+        func show(_ panel: NSPanel, _ view: ArcadeView, _ x: CGFloat, _ w: CGFloat, _ h: CGFloat) {
+            let frame = NSRect(x:max(area.minX,min(x+area.minX,area.maxX-w*scale)).rounded(),
+                               y:max(area.minY,min(y,area.maxY-h*scale)).rounded(),width:w*scale,height:h*scale)
+            if view.theme != s.shortcutTheme { view.theme = Int32(s.shortcutTheme); view.needsDisplay = true }
+            if panel.level != home.level { panel.level = home.level }
+            if panel.collectionBehavior != home.collectionBehavior { panel.collectionBehavior = home.collectionBehavior }
+            if panel.ignoresMouseEvents != pass { panel.ignoresMouseEvents = pass }
+            if panel.frame != frame { panel.setFrame(frame, display: false) }
+            let logical = NSSize(width:w,height:h)
+            if view.bounds.size != logical { view.setBoundsSize(logical); view.needsDisplay = true }
+            if !panel.isVisible { panel.orderFrontRegardless() }
+            view.hover = pass ? -1 : view.hit(view.convert(panel.convertPoint(fromScreen: mouse), from: nil))
+        }
+        if keys.isEmpty { if strip.isVisible { strip.orderOut(nil) } }
+        else { show(strip,rail,pos.rail,42,CGFloat(keys.count*44-4)) }
+        guard let key = rail.selection else { return }
+        if key == .tools {
+            show(popup,menu,pos.panel,284,CGFloat(ccToolsHeight(menu.grid ? 1 : 0,Int32(menu.commands.count))))
+            return
+        }
+        if now >= nextRefresh {
+            nextRefresh = now + 0.25
+            let rows = items(for: key)
+            menu.pages = max(1,(rows.count+2)/3)
+            menu.page = min(menu.page,menu.pages-1)
+            menu.rows = Array(rows.dropFirst(menu.page*3).prefix(3))
+            menu.needsDisplay = true
+        }
+        show(popup,menu,pos.panel,284,CGFloat(ccHeight(Int32(menu.rows.count))))
+    }
+
+    // The same contact keeps its avatar when notifications reorder the list.
+    private func avatar(_ identity: String) -> Int32 {
+        3 + identity.utf8.reduce(Int32(0)) { ($0 + Int32($1)) % 3 }
+    }
+
+    private func items(for key: ArcadeKey) -> [ArcadeRow] {
+        let s = CatSettings.shared
+        let cloud = CloudVisitClient.shared
+        var rows = [ArcadeRow]()
+        let social = { [settings] in settings(.social) }
+        switch key {
+        case .tools: return []
+        case .mail:
+            visits.mailbox.markRead()
+            menu.footer = "最近的带话与回信"
+            if visits.mailbox.letters.isEmpty {
+                return [ArcadeRow("还没有来信", "去好友家串门吧", 0, "串门") { [weak self] in
+                    if ArcadeKey.visit.enabled { self?.select(.visit) } else { self?.settings(.interaction) }
+                }]
+            }
+            for letter in visits.mailbox.letters {
+                rows.append(ArcadeRow(letter.from,letter.text,avatar(letter.from),"拆信") { [weak self] in
+                    self?.readLetter(letter)
+                })
+            }
+        case .visit:
+            menu.footer = "附近的小猫和小聚好友"
+            if let guest = visits.knockRequest?.guest {
+                for open in [true,false] {
+                    rows.append(ArcadeRow(guest.profile.displayName,"正在敲门",2,open ? "开门" : "谢绝",open ? 1 : 2) { [visits] in
+                        if visits.knockRequest?.guest.link === guest.link { visits.answerKnock(open: open) }
+                    })
+                }
+            }
+            if !s.visits {
+                rows.append(ArcadeRow("串门未开启","开启局域网串门",2,"开启",1,action: enableVisits))
+            } else if visits.isOut {
+                rows.append(ArcadeRow("小猫出门了","叫它回家吧",3,"召回") { [visits] in _ = visits.recall(byUser:true) })
+            } else if s.visitDoorMode.staysHome {
+                rows.append(ArcadeRow("不合群模式","暂时不能出门",2,"设置") { [settings] in settings(.interaction) })
+            } else {
+                for peer in visits.peers where peer.canVisit {
+                    let id = peer.id
+                    rows.append(ArcadeRow(peer.name,peer.canKnock ? "需先敲门" : "欢迎串门",avatar(id),
+                                          peer.canKnock ? "敲门" : "串门",1) { [visits] in
+                        guard let target = visits.peers.first(where: { $0.id == id && $0.canVisit }),
+                              visits.visit(target) else { visits.onNotice?("暂时不能出门"); return }
+                    })
+                }
+            }
+            if rows.isEmpty { rows.append(ArcadeRow("暂无可拜访的小猫","管理小聚好友",2,"好友",action: social)) }
+        case .arena:
+            menu.footer = "小聚正式赛"
+            guard cloud.rankedUnavailableReason == nil, let state = cloud.battle, let me = cloud.user?.id else {
+                let connecting = !cloud.connected || (cloud.user?.id ?? 0) <= 0
+                let title = !cloud.loggedIn ? "还没登录小聚" : connecting ? "小聚连接中" : "正式赛暂不可用"
+                let detail = !cloud.loggedIn ? "登录后参加正式赛" : connecting ? "正在自动重试" : "等待服务器数据"
+                return [ArcadeRow(title,detail,1,cloud.loggedIn ? "设置" : "登录",1,action: social)]
+            }
+            menu.footer = "战力 \(state.power)   体力 \(state.stamina)"
+            if menu.podium {
+                guard let board = state.leaders else { return [ArcadeRow("排行榜暂不可用","等待小聚服务更新",1)] }
+                let mine = state.myRank ?? 0
+                menu.footer = mine > 0 ? "我的排名  第 \(mine) 名" : "我还未上榜"
+                if board.isEmpty { return [ArcadeRow("冠军虚位以待","完成正式赛即可上榜",1)] }
+                for (index,player) in board.enumerated() {
+                    let title = index == 0 ? "八角笼之王" : "第 \(index+1) 名"
+                    let record = "\(player.wins) 胜  \(player.losses) 负"
+                    rows.append(ArcadeRow((player.mine ? "我 · " : "")+player.name,record,
+                                index == 0 ? 8 : avatar(player.name),title,index == 0 ? 1 : 2))
+                }
+                return rows
+            }
+            if state.myRank == 1 { menu.footer = "八角笼之王  ·  战力 \(state.power)" }
+            func command(_ op: String, _ id: String) -> () -> Void {
+                { [ranked] in ranked.performAction(["op":op,"id":id]) }
+            }
+            var busy = false
+            var occupied = Set<Int>()
+            for m in state.matches where m.supported && m.phase != "done" {
+                occupied.formUnion(m.fighters.map(\.uid))
+                let time = "\(max(0,Int(ceil(m.deadline-state.now)))) 秒"
+                if let mine = m.fighters.firstIndex(where: { $0.uid == me }) {
+                    busy = true
+                    let name = m.fighters[1-mine].card.displayName
+                    if m.phase == "invite" {
+                        if mine == 1 {
+                            rows.insert(ArcadeRow(name,"发来战书 · "+time,1,"应战",1,action: command("accept",m.id)),at:0)
+                        }
+                        rows.insert(ArcadeRow(name,mine == 1 ? "婉拒这次挑战" : "等待应战 · "+time,1,
+                                             mine == 1 ? "拒绝" : "撤回",action: command("decline",m.id)),at: mine)
+                    } else { rows.insert(ArcadeRow(name,"即将开赛 · "+time,1),at:0) }
+                } else if m.phase == "sealed" {
+                    rows.append(ArcadeRow(m.fighters.map { $0.card.displayName }.joined(separator:" vs "),
+                                         "即将开赛 · "+time,5,"围观",action:command("watch",m.id)))
+                }
+            }
+            if !busy && !s.visits {
+                rows.append(ArcadeRow("串门未开启","正式赛需开启串门",2,"开启",1,action: enableVisits))
+            } else if !busy && s.visitDoorMode.staysHome {
+                rows.append(ArcadeRow("不合群模式","换个模式参加比赛",2,"设置") { [settings] in settings(.interaction) })
+            } else if !busy {
+                // Friend.power is the local duel stat. Only the server snapshot supplies ranked power.
+                for f in cloud.friends where f.online && f.ranked == true && !occupied.contains(f.id) {
+                    rows.append(ArcadeRow(f.name,state.championPeer == f.id ? "八角笼之王" : "@"+f.username,
+                                         state.championPeer == f.id ? 8 : avatar(String(f.id)),"挑战",1) { [ranked] in
+                        ranked.performAction(["op":"challenge","peer":f.id])
+                    })
+                }
+            }
+            if rows.isEmpty { rows.append(ArcadeRow("暂无可挑战好友","邀请好友上线",3,"好友",action: social)) }
+            if let last = state.last { rows.append(ArcadeRow("最近一场","正式赛战报",6,"回放",action:command("read",last))) }
+        }
+        return rows
+    }
+}

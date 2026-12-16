@@ -329,6 +329,51 @@ public:
         showMouseBadges = value;
         Defaults::standard().setBool("CoolCat.ShowMouseBadges", showMouseBadges);
     }
+    int shortcutTheme = 0;
+    void setShortcutTheme(int value) {
+        shortcutTheme = std::clamp(value,0,2);
+        Defaults::standard().setNumber("CoolCat.ShortcutTheme",shortcutTheme);
+    }
+    int shortcutSide = 0;
+    void setShortcutSide(int value) {
+        shortcutSide = std::clamp(value,0,2);
+        Defaults::standard().setNumber("CoolCat.ShortcutSide",shortcutSide);
+    }
+    int shortcutSize = 100;
+    void setShortcutSize(int value) {
+        shortcutSize = std::clamp(value,75,150);
+        Defaults::standard().setNumber("CoolCat.ShortcutSize",shortcutSize);
+    }
+    int shortcutGap = 0;
+    void setShortcutGap(int value) {
+        shortcutGap = std::clamp(value,-24,180);
+        Defaults::standard().setNumber("CoolCat.ShortcutGap",shortcutGap);
+    }
+    int shortcutLift = 0;
+    void setShortcutLift(int value) {
+        shortcutLift = std::clamp(value,-160,240);
+        Defaults::standard().setNumber("CoolCat.ShortcutLift",shortcutLift);
+    }
+    bool showToolsShortcut = true;
+    void setShowToolsShortcut(bool on) {
+        showToolsShortcut = on;
+        Defaults::standard().setBool("CoolCat.ShowToolsShortcut", on);
+    }
+    bool showMailShortcut = true;
+    void setShowMailShortcut(bool on) {
+        showMailShortcut = on;
+        Defaults::standard().setBool("CoolCat.ShowMailShortcut", on);
+    }
+    bool showArenaShortcut = true;
+    void setShowArenaShortcut(bool on) {
+        showArenaShortcut = on;
+        Defaults::standard().setBool("CoolCat.ShowArenaShortcut", on);
+    }
+    bool showVisitShortcut = true;
+    void setShowVisitShortcut(bool on) {
+        showVisitShortcut = on;
+        Defaults::standard().setBool("CoolCat.ShowVisitShortcut", on);
+    }
     bool showKeyLegends = true;
     void setShowKeyLegends(bool value) {
         showKeyLegends = value;
@@ -608,6 +653,15 @@ private:
         DefaultsStore& d = Defaults::standard();
         showKeyBadges = d.boolean("CoolCat.ShowKeyBadges").value_or(true);
         showMouseBadges = d.boolean("CoolCat.ShowMouseBadges").value_or(true);
+        shortcutTheme = static_cast<int>(std::clamp(d.number("CoolCat.ShortcutTheme").value_or(0),0.0,2.0));
+        shortcutSide = static_cast<int>(std::clamp(d.number("CoolCat.ShortcutSide").value_or(0),0.0,2.0));
+        shortcutSize = static_cast<int>(std::clamp(d.number("CoolCat.ShortcutSize").value_or(100),75.0,150.0));
+        shortcutGap = static_cast<int>(std::clamp(d.number("CoolCat.ShortcutGap").value_or(0),-24.0,180.0));
+        shortcutLift = static_cast<int>(std::clamp(d.number("CoolCat.ShortcutLift").value_or(0),-160.0,240.0));
+        showToolsShortcut = d.boolean("CoolCat.ShowToolsShortcut").value_or(true);
+        showMailShortcut = d.boolean("CoolCat.ShowMailShortcut").value_or(true);
+        showArenaShortcut = d.boolean("CoolCat.ShowArenaShortcut").value_or(true);
+        showVisitShortcut = d.boolean("CoolCat.ShowVisitShortcut").value_or(true);
         showKeyLegends = d.boolean("CoolCat.ShowKeyLegends").value_or(true);
         footEasterEgg = d.boolean("CoolCat.FootEasterEgg").value_or(true);
         petInteraction = d.boolean("CoolCat.PetInteraction").value_or(true);
@@ -834,6 +888,7 @@ inline CatHitZone catHitTest(Pt p, const CatPhysics& physics, bool showPermissio
 
 class CatPhysics {
 public:
+    std::function<void(BondSource)> onBondEvent;
     CatPhysics() = default;
     CatPhysics(const CatPhysics&) = delete;
     CatPhysics& operator=(const CatPhysics&) = delete;
@@ -873,6 +928,7 @@ public:
 
     // Paw mode flags (for crisp outline & posture rendering)
     bool leftPawOnMouse = false;
+    float mouseReach = 0;
     bool leftPawTyping = false;
     bool rightPawTyping = false;
 
@@ -952,6 +1008,10 @@ public:
     float danceAmount = 0;
     std::optional<DanceMove> currentDanceMove;
     std::optional<IdleAction> currentIdleAction;
+    float idleProgress() const { return currentIdleAction ? idle.age / duration(*currentIdleAction) : 0; }
+    double lastDeskTap = -10, nuzzleStart = -10;
+    PhysicalKey deskKey = PhysicalKey::j;
+    bool wasNuzzling = false;
     /// 预览/调试：允许在没有真实空闲时长的情况下做空闲动作
     bool debugAllowIdle = false;
     /// 0..1 张嘴（唱歌 / 打哈欠 / 舔爪）
@@ -1040,6 +1100,8 @@ public:
     /// 预览/调试：直接指定光标在画布上的位置
     std::optional<Pt> debugCursorCanvas;
     bool debugPlayAvailable = false;
+    int mealsToday() const { return AccountCombat::shared().fedToday().value_or(feedLog.count); }
+    int64_t feedingAccount = -1;
     FeedLog feedLog{LifeCompanion::dayKey(now())};
     /// 非 nil = 正在吃小鱼干（已吃了几秒）
     std::optional<float> feedAge;
@@ -1321,6 +1383,11 @@ public:
         const double now = timestamp ? *timestamp : mediaTime();
         const PhysicalKey vk = visualKey(key);
         keyGlow[vk] = 1.0f;
+        if (time-lastDeskTap >= 0.095 || prefersLeftPaw(key)!=prefersLeftPaw(deskKey)) {
+            lastDeskTap=time;
+            deskKey=key;
+        }
+        nuzzleStart=-10;
 
         const Pt pt = KeyboardLayout::canvasPoint(vk);
         lastTypedPoint = pt;
@@ -1510,6 +1577,9 @@ private:
     /// 记一次互动；升级时撒花、提示、自动换上新解锁的装扮
     void addBond(BondSource source, int bonus = 0) {
         if (debugBond) return;
+        if (source == BondSource::feed && AccountCombat::shared().fedToday()) {
+            AccountCombat::shared().recordMeal();
+        } else if (onBondEvent) onBondEvent(source);
         const BondGain gain = bond.record(source, todayKey(), bonus);
         if (!gain.levelUp) return;
         const BondLevel& up = *gain.levelUp;
@@ -1616,7 +1686,13 @@ public:
         feedLog.roll(LifeCompanion::dayKey(now()));
         if (feedAge || feedRefuseAge) return;
         sleepiness = 0;
-        if (feedLog.isFull()) {
+        const auto& account = AccountCombat::shared();
+        if (account.active() && !account.ready()) {
+            toast = Toast{"等待同步小聚体力，请稍后再喂", Toast::Style::habit};
+            return;
+        }
+        feedingAccount = account.uid();
+        if (mealsToday() >= FeedLog::dailyLimit) {
             feedRefuseAge = 0.0f;
             toast = Toast{"吃不下啦，肚子圆滚滚～ 🐟×" + std::to_string(FeedLog::dailyLimit), Toast::Style::habit};
         } else {
@@ -1624,7 +1700,7 @@ public:
             fishBites = 0;
             // 吃一条回点体力
             MyStamina::shared().feed(now());
-            toast = Toast{"🐟 小鱼干来啦！⚡ 体力 " + std::to_string(MyStamina::shared().value()), Toast::Style::habit};
+            toast = Toast{AccountCombat::shared().active() ? "🐟 小鱼干来啦！" : "🐟 小鱼干来啦！⚡ 体力 " + std::to_string(MyStamina::shared().value()), Toast::Style::habit};
         }
     }
 
@@ -1661,9 +1737,11 @@ private:
             if (before < 3.5f && age >= 3.5f) spawnHeart();
             if (age >= CatPhysics::feedDuration) {
                 feedAge = std::nullopt;
-                feedLog.recordMeal();
-                toast = Toast{"嗝～ 今天第 " + std::to_string(feedLog.count) + " 条小鱼干", Toast::Style::habit};
-                addBond(BondSource::feed);
+                if (feedingAccount == AccountCombat::shared().uid()) {
+                    if (!AccountCombat::shared().fedToday()) feedLog.recordMeal();
+                    addBond(BondSource::feed);
+                    toast = Toast{"嗝～ 今天第 " + std::to_string(mealsToday()) + " 条小鱼干", Toast::Style::habit};
+                }
             } else {
                 feedAge = age;
             }
@@ -2205,6 +2283,7 @@ public:
         audioClock += clockDt;
         lastStepClock = scripted ? scripted->now : mediaTime();
         time += dt;
+        mouseReach=std::clamp(mouseReach+float(dt)*(leftPawOnMouse?3.f:-4.f),0.f,1.f);
 
         InputEngine& engine = InputEngine::shared();
         if (!scripted) {
@@ -2367,6 +2446,8 @@ public:
         const auto idleResult = idle.update(dt, idleAllowed, CatPhysics::seatAnchor.x + bodyShiftX.value,
                                             (debugNight ? *debugNight : isNightTime) && CatSettings::shared().lifeNight);
         currentIdleAction = idle.action;
+        if (!wasNuzzling && nuzzle > 0.05f) nuzzleStart=time;
+        wasNuzzling=nuzzle > 0.05f;
         if (idle.action) frameOverlay = idleResult.overlay;
         if (idleResult.started == IdleAction::slowBlink) spawnHeart();
         overlay = frameOverlay;
@@ -3089,6 +3170,11 @@ inline CatHitZone catHitTest(Pt p, const CatPhysics& physics, bool showPermissio
     }
     // 小猫不在座位上：没有可摸、可拖的地方
     if (physics.catAway) return CatHitZone::none;
+    if (CatSettings::shared().customPetID=="siamese-v2") {
+        if (std::hypot((p.x-152)/64,(p.y-123)/56)<=1) return CatHitZone::head;
+        if (std::hypot((p.x-177)/65,(p.y-194)/63)<=1 || Rect{35,238,256,48}.contains(p)) return CatHitZone::body;
+        return CatHitZone::none;
+    }
 
     const float cx = CatPhysics::seatAnchor.x + physics.bodyShiftX.value;
     const float breath = std::sin(physics.time * 2.1f) * 1.6f;

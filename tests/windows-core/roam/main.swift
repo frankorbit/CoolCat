@@ -23,6 +23,7 @@ func f(_ v: CGFloat) -> String { String(format: "%.2f", Double(v)) }
 func actName(_ a: RoamDirector.Activity?) -> String {
     guard let a else { return "nil" }
     switch a {
+    case .trick(let kind, let t): return "trick(\(kind),\(f(t)))"
     case .walk(let toX, let run): return "walk(\(f(toX)),\(run ? 1 : 0))"
     case .peek(let p): return "peek(\(f(p.t)),\(f(p.hold)))"
     case .nap(let n): return "nap(\(f(n.t)),\(f(n.hold)))"

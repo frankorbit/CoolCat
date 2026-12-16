@@ -416,6 +416,10 @@ struct RoamDirector {
     /// 1 = 朝右，-1 = 朝左
     private(set) var facing: CGFloat = 1
     private(set) var gaitPhase: CGFloat = 0
+    /// 本机侧身画面相对标准漫游画布的倍率。不改变世界速度、跳跃距离和客人坐标。
+    var artMagnification: CGFloat = 1
+    /// 同样的路程，大猫迈的步数更少，支撑爪才能停在地面上。
+    var artPhase: CGFloat { gaitPhase / artMagnification }
     private(set) var surfaceID: Int?
     private(set) var activity: Activity?
     /// 平滑水平速度（未缩放画布单位/秒）
@@ -527,8 +531,8 @@ struct RoamDirector {
             }
         }
         if pos.y < f.y - 0.5 { return (.bottom, f.y) }
-        if pos.x < f.minX + 140 * lastScale { return (.left, f.minX) }
-        if pos.x > f.maxX - 140 * lastScale { return (.right, f.maxX) }
+        if pos.x < f.minX + 140 * lastScale * artMagnification { return (.left, f.minX) }
+        if pos.x > f.maxX - 140 * lastScale * artMagnification { return (.right, f.maxX) }
         return nil
     }
 
@@ -2243,11 +2247,14 @@ struct RoamDirector {
         let k = world.scale
         // 旁边有够得着的窗口：一半的时候直接从座位跳上去（像从这张桌子跳到那张桌子）
         let seat = world.seat
+        // 起跳和普通漫步的落点给尾巴留出空间。串门出屏和探头仍能走到边界。
+        let clearance = screenClearance(on: world.floor, k: k)
         let landings = world.windowTops.compactMap { top -> (id: Int, at: CGPoint)? in
             guard top.width > 90 * k, top.y - seat.y <= Self.maxJumpUp * k * 0.8 else { return nil }
             let landX = min(max(seat.x, top.minX + 40 * k), top.maxX - 40 * k)
             // 落点在键盘窗口后面（被挡住）的不算；几乎原地不动的也不算
-            guard abs(landX - seat.x) <= Self.maxJumpDX * k * 0.7,
+            guard (clearance == 0 || world.floor.contains(x: landX, margin: clearance)),
+                  abs(landX - seat.x) <= Self.maxJumpDX * k * 0.7,
                   abs(landX - seat.x) > 50 * k || abs(top.y - seat.y) > 60 * k,
                   !world.homeRect.contains(CGPoint(x: landX, y: top.y + 20 * k)) else { return nil }
             return (top.id, CGPoint(x: landX, y: top.y))
@@ -2273,9 +2280,15 @@ struct RoamDirector {
         // 从座位跳到主窗口旁边的地上（左边地方够就往左，否则往右）
         let leftX = world.homeRect.minX - 40 * k
         let rightX = world.homeRect.maxX + 40 * k
-        let x = floor.contains(x: leftX, margin: 20 * k)
-            ? leftX
-            : (floor.contains(x: rightX, margin: 20 * k) ? rightX : world.seat.x)
+        let margin = max(20 * k, clearance)
+        let x: CGFloat
+        if floor.contains(x: leftX, margin: margin) {
+            x = leftX
+        } else if floor.contains(x: rightX, margin: margin) {
+            x = rightX
+        } else {
+            x = min(floor.maxX - clearance, max(floor.minX + clearance, world.seat.x))
+        }
         let to = CGPoint(x: x, y: floor.y)
         let jump = makeJump(from: world.seat, to: to, surface: floor.id, k: k)
         facing = jump.to.x >= jump.from.x ? 1 : -1
@@ -2305,7 +2318,7 @@ struct RoamDirector {
         }
         // Reserve a clear patch of floor for the explicit demo. Ordinary
         // wandering gets just one trick, in rotation, after the first leg.
-        let margin = 97 * k
+        let margin = 97 * k * artMagnification
         if showTricks && allowsTricks && id == world.floor.id {
             if here.width > 2 * margin && !here.contains(x:pos.x,margin:margin) {
                 let x = min(here.maxX-margin,max(here.minX+margin,pos.x))
@@ -2316,7 +2329,7 @@ struct RoamDirector {
             return
         }
         if allowsTricks && stepsThisTrip == 2 && !forcedNap && forcedHops == 0 &&
-            here.contains(x:pos.x,margin:margin) && world.screenTop-pos.y > 185*k {
+            here.contains(x:pos.x,margin:margin) && world.screenTop-pos.y > 185*k*artMagnification {
             activity = .trick(nextTrick, 0)
             nextTrick = Trick(rawValue:nextTrick.rawValue+1) ?? .backflip
             return
@@ -2392,10 +2405,19 @@ struct RoamDirector {
         activity = .walk(toX: exploreTarget(on: here, k: k), run: id == world.floor.id && random() < Self.zoomiesChance)
     }
 
+    private func screenClearance(on floor: RoamSurface, k: CGFloat) -> CGFloat {
+        artMagnification > 1 ? min(floor.width / 2, 90 * k * artMagnification) : 0
+    }
+
     /// 溜达的目的地：离当前位置至少桌面宽度的三成，空间大的那一侧更容易被选中（往没去过的地方走）
     private func exploreTarget(on here: RoamSurface, k: CGFloat) -> CGFloat {
         let margin = 30 * k
-        let lo = here.minX + margin, hi = here.maxX - margin
+        var lo = here.minX + margin, hi = here.maxX - margin
+        if artMagnification > 1, let floor = lastFloor {
+            let inset = screenClearance(on: floor, k: k)
+            lo = max(lo, floor.minX + inset)
+            hi = min(hi, floor.maxX - inset)
+        }
         guard hi > lo else { return pos.x }
         let minDist = (hi - lo) * 0.3
         let leftRoom = max(0, pos.x - minDist - lo)

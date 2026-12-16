@@ -8,6 +8,20 @@ extension SiameseActionFrame {
         return CGAffineTransform(translationX: offset, y: 470 - size * (470 - pivot) - height)
             .rotated(by: rotation).scaledBy(x: size, y: size).translatedBy(x: 0, y: -pivot)
     }
+    /// The desktop supplies its own window edge, sign, file and cursor.
+    func drawLive(in g: CGContext, response: SiameseResponse = .init()) {
+        g.saveGState()
+        defer { g.restoreGState() }
+        g.setLineCap(.round)
+        g.setLineJoin(.round)
+        let art = SiameseActionArt(g: g, f: self)
+        g.saveGState()
+        g.concatenate(transform)
+        art.cat(showSign: false, response: response)
+        g.restoreGState()
+        if action == .butterfly { art.butterfly() }
+    }
+
     func draw(in g: CGContext, bounds: CGRect) {
         let unit = min(bounds.width / Self.stage.width, bounds.height / Self.stage.height)
         g.saveGState()
@@ -175,10 +189,10 @@ private struct SiameseActionArt: SiameseInk {
         }
     }
 
-    func cat() {
+    func cat(showSign: Bool = true, response: SiameseResponse = .init()) {
         let p = f.pose
         let art = SiameseRunArt(
-            g: g, time: f.time, p: p, jump: .init(pitch: f.pitch, curl: f.tail2, shadow: 0), bodyRotation: f.rotation)
+            g: g, time: f.time, p: p, jump: .init(pitch: f.pitch, curl: f.tail2, shadow: 0), bodyRotation: f.rotation, response: response)
         tail()
         for (leg, fore) in [(p.farRear, false), (p.farFront, true)] {
             if f.action == .climb || (f.action == .wave && fore) {
@@ -218,10 +232,12 @@ private struct SiameseActionArt: SiameseInk {
         g.translateBy(x: 43 - s.x, y: 29 - s.y)
         art.ruff()
         g.restoreGState()
+        response.coat(g, hip: p.hip, feet: [p.front.toe, p.farFront.toe, p.rear.toe, p.farRear.toe], unit: 1,
+                      wrist: p.front.wrist, joint: p.front.joint)
         art.head()
         if f.curl > 0 { tail(wrapped: true) }
         if f.action == .wave { greetingPaw() } else if f.beans > 0.01 { pads() }
-        if f.action == .sign { sign() }
+        if showSign && f.action == .sign { sign() }
         if f.action == .snow || f.action == .pawSnow { snow() }
     }
 

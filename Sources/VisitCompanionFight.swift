@@ -338,7 +338,8 @@ extension VisitCompanion {
 
     /// 战斗力、体力变化写在提示末尾：「（⚔️ 23 → 24 · ⚡ 80 → 70）」
     static func powerChange(_ change: (before: Int, after: Int), stamina: (before: Int, after: Int)) -> String {
-        "（⚔️ \(change.before) → \(change.after) · ⚡ \(stamina.before) → \(stamina.after)）"
+        if AccountCombat.shared.active { return "（战力不变 · 体力由小聚结算）" }
+        return "（⚔️ \(change.before) → \(change.after) · ⚡ \(stamina.before) → \(stamina.after)）"
     }
 
     /// 打完架回家的提示

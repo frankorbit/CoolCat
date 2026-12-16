@@ -25,7 +25,7 @@ extension CatProfile {
     static var mine: CatProfile {
         let settings = CatSettings.shared
         let pet = PetLibrary.shared.active
-        return CatProfile(name: CatProfile.cleanName(settings.catName),
+        var card = CatProfile(name: CatProfile.cleanName(settings.catName),
                           breed: pet?.name ?? settings.coatTheme.breedName,
                           coat: settings.coatTheme.rawValue, eye: settings.eyeTheme.rawValue, petID: pet?.id,
                           accessory: settings.accessory.rawValue,
@@ -33,5 +33,10 @@ extension CatProfile {
                           injuries: injuriesOnCard,
                           power: MyCombatPower.shared.value,
                           stamina: MyStamina.shared.value)
+        if pet?.id == SiamesePet.id && settings.holidayDecor && HolidaySeason.on(Date()).christmas {
+            card.siameseSanta = true
+        }
+        if AccountCombat.shared.active { card.accountCombat = true }
+        return card
     }
 }

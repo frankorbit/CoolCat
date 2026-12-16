@@ -58,8 +58,8 @@ enum ArenaCatControl: Equatable {
 ///
 ///     发起方 → challenge（我的名片：战斗力、体力）
 ///     被挑战方 → 头顶冒气泡问主人应不应战（30 秒没点算没理）→ 应战就掷骰子、回 duel（种子、谁赢、输的伤）/ 不应战回 busy
-///     两边各自记上战斗力和体力的涨跌（开打前就记，中途退出也躲不掉），按同一个种子演同一场：
-///     笼子从天而降，自家猫跳进笼子，三个回合打完分胜负，笼子升走，猫自己走回座位
+///     开打前各自记录消耗（登录后只上报体力事件），按同一个种子演同一场：
+///     八角笼升起，自家猫跳进笼子，三个回合打完分胜负，笼子升走，猫自己走回座位
 ///     两边都认得围观（challenge 带 ring）：亮相后定格 10 秒准备时间，被挑战方同时请局域网里的同事围观押注
 ///     （VisitCompanionRingside），倒数完再揭晓结果
 extension VisitCompanion {
@@ -87,10 +87,10 @@ extension VisitCompanion {
         return nil
     }
 
-    /// 菜单里的胜率（对方体力不知道，按满的算）
+    /// 菜单里的胜率（旧版和纯局域网不知道对方体力时，按满的算）
     func challengeOdds(for peer: VisitNetwork.Peer) -> Double {
         CombatPower.winChance(mine: MyCombatPower.shared.value, theirs: peer.power ?? CombatPower.initial,
-                              myStamina: MyStamina.shared.value)
+                              myStamina: MyStamina.shared.value, theirStamina: peer.stamina ?? Stamina.maximum)
     }
 
     // MARK: Challenger
@@ -100,6 +100,7 @@ extension VisitCompanion {
         guard challengeBlocker(for: peer) == nil else { return }
         let link = network.connect(to: peer)
         let card = CatProfile.mine
+        ArenaLibrary.shared.prepare(card)
         arenaChallenge = ArenaChallenge(peerName: peer.name, link: link, since: CACurrentMediaTime(), card: card)
         link.onMessage = { [weak self] message in self?.handleChallengeReply(message) }
         link.onClose = { [weak self, weak link] in
@@ -114,7 +115,8 @@ extension VisitCompanion {
     private func handleChallengeReply(_ message: VisitMessage) {
         guard let current = arenaChallenge else { return }
         switch message {
-        case let .duel(profile, seed, challengerWins, injuries, prep):
+        case let .duel(profile, seed, challengerWins, injuries, prep, skills):
+            ArenaLibrary.shared.prepare(current.card, profile, resources: skills?.resources)
             dropChallengeLink()
             let theirBefore = CombatPower.of(profile)
             // 和对方掷骰子时用的是同一个胜率（两边名片上的战斗力、体力），涨跌才对得上
@@ -125,12 +127,13 @@ extension VisitCompanion {
             if !challengerWins {
                 MyInjuries.shared.state.add(Self.injuries(from: injuries), at: Date())
             }
-            let theirAfter = CombatPower.applying(.challenged, won: !challengerWins, chance: 1 - chance,
-                                                  to: theirBefore)
+            let theirAfter = profile.accountCombat == true ? theirBefore
+                : CombatPower.applying(.challenged, won: !challengerWins, chance: 1 - chance, to: theirBefore)
             startArena(ArenaMatch(script: ArenaScript(seed: seed, challengerWins: challengerWins, prep: prep ?? 0),
                                   mySide: .challenger,
-                                  myName: CatProfile.mine.displayName, opponent: profile, myPower: myPower,
-                                  theirPower: (theirBefore, theirAfter)), stamina: stamina,
+                                  myName: current.card.displayName, opponent: profile, myPower: myPower,
+                                  theirPower: (theirBefore, theirAfter), localCard: current.card,
+                                  playback: skills.map { ArenaPlayback(receiving: $0) }), stamina: stamina,
                        cooldownKey: current.peerName)
         case .busy(let raw):
             dropChallengeLink()
@@ -165,6 +168,7 @@ extension VisitCompanion {
         // 连接留在 incoming 里，等它真的关了再放手：回 duel / busy 要等发完才关
         pendingGuests[key] = nil
         let bubble = VisitBubbleWindow()
+        ArenaLibrary.shared.prepare(profile, CatProfile.mine)
         bubble.update(content: Self.challengeBubbleContent(for: profile))
         bubble.setOpenProgress(0)
         bubble.onReply = { [weak self] in self?.answerChallenge(accept: true) }
@@ -199,12 +203,10 @@ extension VisitCompanion {
         let theirs = CombatPower.of(profile), stamina = Stamina.of(profile)
         let chance = CombatPower.winChance(mine: MyCombatPower.shared.value, theirs: theirs,
                                            myStamina: MyStamina.shared.value, theirStamina: stamina)
-        let win = CombatPower.describe(delta: CombatPower.delta(.challenged, won: true, chance: chance))
-        let lose = CombatPower.describe(delta: CombatPower.delta(.challenged, won: false, chance: chance))
         return VisitBubbleContent(
             header: "🥊 「\(profile.displayName)」（⚔️ \(theirs) ⚡ \(stamina)）向你家猫下战书！",
             text: "八角笼里见：你家猫 ⚔️ \(MyCombatPower.shared.value) ⚡ \(MyStamina.shared.value)，"
-                + "胜率 \(Int((chance * 100).rounded()))%，赢 \(win) / 输 \(lose)。不想打就点叉",
+                + "胜率 \(Int((chance * 100).rounded()))%，\(CombatPower.duelTerms(chance: chance))。不想打就点叉",
             showReplyButton: true, showDismissButton: true, style: .openedLetter, replyTitle: "应战", isChallenge: true)
     }
 
@@ -234,20 +236,24 @@ extension VisitCompanion {
         let injuries = VisitFight.pickInjuries { Double.random(in: 0..<1) }
         // 发起方认得围观才开准备时间（旧版本收到 prep 也不认，会马上开打，两边就对不上了）
         let prep = invite.ring ? VisitService.ringPrep : 0
-        invite.link.send(.duel(profile: card, seed: seed, challengerWins: !iWin, injuries: injuries.map(\.rawValue),
-                               prep: prep > 0 ? prep : nil),
-                         thenClose: true)
         let myPower = MyCombatPower.shared.record(.challenged, won: iWin, chance: chance)
         let stamina = MyStamina.shared.spend(.challenged, won: iWin)
         if !iWin { MyInjuries.shared.state.add(injuries, at: Date()) }
-        let theirAfter = CombatPower.applying(.challenger, won: !iWin, chance: 1 - chance, to: theirBefore)
-        let ringside = prep > 0
-            ? inviteRingside(.ringside(challenger: invite.profile, challenged: card, chance: 1 - chance, prep: prep),
-                             excluding: invite.from, seed: seed, challengerWins: !iWin)
-            : nil
+        let theirAfter = invite.profile.accountCombat == true ? theirBefore
+            : CombatPower.applying(.challenger, won: !iWin, chance: 1 - chance, to: theirBefore)
         var match = ArenaMatch(script: ArenaScript(seed: seed, challengerWins: !iWin, prep: prep), mySide: .challenged,
                                myName: card.displayName, opponent: invite.profile, myPower: myPower,
-                               theirPower: (theirBefore, theirAfter))
+                               theirPower: (theirBefore, theirAfter), localCard: card)
+        let playback = ArenaPlayback(host: match)
+        match.playback = playback
+        invite.link.send(.duel(profile: card, seed: seed, challengerWins: !iWin, injuries: injuries.map(\.rawValue),
+                               prep: prep > 0 ? prep : nil, skills: playback.plan),
+                         thenClose: true)
+        let ringside = prep > 0
+            ? inviteRingside(.ringside(challenger: invite.profile, challenged: card, chance: 1 - chance, prep: prep,
+                                       resources: playback.plan.resources),
+                             excluding: invite.from, seed: seed, challengerWins: !iWin)
+            : nil
         if let count = ringside?.links.count { match.prepCaption = "请了 \(count) 位同事围观押注" }
         startArena(match, stamina: stamina, cooldownKey: invite.profile.displayName, ringside: ringside)
     }
@@ -294,9 +300,10 @@ extension VisitCompanion {
         guard let bout = arenaBout else { return .none }
         let time = now - bout.start
         let script = bout.match.script
+        if time < 0 { return .none }
         if time >= script.betsClose { revealRingside() }
-        guard time < script.totalDuration else {
-            let exit = bout.window.myFeetOnScreen(bout.match, time: script.totalDuration - 0.01)
+        guard time < script.playbackDuration else {
+            let exit = bout.window.myFeetOnScreen(bout.match, time: script.playbackDuration - 0.01)
             endArena()
             return .release(exit)
         }
@@ -315,7 +322,8 @@ extension VisitCompanion {
         bout.window.orderOut(nil)
         let match = bout.match
         let power = "⚔️ \(match.myPower.before) → \(match.myPower.after)"
-        let stamina = " · ⚡ \(bout.stamina.before) → \(bout.stamina.after)"
+        let stamina = match.script.report == nil && match.localCard?.accountCombat == true
+            ? " · 体力由小聚结算" : " · ⚡ \(bout.stamina.before) → \(bout.stamina.after)"
         onNotice?(match.iWon ? "🏆 八角笼里赢了「\(match.opponent.displayName)」！（\(power)\(stamina)）"
             : "🤕 八角笼里输给了「\(match.opponent.displayName)」（\(power)\(stamina)）")
     }

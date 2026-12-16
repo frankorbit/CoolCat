@@ -6,9 +6,12 @@ import Foundation
 struct SiamesePeekArt: SiameseInk {
     let g: CGContext
     let p: SiamesePeek
+    var leftLid: CGFloat = 0, rightLid: CGFloat = 0
+    var earDetail: ((CGContext, CGPath) -> Void)?
     private let cocoa = 0x572619
 
-    func draw() {
+    func draw(headDetail: ((CGContext) -> Void)? = nil, wristDetail: ((CGContext) -> Void)? = nil,
+              chestDetail: ((CGContext) -> Void)? = nil) {
         let span: CGFloat = p.edge == .bottom ? 335 : 286
         g.saveGState()
         g.clip(to: CGRect(x: -385, y: -650, width: 770, height: 650))
@@ -33,7 +36,9 @@ struct SiamesePeekArt: SiameseInk {
         g.translateBy(x: p.head.x, y: p.head.y)
         g.rotate(by: p.tilt)
         if p.edge != .bottom { g.scaleBy(x: 0.90, y: 0.90) }
+        chestDetail?(g)
         face()
+        headDetail?(g)
         g.restoreGState()
 
         g.saveGState()
@@ -45,11 +50,11 @@ struct SiamesePeekArt: SiameseInk {
         stroke(ledge, 0xd3ac7e, 1.2)
         stroke(path(-span + 7, 3).l(span - 7, 3), 0xfffef5, 3.3)
         g.restoreGState()
-        paw(-p.pawSpacing, p.pawA)
+        paw(-p.pawSpacing, p.pawA, detail: wristDetail)
         paw(p.pawSpacing, p.pawB)
     }
 
-    private func paw(_ x: CGFloat, _ lift: CGFloat) {
+    private func paw(_ x: CGFloat, _ lift: CGFloat, detail: ((CGContext) -> Void)? = nil) {
         guard lift > 0 else { return }
         g.saveGState()
         defer { g.restoreGState() }
@@ -75,6 +80,7 @@ struct SiamesePeekArt: SiameseInk {
             stroke(path(-59, -1).c(-61, -34, -33, -57, -1, -55).q(40, -55, 53, -21), 0xffcd7f, 7, 0.83)
         }
         stroke(pad, 0x542119, 2.1)
+        detail?(g)
     }
 
     private func ear(_ side: CGFloat) {
@@ -82,7 +88,8 @@ struct SiamesePeekArt: SiameseInk {
         defer { g.restoreGState() }
         g.scaleBy(x: side, y: 1)
         g.translateBy(x: 123, y: -89)
-        g.rotate(by: (side > 0 ? 0.105 : -0.043) + 0.08 * p.turn * side + (side > 0 ? 0.145 : -0.064) * p.twitch)
+        let swivel = (side > 0 ? 0.105 : -0.043) + 0.08 * p.turn * side + (side > 0 ? 0.145 : -0.064) * p.twitch
+        g.rotate(by: side > 0 && earDetail != nil ? 0.78 + 0.24 * swivel : swivel)
         let outer = path(-95, -27).c(-48, -82, 75, -174, 103, -165)
             .c(148, -150, 96, 52, 19, 82)
         shade(outer, [0x9f553a, 0x52271c, 0x81432c, 0x492019], 90, -171, 11, 56)
@@ -98,6 +105,7 @@ struct SiamesePeekArt: SiameseInk {
         fill(path(-18, -43).q(13, -69, 47, -66).q(16, -57, 3, -21), 0xffc98e)
         stroke(path(-68, -53).c(-9, -114, 82, -174, 103, -162).q(117, -155, 117, -125), 0xffd88e, 4.3)
         stroke(path(-37, -82).q(78, -179, 105, -166), 0xf38438, 1.8)
+        if side > 0 { earDetail?(g, outer) }
     }
 
     private func face() {
@@ -131,8 +139,8 @@ struct SiamesePeekArt: SiameseInk {
             let light = SiameseLight(g)
             light.round(0, -12, 184, 152, 0.61)
             light.shadow(0, 72, 205, 57, 0.17)
-            eye(-1, p.blink)
-            eye(1, max(p.blink, p.wink))
+            eye(-1, leftLid + (1 - leftLid) * p.blink)
+            eye(1, rightLid + (1 - rightLid) * max(p.blink, p.wink))
             let nose = path(-22, 46).c(-23, 35, 20, 35, 21, 45)
                 .q(18, 55, 10, 56).q(0, 68, -10, 56).q(-21, 55, -22, 46)
             shade(nose, [0xc77242, 0x8d4125, 0x582318], 0, 39, 1, 61)

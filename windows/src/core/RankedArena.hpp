@@ -1,0 +1,144 @@
+#pragma once
+#include "BattleReport.hpp"
+
+namespace coolcat {
+/// UI-thread coordinator. Only authenticated poll responses can initiate ranked playback.
+class RankedArena {
+    CloudVisitClient& cloud;
+    std::set<std::string> observed, watching, requested;
+    std::function<void(std::string)> notify;
+    std::function<void(ranked::Playback,double,bool)> play;
+
+    void read(const std::string& id, bool live) {
+        cloud.battleCommand(Json::object().set("op","read").set("id",id),[this,id,live](const Json& data) {
+            auto* ticket = data.find("match");
+            if (!ticket || cloudjson::text(*ticket,"id")!=id) {
+                requested.erase(id);
+                if (!live) notify(cloud.status);
+                return;
+            }
+            auto result = ranked::parse(*ticket,cloud.user.id);
+            if (!result) { notify("无法读取战报，请检查客户端版本"); return; }
+            const double elapsed = live ? ranked::number(data,"now")-result->playAt : 0;
+            if (elapsed < result->match.script.playbackDuration())
+                play(*result,elapsed,live && ranked::participant(*ticket,cloud.user.id)>=0);
+        });
+    }
+
+    void receive(const Json& state) {
+        using namespace cloudjson;
+        std::set<std::string> seen, ids;
+        for (const auto& m:array(state,"matches")) {
+            if (integer(m,"rulesVersion")!=2 || array(m,"fighters").size()!=2) continue;
+            const auto id=text(m,"id"), phase=text(m,"phase"), key=id+phase;
+            const int mine = ranked::participant(m,cloud.user.id);
+            ids.insert(id);
+            seen.insert(key);
+            if (!observed.count(key)) {
+                if (phase=="invite" && mine==1 && !shortcutVisible) notify("收到正式赛战书，打开串门 → 八角笼应战");
+                if (phase=="sealed") notify(mine<0 ? "好友正式赛即将开始，打开八角笼可围观押注" : "应战成功，封盘后自动开播");
+            }
+            if (phase=="done" && (mine>=0 || watching.count(id) || integer(m,"stake")>0) &&
+                requested.insert(id).second) read(id,true);
+        }
+        observed.swap(seen);
+        for (auto* list:{&requested,&watching}) {
+            for (auto it=list->begin(); it!=list->end();) {
+                if (!ids.count(*it)) it=list->erase(it);
+                else ++it;
+            }
+        }
+    }
+
+public:
+    RankedArena(CloudVisitClient& client,std::function<void(std::string)> notice,
+                std::function<void(ranked::Playback,double,bool)> start)
+        : cloud(client), notify(std::move(notice)), play(std::move(start)) {
+        cloud.onBattle = [this](const Json& state){ receive(state); };
+    }
+
+    bool shortcutVisible = false;
+
+    void performAction(const Json& body) {
+        const auto op=cloudjson::text(body,"op");
+        const auto id=cloudjson::text(body,"id");
+        if (op=="watch") { watching.insert(id); notify("已加入围观"); return; }
+        if (op=="read") { read(id,false); return; }
+        cloud.battleCommand(body,[this,op](const Json& data){
+            if (!data.isObject()) notify(cloud.status);
+            else if (op=="bet") notify("押注成功");
+            else if (op=="challenge") notify("已下战书，等待好友应战");
+        });
+    }
+
+    template<class Menu, class Builder>
+    void append(Menu parent, Builder& builder) {
+        using namespace cloudjson;
+        const auto root = builder.submenu(parent,"八角笼 · 正式赛");
+        const auto& state = cloud.battle;
+        auto info = [&](const std::string& s){ builder.add(root,s,false); };
+        if (!cloud.loggedIn) {
+            info("请到「设置 → 公网社交」登录小聚账号");
+            return;
+        }
+        if (!cloud.connected || cloud.user.id <= 0) {
+            info("暂未连上小聚，正在自动重试…");
+            return;
+        }
+        if (!state.isObject()) {
+            info("已连接小聚，服务器暂未返回正式赛数据");
+            return;
+        }
+        auto action = [&](Menu list,std::string title,Json body,bool checked=false) {
+            builder.add(list,title,true,[this,body]{ performAction(body); },checked);
+        };
+        auto value = [&](const char* key){ return std::to_string(integer(state,key)); };
+        info("战力 "+value("power")+" · 经验 "+value("xp")+"/"+value("need")+" · 体力 "+value("stamina"));
+        info(value("wins")+" 胜 "+value("losses")+" 负 · 正式鱼干罐 "+value("fish")+" 条");
+        info("攻 "+std::to_string(integer(state,"atk200")/200)+" · 防 "+std::to_string(integer(state,"def200")/200)+
+             " · 速度 "+value("speed")+" · 暴击 "+value("crit")+"% · 闪避 "+value("evade")+"%");
+        bool busy=false;
+        for (const auto& m:array(state,"matches")) {
+            const auto& cards = array(m,"fighters");
+            const auto phase=text(m,"phase"), id=text(m,"id");
+            if (integer(m,"rulesVersion")!=2 || cards.size()!=2 || phase=="done") continue;
+            const int mine = ranked::participant(m,cloud.user.id);
+            const auto left = std::max(0,static_cast<int>(std::ceil(ranked::number(m,"deadline")-ranked::number(state,"now"))));
+            const auto odds = integer(m,"odds");
+            info(text(cards[0],"name")+" vs "+text(cards[1],"name")+" · "+std::to_string(left)+" 秒 · "+
+                 std::to_string(odds/100)+"% / "+std::to_string((10000-odds)/100)+"%");
+            auto command = [&](const char* op){ return Json::object().set("op",op).set("id",id); };
+            if (mine>=0) {
+                busy=true;
+                info("预计经验 · 胜 +"+std::to_string(integer(cards[mine],"winXP"))+
+                    " / 负 +"+std::to_string(integer(cards[mine],"loseXP")));
+                if (phase=="invite") {
+                    if (mine==1) action(root,"应战",command("accept"));
+                    action(root,mine==0?"撤回战书":"拒绝",command("decline"));
+                }
+            } else if (phase=="sealed") {
+                builder.add(root,"围观",true,[this,id]{ watching.insert(id); notify("已加入围观"); },watching.count(id)>0);
+                if (integer(m,"stake")>0) info("已押 "+std::to_string(integer(m,"stake"))+" 条");
+                else if (integer(state,"fish")>0) for (int i=0;i<2;i++) {
+                    const auto sub=builder.submenu(root,"押 "+text(cards[i],"name"));
+                    for (int n=1;n<=5 && n<=integer(state,"fish");n++)
+                        action(sub,std::to_string(n)+" 条",command("bet").set("side",i).set("stake",n));
+                }
+            }
+        }
+        if (!busy) {
+            const char* titles[]={"均衡","迅捷","强攻","坚韧"};
+            for (int i=0;i<4;i++)
+                action(root,titles[i],Json::object().set("op","style").set("style",i),integer(state,"style")==i);
+            bool any=false;
+            for (const auto& f:cloud.friends) if (f.online && f.ranked) {
+                action(root,"挑战 "+f.name+" · @"+f.username,Json::object().set("op","challenge").set("peer",f.id));
+                any=true;
+            }
+            if (!any) info("暂无支持正式赛的在线好友");
+        }
+        auto last = text(state,"last");
+        if (!last.empty()) builder.add(root,"回放最近一场",true,[this,last]{ read(last,false); });
+    }
+};
+} // namespace coolcat

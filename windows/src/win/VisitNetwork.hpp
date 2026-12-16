@@ -1214,6 +1214,7 @@ public:
         bool ringAware = false;
         /// 登记里写着的战斗力（局域网 pw=、公网同步的 power；旧版本没写）
         std::optional<int> power;
+        std::optional<int> stamina = std::nullopt;
 
         bool canKnock() const { return door == VisitDoorMode::closed && version >= VisitService::knockSince; }
         bool canVisit() const { return door == VisitDoorMode::open || canKnock(); }
@@ -1229,7 +1230,7 @@ public:
         friend bool operator==(const Peer& a, const Peer& b) {
             return a.id == b.id && a.name == b.name && a.endpoint == b.endpoint && a.version == b.version &&
                    a.door == b.door && a.cloudUserID == b.cloudUserID && a.clawAware == b.clawAware &&
-                   a.arenaAware == b.arenaAware && a.ringAware == b.ringAware && a.power == b.power;
+                   a.arenaAware == b.arenaAware && a.ringAware == b.ringAware && a.power == b.power && a.stamina == b.stamina;
         }
         friend bool operator!=(const Peer& a, const Peer& b) { return !(a == b); }
     };
@@ -2085,10 +2086,19 @@ private:
         auto all=cloudEnabled_?localPeers_:std::vector<Peer>{};
         auto& cloud=cloudVisitClient();
         if(cloudEnabled_ && cloud.connected)for(const auto& f:cloud.friends) {
-            if(!f.online || f.status!="accepted" || std::any_of(all.begin(),all.end(),[&](const Peer& p){return p.id==f.peerID;}))continue;
+            if (!f.online || f.status != "accepted") continue;
+            auto lan = std::find_if(all.begin(), all.end(), [&](const Peer& p) { return p.id == f.peerID; });
+            if (lan != all.end()) {
+                if (f.stamina) {
+                    lan->power = f.power;
+                    lan->stamina = f.stamina;
+                }
+                continue;
+            }
             Peer p;p.id=f.peerID;p.name=CatProfile::cleanName(f.name);p.cloudUserID=f.id;p.version=f.version;
             p.door=VisitDoorModeFromRaw(f.door).value_or(VisitDoorMode::closed);
             p.clawAware=f.claw;p.arenaAware=f.arena;if(f.arena)p.power=f.power;
+            p.stamina = f.stamina;
             all.push_back(std::move(p));
         }
         std::sort(all.begin(),all.end(),[](const Peer& a,const Peer& b){return a.name==b.name?a.id<b.id:a.name<b.name;});

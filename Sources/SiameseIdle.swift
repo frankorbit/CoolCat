@@ -1,11 +1,13 @@
 import CoreGraphics
 import Foundation
+import CoreText
 
 /// Pose 01. The neck, chest, and tail share a clock but have independent pivots.
 /// Coordinates are in a 1254-unit square, y down. No bitmap data or app state.
 struct SiameseIdle {
     static let duration: CGFloat = 8
     private let g: CGContext
+    private let reaction: Interaction
     private let t: CGFloat
     private let typing: SiameseTyping.Pose
     private let pet: SiamesePetting.Pose
@@ -27,7 +29,8 @@ struct SiameseIdle {
         yawn: SiameseYawn.Pose = .init(), stretch: SiameseStretch.Pose = .init(),
         lookAround: SiameseLookAround.Pose = .init(), knead: SiameseKnead.Pose = .init(),
         lick: SiameseLickPaw.Pose = .init(), motion: SiameseIdleMotion.Pose = .init(),
-        cursor: CGPoint? = nil
+        cursor: CGPoint? = nil, deskOnly: Bool = false, reaction: Interaction = .init(),
+        keyboard: KeyboardTheme = .classicMilk, showLegends: Bool = false, keyGlow: [PhysicalKey: CGFloat] = [:]
     ) -> CGPoint? {
         let devicePoint = cursor.map { context.convertToDeviceSpace($0) }
         let scale = min(bounds.width, bounds.height) / 1254
@@ -39,14 +42,23 @@ struct SiameseIdle {
         context.setLineCap(.round)
         let contact = devicePoint.map { context.convertToUserSpace($0) }
         let clock = time.truncatingRemainder(dividingBy: duration)
-        let pose = Self(g: context, t: clock < 0 ? clock + duration : clock, typing: typing, pet: pet,
+        let pose = Self(g: context, reaction: reaction, t: clock < 0 ? clock + duration : clock, typing: typing, pet: pet,
                         nuzzle: nuzzle, yawn: yawn, lick: lick, knead: knead, motion: motion,
                         lookAround: motion.look != .init() ? motion.look : lookAround, stretch: stretch)
+        if deskOnly {
+            pose.drawDesk(keyboard, showLegends: showLegends, keyGlow: keyGlow)
+            return nil
+        }
         pose.drawBody()
         let (touched, lip) = pose.drawHead(devicePoint)
-        pose.drawDesk()
+        pose.drawDesk(keyboard, showLegends: showLegends, keyGlow: keyGlow)
+        pose.drawBackFoot()
         pose.drawPaws()
-        if let lip { pose.drawLick(from: context.convertToUserSpace(lip)) }
+        if let lip {
+            let contact = context.convertToUserSpace(lip)
+            if lick.tongue > 0 { pose.drawLick(from: contact) }
+            pose.drawInteraction(lip: contact)
+        }
         if pet.heart > 0 { pose.drawHeart(pet.heart) }
         else if motion.heart > 0 { pose.drawHeart(motion.heart) }
         return touched ? contact : nil
@@ -159,7 +171,8 @@ struct SiameseIdle {
     // The shoulder rotates forward as the elbow leaves the desk. The cheek
     // pushes the ruff a little farther back on each stroke.
     private var shoulderRoll: CGFloat {
-        let v = min(1, max(nuzzle.lift * 1.65, motion.reach * 2.75, motion.lift * 1.42))
+        let reach = reaction.touchFace ? 1.8 * reaction.left : 0
+        let v = min(1, max(reach, nuzzle.lift * 1.65, motion.reach * 2.75, motion.lift * 1.42))
         return v * v * (3 - 2 * v)
     }
 
@@ -297,7 +310,7 @@ struct SiameseIdle {
     private func drawRestingTail() {
         // Tail flex increases towards its free end, keeping the root under the haunch.
         let flick = pulse(1.38, 1.83, 1.83, 2.57) + 0.63 * pulse(4.19, 4.50, 4.50, 5.10)
-        let x = 34 * sin(phase * 2) - 39 * pulse(1.19, 1.72, 1.87, 2.89)
+        let x = reaction.tail * 19 + 34 * sin(phase * 2) - 39 * pulse(1.19, 1.72, 1.87, 2.89)
         let y = 23 * (1 - cos(phase)) + 9 * sin(phase * 3) - 50 * flick - pet.lift * 31
         let curl = 17 * lick.peek + 19 * nuzzle.follow + 22 * pet.lift + 34 * flick - 16 * pulse(1.85, 2.27, 2.27, 2.98)
         // Blend the hand-inked rim into the swept tail only at the idle key.
@@ -360,6 +373,12 @@ struct SiameseIdle {
                 d: 1 + 0.017 * breath - 0.078 * nuzzle.tuck - 0.054 * nuzzle.follow + 0.057 * yawn.inhale,
                 tx: 0, ty: 0))
         g.translateBy(x: 0, y: -992)
+        if reaction.sway != 0 || reaction.squash != 0 {
+            g.translateBy(x: 0, y: 992)
+            g.concatenate(CGAffineTransform(a: 1, b: 0, c: -reaction.sway / 420,
+                                            d: 1 - reaction.squash, tx: 0, ty: 0))
+            g.translateBy(x: 0, y: -992)
+        }
         let reach = shoulderRoll
         let bunch = reach + 0.22 * nuzzle.follow
         let h = stretch.hips
@@ -537,18 +556,14 @@ struct SiameseIdle {
                 .q(860 + 49 * h, 532 - 1.18 * arch, 932 + 93 * h, 618 - 1.32 * arch)
                 .q(860 + 49 * h, 548 - 1.18 * arch, 749 + 47 * h, 543 - 0.87 * arch), 0xffdf95)
             g.saveGState()
-            g.setAlpha((1 - reach) * (1 - 0.8 * bow))
+            g.setAlpha((1 - reach) * (1 - 0.8 * bow) * (1 - min(1, 2 * typing.left.reach)))
             g.translateBy(x: lead + 12 * a - 35 * b, y: 0.25 * drop - 130 * b - 48 * knead.stand)
-            line(path(328, 762).q(321, 795 - 14 * bunch, 355 + 22 * bunch, 835 - 21 * bunch)
-                .q(347 + 21 * bunch, 812 - 18 * bunch, 361 + 15 * bunch, 788 - 8 * bunch), 0x78423a, 2.5)
-            line(path(360 + 15 * bunch, 809 - 10 * bunch)
-                .q(364 + 22 * bunch, 856 - 20 * bunch, 404 + 36 * bunch, 878 - 23 * bunch)
-                .q(385 + 35 * bunch, 856 - 23 * bunch, 395 + 33 * bunch, 819 - 11 * bunch), 0x805049, 2.5)
+            drawChestTufts(bunch)
             g.restoreGState()
             // The points travel with the wrists. Their proximal boundaries
             // follow the elbows and remain inside the chest silhouette.
             g.saveGState()
-            g.setAlpha(1 - reach)
+            g.setAlpha((1 - reach) * (1 - reaction.left) * (1 - min(1, 1.40 * typing.left.reach)))
             func foldPoint(_ x: CGFloat, _ paw: SiameseKnead.Paw) {
                 let scale = 1 - 0.94 * min(1, knead.stand * 1.44)
                 g.translateBy(x: x + paw.offset.x, y: 966 + paw.offset.y)
@@ -559,22 +574,13 @@ struct SiameseIdle {
                 drawGroomingForearm()
             } else {
                 foldPoint(410, knead.left)
-                let leftPoint = path(218 - 64 * a, 953 + 32 * a)
-                    .c(308 - 99 * a, 837 + 39 * a, 411 - 85 * a, 900 - 34 * a, 471 - 86 * a, 976 - 16 * a)
-                leftPoint.l(469 - 110 * a, 1040).l(206 - 63 * a, 1046)
-                shade(leftPoint, [0x8c5544, 0x603532, 0x40202a], pt(260 - 51 * a, 907 - 38 * a), pt(308 + lx, 1004 + ly))
-                fill(path(258 - 71 * a, 936).q(326 - 65 * a, 845, 436 - 89 * a, 937)
-                    .q(318 - 88 * a, 884, 276 - 94 * a, 976), 0x48232d, 0.65 * (1 - a))
+                drawNearPoint(a, lx, ly)
             }
             g.restoreGState()
             g.saveGState()
+            g.setAlpha((1 - reaction.right) * (1 - min(1, 1.40 * typing.right.reach)))
             foldPoint(618, knead.right)
-            let rightPoint = path(577 + rx - 33 * b, 992 + ry)
-                .c(606 + rx - 4 * b, 908 + ry - 6 * b, 719 + rx - 25 * b, 844 + ry, 785 + rx - 29 * b, 912 + ry)
-                .q(807 + rx, 983 + ry, 748 + rx, 1007 + ry).l(621 + rx, 1038 + ry)
-            shade(rightPoint, [0x865242, 0x613633, 0x39202a], pt(681 + rx, 879 + ry), pt(717 + rx, 989 + ry))
-            fill(path(578 + rx, 954 + ry).q(694 + rx, 835 + ry, 769 + rx, 926 + ry)
-                .q(729 + rx, 862 + ry, 620 + rx, 929 + ry), 0x4d2330, 0.72 * (1 - b))
+            drawFarPoint(b, rx, ry)
             g.restoreGState()
             fill(path(385 + lx, 1011).q(447 + lx, 976, 424 + lx, 902)
                     .q(467 + lx, 960, 522 + rx, 956)
@@ -585,6 +591,8 @@ struct SiameseIdle {
             light.shadow(557 + lead, 641 + drop, 295, 145, 0.47)
             light.round(405 + lead, 803 + drop * 0.55, 192, 166, 0.60)
         }
+        reaction.bodyGear?(g, pt(498 + lead * 0.5 + 12 * neck / 43, 633 + drop * 0.8),
+                           pt(870 + 77 * h, 763 - arch * 0.81))
         line(torso, ink, 4)
         line(path(242 + lead, 711 + 0.09 * drop).c(289 + lead, 719 + 0.09 * drop, 325 + lead + neck, 582 + drop, 312 + lead + neck, 525 + drop), 0xffc267, 4)
         g.restoreGState()
@@ -626,6 +634,7 @@ struct SiameseIdle {
         g.saveGState()
         defer { g.restoreGState() }
         // The resting pose rotates about the neck.
+        g.translateBy(x: reaction.shift, y: reaction.drop)
         let yaw = lookAround.yaw
         let pivot = 162 * lookAround.attention
         let neckX = 517 + 38 * knead.rock - 19 * lick.curl - 5 * lick.bow + (-14 * perk + 10 * tilt) * (1 - lookAround.attention) * (1 - lick.focus) + 35 * typing.attention
@@ -633,7 +642,7 @@ struct SiameseIdle {
         g.translateBy(x: neckX + 28 * pet.lean + leanX + stretch.shift + 18 * stretch.bow + 28 * stretch.settle, y: 627 - lift)
         // Pivot a curious turn inside the skull while the neck leans with it.
         g.translateBy(x: 54 * yaw + 24 * yaw * yaw + 19 * lookAround.shoulder, y: -pivot)
-        g.rotate(by: roll)
+        g.rotate(by: roll + reaction.roll)
         g.translateBy(x: 0, y: pivot)
         g.scaleBy(x: 1 - 0.06 * stretch.near, y: 1 - 0.04 * stretch.near - 0.17 * stretch.bow)
         g.translateBy(x: -517, y: -627)
@@ -726,8 +735,11 @@ struct SiameseIdle {
         line(projected(path(595, 280).q(635, 290, 654, 312), silhouette: true), 0xffda88, 4)
         // Shift the muzzle slightly farther than the eye sockets on a turn.
         let turn = (7 * tilt - 9 * perk) * (1 - lookAround.attention) * (1 - lick.focus) + 7 * pet.lean - 8 * nuzzle.rub
+        g.saveGState()
         g.translateBy(x: turn, y: (3 * tilt - 2 * perk) * (1 - lick.focus) + 12 * typing.attention - 12 * pet.lift - 7 * nuzzle.peek - 16 * yawn.chin + 7 * stretch.bow)
         drawEyes()
+        let leftSocket = g.convertToDeviceSpace(socket(left: true))
+        let rightSocket = g.convertToDeviceSpace(socket(left: false))
         let blush = max(motion.affection, 0.47 * lick.eyes, 0.74 * knead.eyes, pet.lift, 0.71 * stretch.eyes, 0.67 * jaw, 0.80 * nuzzle.tuck + 0.18 * nuzzle.rub)
         if blush > 0 {
             g.saveGState()
@@ -754,6 +766,8 @@ struct SiameseIdle {
             g.rotate(by: -0.318)
             g.translateBy(x: -503, y: -542)
         }
+        // Keep the bite and the prop contact on the undamaged cheek.
+        g.translateBy(x: -(11 + 18 * reaction.chew) * reaction.cheek, y: 0)
         let nose = path(476, 524).q(486, 515, 516, 530)
             .q(530, 534, 532, 542).q(532, 551, 517, 552)
             .q(506, 552, 500, 563).q(490, 568, 487, 555)
@@ -769,13 +783,24 @@ struct SiameseIdle {
             drawYawnMouth()
         } else {
             line(path(496, 564).l(487, 581).q(462, 589 + 8 * blush, 449, 583 - 10 * blush), 0x2e1719, 3.6)
-            line(path(487, 581).q(502, 603 + 7 * blush, 514 + 9 * blush, 605 - 10 * blush), 0x2e1719, 3.6)
+            let pout = 16 * reaction.cheek
+            line(path(487, 581).q(502, 603 + 7 * blush - pout, 514 + 9 * blush, 605 - 10 * blush + pout), 0x2e1719, 3.6)
+        }
+        if reaction.chew > 0 || reaction.tongue > 0 {
+            let amount = max(reaction.chew * 0.56, reaction.tongue)
+            let x = 485 + 19 * reaction.tongue
+            let y = 586 + 21 * amount
+            fill(oval(485, 587, 17 * amount, 14 * amount), 0x40131d)
+            let tongue = path(474,585).q(x-15,y+9,x,y+8).q(x+22,y+4,497,589).z
+            fill(tongue, 0xe97877, amount)
         }
         fill(path(405, 526).q(293, 489, 185, 566 - 58 * jaw).q(290, 496, 405, 526), 0xffefd1)
         fill(path(403, 547).q(297, 535, 228, 612 - 34 * jaw).q(300, 541, 403, 547), 0xffefd1)
         fill(path(565, 590).q(675, 609, 745, 693 - 57 * jaw).q(675, 615, 565, 590), 0xffefd1)
         fill(path(561, 602).q(641, 643, 706, 732 - 36 * jaw).q(642, 652, 561, 602), 0xffefd1)
-        let lip = lick.tongue > 0 ? g.convertToDeviceSpace(pt(485, 588)) : nil
+        let lip = g.convertToDeviceSpace(pt(485, 588))
+        g.restoreGState()
+        reaction.headGear?(g, leftSocket, rightSocket, yaw)
         return (touched, lip)
     }
 
@@ -880,20 +905,31 @@ struct SiameseIdle {
 
         g.saveGState()
         g.translateBy(x: 722 - 40 * farRight - 29 * farLeft, y: 430 - 9 * farRight - 9 * farLeft)
-        g.rotate(by: 0.094 * lick.bow - 0.16 * lick.peek + 0.075 * knead.stand + 0.05 * knead.rock + lookAround.rightEar - 0.27 * farRight)
+        let earMotion: CGFloat = reaction.earGear == nil ? 1 : 0.22
+        let earTilt = 0.094 * lick.bow - 0.16 * lick.peek + 0.075 * knead.stand + 0.05 * knead.rock
+        g.rotate(by: earMotion * (earTilt + lookAround.rightEar) - 0.27 * farRight + (1 - earMotion) * 0.99)
         g.scaleBy(x: 1 - 0.22 * farRight, y: 1)
         g.rotate(
-            by: -0.14 * pulse(0.79, 1.04, 1.96, 2.77) - 0.17 * pulse(2.79, 2.94, 2.94, 3.32)
+            by: earMotion * (-0.14 * pulse(0.79, 1.04, 1.96, 2.77) - 0.17 * pulse(2.79, 2.94, 2.94, 3.32)
                 + 0.07 * pulse(3.16, 3.45, 3.55, 4.28) + 0.044 * typing.right.lift + 0.15 * pet.ears + 0.048
-                * pet.lean + 0.08 * nuzzle.tuck + 0.09 * nuzzle.rub + 0.31 * yawn.ears + 0.055 * yawn.flick + 0.01 * stretch.bow + 0.02 * stretch.press)
+                * pet.lean + 0.08 * nuzzle.tuck + 0.09 * nuzzle.rub + 0.31 * yawn.ears + 0.055 * yawn.flick + 0.01 * stretch.bow + 0.02 * stretch.press))
         g.translateBy(x: -722, y: -430)
-        let right = path(630, 309 + 39 * stretch.bow).q(794, 320, 932, 340)
-            .q(965, 346, 949, 373).c(899, 444, 783, 546, 717, 569).z
+        if reaction.earGear != nil { g.translateBy(x: -28, y: 20) }
+        let right = reaction.earGear == nil
+            ? path(630, 309 + 39 * stretch.bow).q(794, 320, 932, 340)
+                .q(965, 346, 949, 373).c(899, 444, 783, 546, 717, 569).z
+            : path(596, 377).c(726, 286, 902, 289, 950, 355)
+                .q(980, 413, 969, 456).c(918, 424, 847, 508, 707, 550).z
         shade(right, [0x4b2728, 0x391d24, 0x6c3734], pt(704, 350), pt(866, 507))
         line(right, ink, 5)
-        line(path(632, 310 + 39 * stretch.bow).q(749, 315, 854, 331), 0xffcf69, 5)
-        let concha = path(728, 398).c(810, 402, 899, 330, 939, 356)
-            .q(876, 465, 737, 527).z
+        if reaction.earGear == nil {
+            line(path(632, 310 + 39 * stretch.bow).q(749, 315, 854, 331), 0xffcf69, 5)
+        } else {
+            line(path(650,347).q(785,281,899,321), 0xffcf69, 4)
+        }
+        let concha = reaction.earGear == nil
+            ? path(728, 398).c(810, 402, 899, 330, 939, 356).q(876, 465, 737, 527).z
+            : path(725,404).c(849,350,936,344,958,441).q(918,404,736,518).z
         shade(concha, [0x7e3b40, 0xbe6357, 0x914345], pt(761, 458), pt(911, 386))
         line(concha, ink, 3.2)
         let inner = path(690, 389).q(770, 418, 826, 401)
@@ -902,33 +938,43 @@ struct SiameseIdle {
             .q(764, 476, 737, 509).z
         shade(inner, [0xffdfb9, 0xc88974], pt(772, 407), pt(748, 481))
         line(inner, 0x652f2f, 2.6)
+        reaction.earGear?(g, right)
         g.restoreGState()
+    }
+
+    private func socket(left: Bool) -> CGPoint {
+        let yaw = lookAround.yaw
+        let eye = left ? pt(411, 417) : pt(633, 491)
+        var socket = lookAround.project(eye, depth: 140)
+        let far = max(0, left ? -yaw : yaw)
+        socket.x += (left ? 27 : -14) * far * far
+        socket.y += (left ? 14 : -14) * far * far - 10 * max(0, lookAround.pitch)
+        return socket
     }
 
     private func drawEyes() {
         // The eyelids move over the iris instead of scaling the whole eye.
-        let lid = max(lick.eyes, knead.eyes, blink * (1 - lookAround.attention) * (1 - lick.focus) + lookAround.blink, min(1, pet.eyes * 1.12), nuzzle.eyes, yawn.lids, stretch.eyes)
-        let smile = max(43 * lick.eyes, 51 * knead.eyes, 47 * pet.lift, 37 * stretch.eyes, 42 * yawn.jaw, 33 * nuzzle.eyes + 8 * nuzzle.rub) * lid
-        let wide = (14 * lookAround.attention + 14 * alert * (1 - lookAround.attention) + 6 * tilt + 5 * nuzzle.attention + 13 * nuzzle.peek - 26 * stretch.focus) * (1 - lid)
-        let idleGaze = gaze
+        let blinkAmount = max(reaction.eyes, lick.eyes, knead.eyes, blink * (1 - lookAround.attention) * (1 - lick.focus) + lookAround.blink, min(1, pet.eyes * 1.12), nuzzle.eyes, yawn.lids, stretch.eyes)
+        let smile = max(46 * reaction.eyes, 43 * lick.eyes, 51 * knead.eyes, 47 * pet.lift, 37 * stretch.eyes, 42 * yawn.jaw, 33 * nuzzle.eyes + 8 * nuzzle.rub) * blinkAmount
+        let wide = (14 * lookAround.attention + 14 * alert * (1 - lookAround.attention) + 6 * tilt + 5 * nuzzle.attention + 13 * nuzzle.peek - 26 * stretch.focus) * (1 - blinkAmount)
+        let idleGaze = reaction.gaze ?? gaze
         let rest = pt(idleGaze.x + (-8 - idleGaze.x) * lick.focus, idleGaze.y + (26 - idleGaze.y) * lick.focus)
         let target = pt(rest.x * (1 - lookAround.attention) + lookAround.gazeX,
                         rest.y * (1 - lookAround.attention) + lookAround.gazeY)
         let look = pt(target.x * (1 - yawn.attention) * (1 - knead.focus),
                       target.y * (1 - yawn.attention) * (1 - knead.focus) + 21 * knead.focus + 39 * yawn.lids + 7 * yawn.nod)
         let dilation =
-            1 + 0.08 * nuzzle.attention + 0.11 * nuzzle.peek + 0.19 * pulse(0.73, 1.14, 1.96, 3.33) + 0.07 * tilt - 0.42 * stretch.eyes
+            1 + reaction.dilation + 0.08 * nuzzle.attention + 0.11 * nuzzle.peek + 0.19 * pulse(0.73, 1.14, 1.96, 3.33) + 0.07 * tilt - 0.42 * stretch.eyes
         for left in [true, false] {
+            let restLid = left ? reaction.leftLid : reaction.rightLid
+            let lid = restLid + (1 - restLid) * blinkAmount
             g.saveGState()
             defer { g.restoreGState() }
             let yaw = lookAround.yaw
             if yaw != 0 || lookAround.pitch != 0 {
                 let eye = left ? pt(411, 417) : pt(633, 491)
-                var socket = lookAround.project(eye, depth: 140)
+                let socket = socket(left: left)
                 let far = max(0, left ? -yaw : yaw)
-                // The far eye recedes behind the curve of the brow.
-                socket.x += (left ? 27 : -14) * far * far
-                socket.y += (left ? 14 : -14) * far * far - 10 * max(0, lookAround.pitch)
                 g.translateBy(x: socket.x, y: socket.y)
                 g.rotate(by: 0.318)
                 g.scaleBy(x: 1 - 0.64 * far * far, y: 1 - 0.22 * far)
@@ -1019,7 +1065,7 @@ struct SiameseIdle {
     private func drawRaisedLeg(elbow: CGPoint, wrist: CGPoint, unfold: CGFloat) {
         let reach = shoulderRoll
         let radius = 26 + 44 * unfold + 10 * reach
-        let fore = LimbSpan(elbow, radius, wrist, 26 + 21 * unfold, bend: -0.30 * nuzzle.lift)
+        let fore = LimbSpan(elbow, radius, wrist, 26 + 21 * unfold, bend: reaction.touchFace ? -0.51 * unfold : -0.30 * nuzzle.lift)
         let x = elbow.x, y = elbow.y
         let bottom = y + radius
         // Extend the elbow into the upper arm. The two shapes have the same
@@ -1038,9 +1084,22 @@ struct SiameseIdle {
         g.translateBy(x: 3 * unfold, y: 8 * unfold)
         fill(leg, 0x572331, 0.24 * unfold)
         g.restoreGState()
-        line(fore.path, ink, 7)
+        let mouse = motion.reach > 0 || motion.lift > 0
+        if mouse {
+            // Do not close a dark ring around the elbow inside the chest.
+            g.saveGState()
+            g.addPath(fore.path)
+            g.setLineWidth(6)
+            g.replacePathWithStrokedPath()
+            g.clip()
+            let rim = CGGradient(colorsSpace: space, colors: [color(ink, 0), color(ink)] as CFArray,
+                                 locations: nil)!
+            g.drawLinearGradient(rim, start: pt(x + 26, y - 38), end: pt(x - 84, y + 43),
+                                 options: .drawsAfterEndLocation)
+            g.restoreGState()
+        } else { line(fore.path, ink, 7) }
         clip(leg) {
-            if motion.reach > 0 || motion.lift > 0 {
+            if mouse {
                 mouseCoat(wrist, length: fore.length, open: unfold)
             } else {
                 let ramp = CGGradient(colorsSpace: space,
@@ -1052,9 +1111,9 @@ struct SiameseIdle {
             SiameseLight(g).limb(elbow, wrist, radius: 52, power: 0.86 * unfold)
             let warm = CGGradient(colorsSpace: space,
                 colors: [color(0xffdfb5, 0.82 * reach), color(0xffdcac, 0)] as CFArray, locations: nil)!
-            let cap = pt(x + 126, y - 83)
+            let cap = mouse ? pt(x + 76, y - 82) : pt(x + 126, y - 83)
             g.drawRadialGradient(warm, startCenter: cap, startRadius: 30, endCenter: cap,
-                                 endRadius: 126, options: [.drawsBeforeStartLocation])
+                                 endRadius: mouse ? 162 : 126, options: [.drawsBeforeStartLocation])
             let rim = CGGradient(colorsSpace: space,
                 colors: [color(0x77343c, 0), color(0x77343c, 0.59)] as CFArray, locations: nil)!
             g.drawLinearGradient(rim, start: pt(x, y - 18), end: pt(x + 25, bottom),
@@ -1062,15 +1121,26 @@ struct SiameseIdle {
             fill(path(x - 92, y + 30).q(x - 26, bottom, x + 33, y + 42)
                 .l(x + 17, y + 61).q(x + 82, y + 51, x + 115, y - 14)
                 .l(x + 100, y + 19).q(x + 145, y - 12, x + 152, y - 67)
-                .l(x + 179, bottom + 12).l(x - 95, bottom + 12).z, 0x7b3f46, 0.34 * reach)
+                .l(x + 179, bottom + 12).l(x - 95, bottom + 12).z, 0x7b3f46, (mouse ? 0.13 : 0.34) * reach)
         }
         // The ruff crosses the top of the shoulder. The short dark crease
         // only follows the inside of the bending wrist.
         if reach > 0 {
             let inside = path(wrist.x + 46, wrist.y + 9)
                 .c(wrist.x + 66 + 10 * nuzzle.follow, wrist.y + 76, x + 69, y - 48, x + 75, y + 3)
-            let ruff = inside.mutableCopy()!
-            ruff.l(x + 165, y + 12).l(x + 165, y - 145).l(wrist.x + 46, y - 145).closeSubpath()
+            var ruff = inside.mutableCopy()!
+            ruff.l(x + 165, y + 12).l(x + 165, y - 145)
+            // Keep the tuft whole when the live wrist folds back across the elbow.
+            if reaction.touchFace {
+                // A single continuous chest tuft over the inner elbow.
+                ruff = CGMutablePath()
+                ruff.addRect(CGRect(x: x + 65, y: y - 145, width: 110, height: 150))
+            } else if reaction.mouseContact != nil {
+                ruff.l(x - 10, y - 145).l(x - 10, y - 8)
+            } else {
+                ruff.l(wrist.x + 46, y - 145)
+            }
+            ruff.closeSubpath()
             g.saveGState()
             g.setAlpha(reach * reach)
             clip(ruff) {
@@ -1091,7 +1161,7 @@ struct SiameseIdle {
             }
             g.restoreGState()
             clip(leg) {
-                g.setAlpha(nuzzle.lift * reach)
+                g.setAlpha((reaction.touchFace ? 0.56 * reaction.left : nuzzle.lift) * reach)
                 let crease = inside.mutableCopy()!
                 crease.q(x + 76, y - 40, x + 37, y - 74).l(wrist.x + 48, wrist.y + 3).closeSubpath()
                 fill(crease, 0x77353a, 0.45)
@@ -1101,7 +1171,7 @@ struct SiameseIdle {
         fore.paint(in: g) {
             let h = fore.length
             fill(path(68, -31).q(91, h * 0.38, 44, h).q(67, h * 0.35, 68, -31),
-                 0xffc377, 0.65 * reach)
+                 0xffc377, (mouse ? 0.18 : 0.65) * reach)
         }
     }
 
@@ -1119,26 +1189,43 @@ struct SiameseIdle {
         let up = motion.lift, reach = motion.reach, press = motion.press
         let open = min(1, 3 * up + 3 * reach)
         let rest = 1 - open
-        let x = motion.paw.x + rest * typing.left.dx
-        let y = motion.paw.y + rest * typing.left.dy
-        let joint = motion.elbow
+        var x = motion.paw.x + rest * typing.left.dx
+        var y = motion.paw.y + rest * typing.left.dy
+        var joint = motion.elbow
+        if let target = reaction.mouseContact {
+            // Start and finish at the current key, including a keystroke during retraction.
+            let arc = 4 * reach * (1 - reach)
+            x = (410 + typing.left.dx) * (1 - reach) + target.x * reach - 18 * arc
+            y = (988 + typing.left.dy) * (1 - reach) + target.y * reach - 58 * arc
+            joint.x += 0.27 * reaction.mouse.x * reach
+            joint.y += 0.24 * reaction.mouse.y * reach
+            // Transfer support to the typing forearm before the wrist lands on the key.
+            let unfold = min(1, typing.left.reach * 2) * rest
+            if unfold > 0 {
+                let elbow = TypingForearm.elbow(for: typing.left, near: true)
+                drawTypingArm(elbow: elbow, tip: pt(x, y), near: true, unfold: unfold)
+            }
+        }
         let elbow = pt(x + (joint.x - x) * open, y + (joint.y - y) * open)
         let wrist = pt(x + 25 * reach, y - 8 * reach)
         drawRaisedLeg(elbow: elbow, wrist: wrist, unfold: open)
         g.saveGState()
         defer { g.restoreGState() }
-        let turn = -0.28 * reach - 0.12 * up
+        let key = reaction.mouseContact == nil ? 0 : rest
+        let turn = -0.28 * reach - 0.12 * up + key * (-0.00084 * typing.left.dx + 0.10 * typing.left.lift)
         let scale = CGAffineTransform(translationX: x, y: y).rotated(by: turn)
-            .scaledBy(x: 1 - 0.10 * reach + 0.06 * press, y: 1 + 0.06 * up - 0.11 * press)
+            .scaledBy(x: 1 - 0.10 * reach + 0.06 * press + key * 0.08 * typing.left.pressure,
+                      y: 1 + 0.06 * up - 0.11 * press - key * 0.12 * typing.left.pressure)
             .translatedBy(x: -410, y: -988)
         var transform = scale
         let paw = outline.copy(using: &transform)!
         g.saveGState()
-        g.translateBy(x: 2, y: 6)
-        fill(paw, 0x3e2028, 0.24 * (rest + press))
+        g.translateBy(x: 2, y: 6 + key * 42 * typing.left.lift)
+        fill(paw, 0x3e2028, 0.24 * (rest + press) - key * 0.15 * typing.left.lift)
         g.restoreGState()
         // Render in the arm's coordinates so there is no cuff across the wrist.
         clip(paw) { mouseCoat(wrist, length: hypot(wrist.x - elbow.x, wrist.y - elbow.y), open: open) }
+        g.saveGState()
         g.concatenate(scale)
         g.saveGState()
         g.setAlpha(rest)
@@ -1151,6 +1238,31 @@ struct SiameseIdle {
             .q(392, 1048, 371, 1035).q(320, 1035, 332, 984).q(339, 959, 367, 958), 0x2b171d, 3.7)
         g.restoreGState()
         details()
+        g.restoreGState()
+        // The mouse paw turns independently. Follow the forearm, never
+        // the toe transform. A foreshortened elbow has no reliable axis.
+        if let cuff = reaction.wristGear {
+            let dx = elbow.x - wrist.x, dy = wrist.y - elbow.y
+            let length = hypot(dx, dy)
+            let follow = min(1, length / 90) * open
+            let turn = atan2(dx, max(58, dy))
+            let angle = -0.53 + (turn + 0.53) * follow
+            let radius = 52 + min(24, max(0, length - 94) * 0.25) * follow
+            let center = pt(wrist.x + radius * sin(angle), wrist.y - radius * cos(angle))
+            cuff(g, center, angle)
+        }
+    }
+
+    // The wrist turns around the side of the paw as the pads rotate from
+    // desk to cheek. Keep the gauze in forearm space, outside the toe clip.
+    private func rollingCuff(at center: CGPoint, lift: CGFloat, inward: Bool) {
+        guard let cuff = reaction.wristGear else { return }
+        let u = lift * lift * (3 - 2 * lift)
+        let finish: CGFloat = inward ? 2.89 : -2.64
+        let angle = -0.53 + (finish + 0.53) * u
+        let radius = 52 + (inward ? 15 : 22) * u
+        let at = pt(center.x + radius * sin(angle), center.y - radius * cos(angle))
+        cuff(g, at, angle)
     }
 
     // The elbow stays low against the chest. The knuckles roll inward,
@@ -1174,6 +1286,7 @@ struct SiameseIdle {
             let wrist = pt(x - 9 * fold, y + 15 * fold)
             drawRaisedLeg(elbow: elbow, wrist: wrist, unfold: unfold)
         }
+        defer { rollingCuff(at: pt(x, y), lift: up, inward: true) }
         g.saveGState()
         defer { g.restoreGState() }
         g.translateBy(x: x, y: y)
@@ -1287,6 +1400,7 @@ struct SiameseIdle {
                     .q(x + 8, 10, x + 3, end + 4)
                     .l(x - 4, end + 4).q(x, 10, root, -16 - 12 * up), 0x32161d)
             }
+            if left && open >= 0.42 { reaction.wristGear?(g, pt(0,-36), -0.1) }
             if press > 0 {
                 for i in [-1.5, -0.5, 0.5, 1.5] as [CGFloat] {
                     let y = tip - (i == 1.5 ? 28 : (i == -1.5 ? 21 : 11))
@@ -1405,6 +1519,7 @@ struct SiameseIdle {
             fill(path(32, 39).q(38, 3, 3, -6).q(42, -5, 36, 39), 0x2b151b)
             fill(path(57, 18).q(62, -13, 35, -24).q(68, -16, 61, 23), 0x2b151b)
         }
+        rollingCuff(at: .zero, lift: up, inward: false)
     }
 
     // Draw last so the tip passes over the fur. The lip travels with the
@@ -1437,6 +1552,299 @@ struct SiameseIdle {
         fill(oval(-0.48 * radius, reach * 0.68, 2.7 * out, 5.7 * out), 0xffddbe, 0.76)
     }
 
+    struct Interaction {
+        var left: CGFloat = 0, right: CGFloat = 0
+        var leftTarget = CGPoint(x: 410, y: 988)
+        var rightTarget = CGPoint(x: 618, y: 970)
+        var relativeToLip = false
+        var shift: CGFloat = 0, drop: CGFloat = 0, roll: CGFloat = 0
+        var sway: CGFloat = 0, squash: CGFloat = 0, tail: CGFloat = 0
+        var eyes: CGFloat = 0, dilation: CGFloat = 0
+        var gaze: CGPoint?
+        var chew: CGFloat = 0, tongue: CGFloat = 0
+        var mouse = CGPoint.zero
+        var mouseContact: CGPoint?
+        var press: CGFloat = 0
+        var foot: CGPoint?
+        var footLift: CGFloat = 0
+        var catchFish: CGFloat?
+        var bites = 0
+        var drink = false
+        var peace: CGFloat = 0
+        var toMouth: CGFloat = 0
+        var prop: ((CGContext, CGPoint) -> Void)?
+        var leftLid: CGFloat = 0, rightLid: CGFloat = 0
+        var cheek: CGFloat = 0
+        var touchFace = false
+        var earGear: ((CGContext, CGPath) -> Void)?
+        var headGear: ((CGContext, CGPoint, CGPoint, CGFloat) -> Void)?
+        var bodyGear: ((CGContext, CGPoint, CGPoint) -> Void)?
+        var wristGear: ((CGContext, CGPoint, CGFloat) -> Void)?
+    }
+
+    // Resolve both arms from a single contact, after the head transform.
+    // All coordinates here stay in the same space as the coat and keyboard.
+    private func drawInteraction(lip: CGPoint) {
+        let r = reaction
+        func mix(_ a: CGPoint, _ b: CGPoint, _ t: CGFloat) -> CGPoint {
+            pt(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
+        }
+        var left = r.leftTarget, right = r.rightTarget
+        var item: CGPoint?
+        if let caught = r.catchFish {
+            let hold = mix(pt(503, 797), pt(lip.x + 19, lip.y + 53 - 30 * r.chew), r.toMouth)
+            let middle = min(2, CGFloat(r.bites)) * 24
+            item = pt(hold.x - middle, -38 + (hold.y + 38) * caught)
+            left = pt(hold.x - 94 + middle * 0.49, hold.y + 65)
+            right = pt(hold.x + 94 - middle * 0.49, hold.y + 65)
+        } else if r.drink {
+            let hold = mix(pt(594, 802), pt(lip.x + 18, lip.y + 49), r.toMouth)
+            right = pt(hold.x + 41, hold.y + 55)
+            item = mix(pt(574, 932), hold, r.right)
+        } else if r.relativeToLip {
+            right = pt(lip.x + right.x, lip.y + right.y)
+        }
+        var grips: [(CGPoint, CGFloat, Bool)] = []
+        func arm(_ near: Bool, _ goal: CGPoint, _ weight: CGFloat) {
+            guard weight > 0.001 else { return }
+            let start = near ? pt(410, 988) : pt(618, 970)
+            let sign: CGFloat = near ? -1 : 1
+            let base = pt((near ? 338 : 694) + r.sway * 0.22, 908)
+            let reach = min(1, hypot(goal.x - base.x, goal.y - base.y) / 450)
+            let arc = 4 * weight * (1 - weight)
+            var wrist = mix(start, goal, weight)
+            wrist.y -= 49 * arc
+            wrist.x += sign * 21 * arc
+            let delta = hypot(wrist.x - base.x, wrist.y - base.y)
+            let limit: CGFloat = r.touchFace ? 532 : 456
+            if delta > limit {
+                wrist = mix(base, wrist, limit / delta)
+            }
+            let rise = min(1, max(0, (954 - wrist.y) / 203))
+            let elbow = pt(base.x + sign * (21 * rise + 10 * arc) + (wrist.x - base.x) * 0.29,
+                           base.y - 48 * rise - 0.27 * max(0, 745 - wrist.y) + 19 * (1 - rise))
+            if r.touchFace {
+                let bend = mix(start, pt(220 - 39 * arc, 824 + 32 * arc), weight)
+                drawRaisedLeg(elbow: bend, wrist: wrist, unfold: min(1, 4 * weight))
+                grips.append((wrist, -0.66 * weight, true))
+                return
+            }
+            let span = LimbSpan(elbow, 80, wrist, 58, bend: sign * 0.16)
+            let shadow = LimbSpan(pt(elbow.x + 6, elbow.y + 11), 82, pt(wrist.x + 6, wrist.y + 11), 62)
+            fill(shadow.path, 0x582431, min(0.19, weight * 0.24))
+            // Feather the shoulder into the cream fur, keeping a solid forearm
+            // even when the wrist crosses back over the elbow.
+            let join = LimbSpan(pt(base.x, 806), 84, elbow, 80)
+            clip(join.path) {
+                let stops = [color(0xffddb2, 0), color(0xf4be95, 0.54), color(0x935540)]
+                if let gradient = CGGradient(colorsSpace: space, colors: stops as CFArray, locations: [0, 0.58, 1]) {
+                    g.drawLinearGradient(gradient, start: pt(base.x, 730), end: pt(elbow.x, max(800, elbow.y + 35)),
+                                         options: .drawsAfterEndLocation)
+                }
+            }
+            shade(span.path, [0x9f604b, 0x65362f, 0x3b2029],
+                  pt(elbow.x - 97, elbow.y - 46), pt(elbow.x + 93, elbow.y + 46))
+            clip(span.path) {
+                let light = SiameseLight(g)
+                light.limb(elbow, wrist, radius: 65, power: 0.60)
+                light.round(elbow.x, elbow.y, 83, 79, 0.47)
+                light.shadow(wrist.x, wrist.y + 13, 94, 69, 0.51)
+            }
+            let angle = sign * (rise * 0.54 + 0.22 * reach * weight)
+            if near {
+                let axis = atan2(elbow.x - wrist.x, wrist.y - elbow.y)
+                let length = max(1, hypot(elbow.x - wrist.x, elbow.y - wrist.y))
+                reaction.wristGear?(g, mix(wrist, elbow, min(0.72, 82 / length)), axis)
+            }
+            grips.append((wrist, angle, near))
+        }
+        arm(false, right, r.right)
+        arm(true, left, r.left)
+        if let center = item { r.prop?(g, center) }
+        for (wrist, angle, near) in grips {
+            g.saveGState()
+            g.translateBy(x: wrist.x, y: wrist.y)
+            g.rotate(by: angle)
+            g.scaleBy(x: near ? 1 : -1, y: 1)
+            if !near && r.peace > 0 {
+                for side: CGFloat in [-1,1] {
+                    let toe = LimbSpan(pt(side*23,-16), 31, pt(side*43,-83*r.peace), 24)
+                    shade(toe.path, [0x91523c,0x4b2427], pt(-32,-79), pt(42,-37))
+                    line(toe.path, ink, 3.4)
+                    fill(oval(side*42, -78*r.peace, 12, 17),0xf2a490)
+                }
+            }
+            let pad = path(-76, 5).c(-73,-44,-39,-55,-5,-55)
+                .q(46,-56,54,-32).c(84,-14,76,26,55,35)
+                .q(36,55,7,47).q(-22,57,-45,42).q(-74,39,-76,5).z
+            shade(pad, [0x8c4f3a, 0x59302e, 0x361d23], pt(-20,-61), pt(15,49))
+            line(path(-74,-5).q(-66,-52,-4,-54).q(34,-55,50,-36),0xffbf71,3.8)
+            line(path(57,-29).q(92,2,55,35).q(36,55,7,47).q(-22,57,-45,42),0x321a20,3.4)
+            for x: CGFloat in [-24, 13, 43] {
+                line(path(x,44).q(x + 9,-2,x - 9,-24),0x321a20,3.7)
+            }
+            g.restoreGState()
+        }
+    }
+
+    private func drawBackFoot() {
+        guard let tip = reaction.foot else { return }
+        let weight = reaction.footLift
+        let ankle = pt(931 + (tip.x - 931) * 0.46, 924 + 79 * weight)
+        let lower = LimbSpan(ankle, 60, tip, 46, bend: -0.26)
+        let upper = LimbSpan(pt(934, 849), 82, ankle, 59)
+        g.saveGState()
+        defer { g.restoreGState() }
+        g.translateBy(x: 934, y: 849)
+        g.scaleBy(x: weight, y: weight)
+        g.translateBy(x: -934, y: -849)
+        shade(upper.path, [0xffdcac, 0xcb876d, 0x734136], pt(926, 815), ankle)
+        shade(lower.path, [0xa9634a, 0x592e2c, 0x341b24], ankle, tip)
+        let paw = oval(tip.x, tip.y, 57, 40)
+        shade(paw, [0x8b4b38, 0x391e26], pt(tip.x,tip.y-40), pt(tip.x,tip.y+36))
+        line(paw, ink, 3)
+        for x: CGFloat in [-20, 8] {
+            line(path(tip.x+x,tip.y+36).q(tip.x+x-7,tip.y+15,tip.x+x,tip.y-14), ink, 4)
+        }
+    }
+
+    // The elbow stays below the ruff. Project the dressing on the curved
+    // forearm, independently of the fingertip rotation and key compression.
+    private struct TypingForearm {
+        static let bend: CGFloat = 0.20
+        let elbow, center: CGPoint
+        let angle, projection: CGFloat
+
+        static func elbow(for motion: SiameseTyping.Paw, near: Bool) -> CGPoint {
+            CGPoint(x: near ? 324 + 0.15 * motion.dx : 691 + 0.12 * motion.dx,
+                    y: 926 - 47 * motion.lift)
+        }
+
+        init(tip: CGPoint, motion: SiameseTyping.Paw) {
+            let reach = min(1, motion.reach * 2)
+            let roll = reach * reach * (3 - 2 * reach)
+            elbow = Self.elbow(for: motion, near: true)
+            let dx = tip.x - elbow.x, dy = tip.y - elbow.y
+            let length = hypot(dx, dy)
+            // Keep the band on the visible side when the shortened wrist
+            // points out of the screen, especially during the return stroke.
+            let exposed = min(1, max(0, (length - 62) / 78))
+            let amount = roll * exposed
+            let axis = atan2(-dx, max(4, dy))
+            let radius = 52 + 22 * amount
+            let t = min(0.84, radius / max(1, length))
+            let bend = Self.bend * amount
+            angle = -0.53 + (axis + 0.53) * roll - bend * (1 - 2 * t)
+            let radial = -0.53 + (axis + 0.53) * roll - bend * (1 - t)
+            center = CGPoint(x: tip.x + sin(radial) * radius, y: tip.y - cos(radial) * radius)
+            projection = 1 - 0.23 * roll * (1 - exposed)
+        }
+    }
+
+    private func drawChestTufts(_ bunch: CGFloat) {
+        line(path(328, 762).q(321, 795 - 14 * bunch, 355 + 22 * bunch, 835 - 21 * bunch)
+            .q(347 + 21 * bunch, 812 - 18 * bunch, 361 + 15 * bunch, 788 - 8 * bunch), 0x78423a, 2.5)
+        line(path(360 + 15 * bunch, 809 - 10 * bunch)
+            .q(364 + 22 * bunch, 856 - 20 * bunch, 404 + 36 * bunch, 878 - 23 * bunch)
+            .q(385 + 35 * bunch, 856 - 23 * bunch, 395 + 33 * bunch, 819 - 11 * bunch), 0x805049, 2.5)
+    }
+
+    // Reuse the very same coat markings at rest and when the wrist folds back.
+    private func drawNearPoint(_ a: CGFloat, _ lx: CGFloat, _ ly: CGFloat) {
+        let leftPoint = path(218 - 64 * a, 953 + 32 * a)
+            .c(308 - 99 * a, 837 + 39 * a, 411 - 85 * a, 900 - 34 * a, 471 - 86 * a, 976 - 16 * a)
+        leftPoint.l(469 - 110 * a, 1040).l(206 - 63 * a, 1046)
+        shade(leftPoint, [0x8c5544, 0x603532, 0x40202a], pt(260 - 51 * a, 907 - 38 * a), pt(308 + lx, 1004 + ly))
+        fill(path(258 - 71 * a, 936).q(326 - 65 * a, 845, 436 - 89 * a, 937)
+            .q(318 - 88 * a, 884, 276 - 94 * a, 976), 0x48232d, 0.65 * (1 - a))
+    }
+
+    private func drawFarPoint(_ b: CGFloat, _ rx: CGFloat, _ ry: CGFloat) {
+        let rightPoint = path(577 + rx - 33 * b, 992 + ry)
+            .c(606 + rx - 4 * b, 908 + ry - 6 * b, 719 + rx - 25 * b, 844 + ry, 785 + rx - 29 * b, 912 + ry)
+            .q(807 + rx, 983 + ry, 748 + rx, 1007 + ry).l(621 + rx, 1038 + ry)
+        shade(rightPoint, [0x865242, 0x613633, 0x39202a], pt(681 + rx, 879 + ry), pt(717 + rx, 989 + ry))
+        fill(path(578 + rx, 954 + ry).q(694 + rx, 835 + ry, 769 + rx, 926 + ry)
+            .q(729 + rx, 862 + ry, 620 + rx, 929 + ry), 0x4d2330, 0.72 * (1 - b))
+    }
+
+    private func drawTypingArm(elbow: CGPoint, tip: CGPoint, near: Bool, unfold: CGFloat) {
+        g.saveGState()
+        defer { g.restoreGState() }
+        let sign: CGFloat = near ? 1 : -1
+        g.translateBy(x: elbow.x, y: elbow.y)
+        g.scaleBy(x: sign, y: 1)
+        let x = (tip.x - elbow.x) * sign, y = tip.y - elbow.y
+        // Work in elbow space with positive x toward the chest. The two
+        // cubics share a tangent at the elbow, including outward reaches.
+        let length = hypot(x, y)
+        let turn = atan2(x, max(40, y))
+        let out = min(1, max(0, -x / 105))
+        let sx = 56 * cos(turn), sy = 56 * sin(turn)
+        let top = 786 - elbow.y
+        let outside = near ? 275 - elbow.x : elbow.x - 685
+        let bend = pt((near ? -84 : -80) + 8 * out, -2 - 30 * out)
+        let tangent = pt(-38 * out, 47 - 14 * out)
+        let fold = 1 + 0.9 * (1 - unfold)
+        let sweep = x * (x < 0 ? 0.24 : 0.60 + 0.26 * (1 - unfold))
+        let edge = path(outside, top)
+            .c(outside - 8, top + 44, bend.x - tangent.x, bend.y - tangent.y, bend.x, bend.y)
+            .c(bend.x + tangent.x * fold, bend.y + tangent.y * fold,
+               x - sx - sweep, 0.68 * y + sy, x - sx, y + sy)
+            .q(x + sy, y + sx, x + sx, y - sy)
+            .c(0.64 * x + sx, 0.72 * y - sy, 76, 1 + 54 * out, 67, -38)
+            .q(54, top + 38, 29, top)
+            .q(0, top - 7, outside, top).z
+        clip(edge) {
+            // Composite the lit coat once so its dark base never outlines the cream fur.
+            g.beginTransparencyLayer(auxiliaryInfo: nil)
+            defer { g.endTransparencyLayer() }
+            // Start the opaque coat inside the solid cream band of the
+            // chest gradient. Only the highlight above it blends into fur.
+            let join = top + 0.29 * (25 - top)
+            let bounds = edge.boundingBox
+            g.saveGState()
+            g.clip(to: CGRect(x: bounds.minX, y: join, width: bounds.width, height: bounds.maxY - join))
+            let coat = CGGradient(colorsSpace: space,
+                colors: [0x432128, 0x5b2d2b, 0x66332f, 0x804036, 0x9b5948].map { color($0) } as CFArray,
+                locations: [0, 0.28, 0.55, 0.8, 1])!
+            g.drawRadialGradient(coat, startCenter: pt(x, y), startRadius: 18,
+                                 endCenter: pt(x, y), endRadius: max(166, length + 66),
+                                 options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+            let light = SiameseLight(g)
+            light.limb(.zero, pt(x, y), radius: 61, power: 0.56 * unfold)
+            light.shadow(20, 16, 114, 69, 0.26 * (1 - unfold))
+            g.restoreGState()
+            let warm = CGGradient(colorsSpace: space,
+                colors: [color(0xffdbb2, 0), color(0xffdbb2), color(0xffdbb2), color(0xf1bd96),
+                         color(0xd59873, 0.56), color(0xbf6a54, 0)] as CFArray,
+                locations: [0, 0.18, 0.36, 0.52, 0.74, 1])!
+            g.drawLinearGradient(warm, start: pt(0, top), end: pt(near ? -11 : 10, 25), options: [])
+            if unfold < 1 {
+                g.scaleBy(x: sign, y: 1)
+                g.translateBy(x: -elbow.x, y: -elbow.y)
+                g.setAlpha(1 - unfold)
+                if near { drawNearPoint(0, 0, 0) }
+                else { drawFarPoint(0, 0, 0) }
+            }
+        }
+        if near {
+            g.setAlpha(unfold)
+            let drift = (926 - elbow.y) * 0.26
+            g.translateBy(x: -elbow.x, y: -elbow.y - drift)
+            let fringe = path(324, 764).q(320, 799, 355, 835).q(350, 816, 360, 793)
+                .q(360, 847, 404, 880).q(388, 843, 405, 791).l(390, 756).z
+            clip(fringe) {
+                let tips = CGGradient(colorsSpace: space,
+                    colors: [color(0xffdfb7, 0), color(0xffdbb3), color(0xe9b48e)] as CFArray,
+                    locations: [0, 0.44, 1])!
+                g.drawLinearGradient(tips, start: pt(365, 775), end: pt(379, 889), options: .drawsAfterEndLocation)
+            }
+            g.setAlpha(1)
+            drawChestTufts(0)
+        }
+    }
+
     private func drawPaws() {
         let far = path(550, 959).q(551, 940, 576, 936)
             .q(613, 920, 642, 937).q(704, 939, 690, 981)
@@ -1465,31 +1873,27 @@ struct SiameseIdle {
             }
             // Transfer support to the typing arm as the raised wrist returns.
             let reach = grooming ? motion.reach * travel * travel : motion.reach
+            let tip = pt(endX, endY)
+            let arm = near && !grooming && reaction.wristGear != nil && extensionAmount == 0 && hold == 0
+                ? TypingForearm(tip: tip, motion: motion) : nil
             if reach > 0 && extensionAmount < 0.45 {
                 let unfold = min(1, reach * 2)
-                let baseX = grooming ? wrist.x : x
-                let baseY = grooming ? wrist.y : y
-                let base = pt(baseX + ((near ? 342 : 692) - baseX) * unfold, baseY + (939 - baseY) * unfold)
-                let tip = pt(endX, endY)
-                let arm = LimbSpan(base, 24 + 40 * unfold, tip, 24 + 22 * unfold, bend: near ? 0.32 : -0.32)
-                shade(arm.path, [0x60312d, 0x743d32, 0x401e23], pt(base.x, 886), pt(endX, endY + 20))
-                arm.paint(in: g) {
-                    if !near { g.scaleBy(x: -1, y: 1) }
-                    let h = arm.length
-                    let alpha = min(1, h / 120)
-                    fill(path(52, -6).q(27, h * 0.4, 49, h).l(72, h).l(78, -22).z,
-                         0x311522, 0.35 * alpha)
-                    fill(path(-60, -20).q(-83, h * 0.33, -44, h).q(-63, h * 0.43, -60, -20),
-                         0xf9a461, 0.32 * alpha)
-                }
-                clip(arm.path) {
-                    fill(path(base.x - 66, 932).q(base.x, 849, base.x + 65, 928)
-                        .q(base.x, 876, base.x - 66, 932), 0xd88c5c, 0.37)
-                }
+                let elbow = arm?.elbow ?? TypingForearm.elbow(for: motion, near: near)
+                drawTypingArm(elbow: elbow, tip: tip, near: near, unfold: unfold)
             }
             if grooming {
                 drawGroomingPaw(at: pt(endX, endY), details: details)
                 return
+            }
+            defer {
+                if let arm, let cuff = reaction.wristGear {
+                    g.saveGState()
+                    g.translateBy(x: arm.center.x, y: arm.center.y)
+                    g.rotate(by: arm.angle)
+                    g.scaleBy(x: 1 - 0.06 * motion.reach, y: arm.projection)
+                    cuff(g, .zero, 0)
+                    g.restoreGState()
+                }
             }
             g.saveGState()
             defer { g.restoreGState() }
@@ -1513,10 +1917,20 @@ struct SiameseIdle {
             fill(p, 0x3e2028, 0.24 - 0.15 * motion.lift)
             g.restoreGState()
             shade(p, [0x754033, 0x57312c, 0x3a2225], pt(494, 932), pt(503, 1036))
-            line(p, 0x2b171d, 3.7)
+            if reach > 0 && extensionAmount < 0.45 {
+                // The upper rim belongs to the forearm, not a closed paw.
+                g.saveGState()
+                g.clip(to: CGRect(x: x - 100, y: y - 75 + min(1, reach * 2) * 69, width: 200, height: 166))
+                line(p, 0x2b171d, 3.7)
+                g.restoreGState()
+            } else {
+                line(p, 0x2b171d, 3.7)
+            }
             details()
+            if near && arm == nil { reaction.wristGear?(g, pt(384, 943), -0.53) }
         }
         func rightPaw() {
+            guard reaction.right <= 0.001 else { return }
             wrist(typing.right, near: false, outline: far) {
                 fill(path(558, 992).q(550, 957, 584, 943).q(561, 963, 562, 997), 0x2f161c)
                 fill(path(592, 1008).q(580, 976, 615, 947).q(589, 980, 596, 1010), 0x2f161c)
@@ -1534,18 +1948,75 @@ struct SiameseIdle {
                     .q(404, 938, 394, 947).l(388, 943).q(364, 958, 365, 966)
                     .q(346, 958, 329, 995), 0xffbb63)
         }
-        if motion.reach > 0 || motion.lift > 0 {
-            drawMousePat(near, details: nearDetails)
-        } else if nuzzle.lift > 0 || nuzzle.settle > 0 {
-            drawNuzzlePaw(near, details: nearDetails)
-        } else {
-            wrist(typing.left, near: true, outline: near, details: nearDetails)
+        if reaction.left <= 0.001 {
+            if motion.reach > 0 || motion.lift > 0 {
+                drawMousePat(near, details: nearDetails)
+            } else if nuzzle.lift > 0 || nuzzle.settle > 0 {
+                drawNuzzlePaw(near, details: nearDetails)
+            } else {
+                wrist(typing.left, near: true, outline: near, details: nearDetails)
+            }
         }
         if stretch.far > 0 { rightPaw() }
     }
 
     // Desk is a separate pass. Feet stay behind the case, toes overlap the far key row.
-    private func drawDesk() {
+    private struct DeskColors {
+        let chassis: [Int]
+        let rim, deck, well, side, edge: Int
+        let cap, accent, mouse: [Int]
+        let accentSide, wheel, legend, highlight: Int
+
+        static let milk = DeskColors(
+            chassis: [0x966b56, 0xffdfbd, 0xc89478], rim: 0x422126, deck: 0xffdfbe, well: 0x543830,
+            side: 0xc49b7e, edge: 0x986a51, cap: [0xfffbeb, 0xffe6c4], accent: [0xffe186, 0xf7ac3a],
+            mouse: [0xffffe5, 0xffdfbd, 0xc4907b], accentSide: 0xb67733, wheel: 0xf4ae29,
+            legend: 0x543527, highlight: 0xffab44)
+        static let midnight = DeskColors(
+            chassis: [0x10121b, 0x414650, 0x1e2029], rim: 0x12131b, deck: 0x2e323e, well: 0x101118,
+            side: 0x242634, edge: 0x151722, cap: [0x565a68, 0x343742], accent: [0xe2ff8d, 0xa8db36],
+            mouse: [0x585d6a, 0x363946, 0x20212b], accentSide: 0x648627, wheel: 0xc5f044,
+            legend: 0xf0f3fa, highlight: 0xc2f054)
+        static let retro = DeskColors(
+            chassis: [0x5f5b52, 0xc6bfb1, 0x928b7e], rim: 0x423c37, deck: 0xaaa393, well: 0x57534c,
+            side: 0x9d9689, edge: 0x736d65, cap: [0xf6f2e5, 0xd1cab8], accent: [0xffab7d, 0xe16e41],
+            mouse: [0xf5f1e6, 0xd7cdb9, 0x928879], accentSide: 0x9e4e2d, wheel: 0xe47541,
+            legend: 0x34312f, highlight: 0xff925f)
+    }
+
+    // Cache the glyphs, not their color, position or depth. The keyboard faces the cat.
+    private static let legends = Dictionary(uniqueKeysWithValues: KeyboardLayout.keycaps.map { key in
+        let font = CTFontCreateWithName("HelveticaNeue-Bold" as CFString, key.legend.count > 1 ? 17 : 21, nil)
+        let text = NSAttributedString(string: key.legend, attributes: [
+            NSAttributedString.Key(kCTFontAttributeName as String): font,
+            NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true
+        ])
+        let line = CTLineCreateWithAttributedString(text)
+        return (key.key, (line, CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)))
+    })
+
+    private func drawLegend(_ key: PhysicalKey, center: CGPoint, ink: CGColor) {
+        guard let (line, bounds) = Self.legends[key] else { return }
+        g.saveGState()
+        let matrix = g.textMatrix
+        g.translateBy(x: center.x, y: center.y)
+        g.rotate(by: -0.052)
+        g.scaleBy(x: -1, y: 1)
+        g.textMatrix = .identity
+        g.textPosition = pt(-bounds.midX, -bounds.midY)
+        g.setFillColor(ink)
+        CTLineDraw(line, g)
+        g.textMatrix = matrix
+        g.restoreGState()
+    }
+
+    private func drawDesk(_ theme: KeyboardTheme, showLegends: Bool, keyGlow: [PhysicalKey: CGFloat]) {
+        let palette: DeskColors
+        switch theme {
+        case .classicMilk: palette = .milk
+        case .midnightHacker: palette = .midnight
+        case .retroCream: palette = .retro
+        }
         let base = path(240, 1013).l(934, 980).q(978, 976, 991, 999)
             .l(1096, 1127).l(1099, 1141).q(1103, 1153, 1084, 1157)
             .l(281, 1208).q(256, 1210, 252, 1190).l(226, 1031).q(224, 1015, 240, 1013).z
@@ -1553,13 +2024,13 @@ struct SiameseIdle {
         g.translateBy(x: 8, y: 11)
         fill(base, 0x462a4d, 0.54)
         g.restoreGState()
-        shade(base, [0x966b56, 0xffdfbd, 0xc89478], pt(276, 1001), pt(300, 1214))
-        line(base, ink, 4)
+        shade(base, palette.chassis, pt(276, 1001), pt(300, 1214))
+        line(base, palette.rim, 4)
         let top = path(242, 1012).l(960, 979).q(978, 978, 988, 992)
             .l(1095, 1117).q(1108, 1130, 1089, 1133).l(276, 1185)
             .q(249, 1187, 247, 1169).l(225, 1032).q(223, 1015, 242, 1012).z
-        fill(top, 0xffdfbe)
-        line(top, 0x673e34, 3)
+        fill(top, palette.deck)
+        line(top, palette.rim, 3)
         // Project a five-row switch grid into the same perspective as the design.
         func keyPoint(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
             SiameseTyping.keyPoint(x, y)
@@ -1573,46 +2044,48 @@ struct SiameseIdle {
             }
             return p.z
         }
-        fill(cap(0, 0, 15, 5, 0), 0x543830)
-        for (row, widths) in SiameseTyping.rows.enumerated() {
-            var x: CGFloat = 0
-            for width in widths {
-                let y = CGFloat(row)
-                let accent = (row == 0 && x == 0) || (row == 4 && x + width == 15)
-                let side = cap(x + 0.02, y + 0.05, width - 0.04, 0.92, 0)
-                fill(side, accent ? 0x427272 : 0xc49b7e)
-                line(side, 0x654033, 1.8)
-                let key = side
-                let hit = key.contains(typing.left.target) ? typing.left : typing.right
-                let active = key.contains(hit.target)
-                let foot = knead.left.glow > 0 && key.contains(knead.left.target) ? knead.left : knead.right
-                let contact = foot.glow > 0 && key.contains(foot.target)
-                let depth = 6 * (active ? hit.pressure : (contact ? foot.pressure : 0))
-                let glow = active ? hit.glow : (contact ? foot.glow : 0)
-                let face = cap(x + 0.047, y + 0.08, width - 0.095, 0.79, 8 - depth)
-                shade(
-                    face, accent ? [0xbce6d7, 0x74b7b1] : [0xfff2d9, 0xfbd9b6], keyPoint(x, y - 0.15),
-                    keyPoint(x, y + 0.6))
-                line(face, 0x986a51, 1.35)
-                if glow > 0 {
-                    g.saveGState()
-                    g.setAlpha(glow)
-                    g.setShadow(offset: .zero, blur: contact ? 14 : 6, color: color(0xffab44))
-                    if contact {
-                        let point = foot.target
-                        fill(oval(point.x, point.y + 4, 64, 15), 0xffaf3e, 0.83)
-                    }
-                    fill(face, 0xffac47)
-                    line(face, 0xfff7ca, 3.5)
-                    g.restoreGState()
+        fill(cap(0, 0, 15, 5, 0), palette.well)
+        let normalInk = color(palette.legend)
+        let accentInk = color(0x31271c)
+        for keycap in KeyboardLayout.keycaps.reversed() {
+            let width = keycap.widthUnits * 15
+            let x = (1 - keycap.xUnits - keycap.widthUnits) * 15
+            let y = CGFloat(4 - keycap.row)
+            let accent = keycap.isAmberAccent
+            let side = cap(x + 0.02, y + 0.05, width - 0.04, 0.92, 0)
+            fill(side, accent ? palette.accentSide : palette.side)
+            line(side, palette.rim, 1.8)
+            let hit = side.contains(typing.left.target) ? typing.left : typing.right
+            let active = side.contains(hit.target)
+            let foot = knead.left.glow > 0 && side.contains(knead.left.target) ? knead.left : knead.right
+            let contact = foot.glow > 0 && side.contains(foot.target)
+            let depth = 6 * (active ? hit.pressure : (contact ? foot.pressure : 0))
+            let glow = max(keyGlow[keycap.key] ?? 0, active ? hit.glow : (contact ? foot.glow : 0))
+            let face = cap(x + 0.047, y + 0.08, width - 0.095, 0.79, 8 - depth)
+            shade(face, accent ? palette.accent : palette.cap, keyPoint(x, y - 0.15), keyPoint(x, y + 0.6))
+            line(face, palette.edge, 1.35)
+            if glow > 0 {
+                g.saveGState()
+                g.setAlpha(glow)
+                g.setShadow(offset: .zero, blur: contact ? 14 : 6, color: color(palette.highlight))
+                if contact {
+                    let point = foot.target
+                    fill(oval(point.x, point.y + 4, 64, 15), palette.highlight, 0.83)
                 }
-                x += width
+                fill(face, palette.highlight)
+                line(face, 0xfff7ca, 3.5)
+                g.restoreGState()
+            }
+            if showLegends {
+                var center = keyPoint(x + width * (keycap.key == .space ? 0.82 : 0.5), y + 0.475)
+                center.y += depth - 8
+                drawLegend(keycap.key, center: center, ink: accent || glow > 0.5 ? accentInk : normalInk)
             }
         }
         g.saveGState()
         defer { g.restoreGState() }
-        g.translateBy(x: 0, y: 1150)
-        g.scaleBy(x: 1, y: 1 - 0.055 * motion.press)
+        g.translateBy(x: reaction.mouse.x, y: 1150 + reaction.mouse.y)
+        g.scaleBy(x: 1, y: 1 - 0.055 * max(motion.press, reaction.press))
         g.translateBy(x: 0, y: -1150)
         let mouse = path(34, 1091).c(75, 989, 178, 989, 200, 1046)
             .q(220, 1086, 169, 1124).q(123, 1172, 62, 1146).q(19, 1129, 34, 1091).z
@@ -1620,19 +2093,19 @@ struct SiameseIdle {
         g.translateBy(x: 9, y: 10)
         fill(mouse, 0x523853, 0.49)
         g.restoreGState()
-        shade(mouse, [0xffffe5, 0xffdfbd, 0xc4907b], pt(66, 1031), pt(149, 1135))
+        shade(mouse, palette.mouse, pt(66, 1031), pt(149, 1135))
         clip(mouse) {
             fill(
                 path(26, 1109).q(69, 1166, 144, 1093)
-                    .q(190, 1035, 221, 1052).l(224, 1189).l(31, 1171), 0x9e6e64, 0.56)
-            line(path(70, 1135).q(87, 1062, 159, 1014), 0x58382d, 2.4)
+                    .q(190, 1035, 221, 1052).l(224, 1189).l(31, 1171), palette.side, 0.56)
+            line(path(70, 1135).q(87, 1062, 159, 1014), palette.rim, 2.4)
         }
-        line(mouse, ink, 3.5)
+        line(mouse, palette.rim, 3.5)
         let wheel = path(79, 1085).q(93, 1044, 114, 1057).q(119, 1064, 99, 1092)
             .q(89, 1097, 79, 1085).z
-        fill(wheel, 0x77b3a9)
+        fill(wheel, palette.wheel)
         if motion.press > 0 { fill(wheel, 0xffbd68, motion.press) }
-        line(wheel, ink, 2.8)
+        line(wheel, palette.rim, 2.8)
     }
 }
 

@@ -64,6 +64,8 @@ struct CatProfile {
     std::optional<int> power = std::nullopt;
     /// 体力（0…100，第 8 版起）：旧版本没写，当满的
     std::optional<int> stamina = std::nullopt;
+    std::optional<bool> accountCombat = std::nullopt;
+    std::optional<bool> siameseSanta = std::nullopt;
 
     /// 名字最长几个字：顶在头上的小牌子放得下
     static constexpr int maxNameLength = 12;
@@ -92,6 +94,8 @@ struct CatProfile {
         if (injuries) out.set("injuries", codable::stringArray(*injuries));
         if (power) out.set("power", *power);
         if (stamina) out.set("stamina", *stamina);
+        if (accountCombat) out.set("accountCombat", *accountCombat);
+        if (siameseSanta) out.set("siameseSanta",*siameseSanta);
         return out;
     }
 
@@ -112,6 +116,8 @@ struct CatProfile {
             if (!p.petSpec) return std::nullopt;
         }
         // 局域网里别人发来的：最多认几条，认不出的伤由用的地方丢掉
+        if (auto flag = json.find("accountCombat")) p.accountCombat = flag->asBool();
+        if (auto santa=json.find("siameseSanta")) p.siameseSanta=santa->asBool();
         p.injuries = codable::optionalStringArray(json, "injuries", ok);
         if (p.injuries && p.injuries->size() > 8) p.injuries->resize(8);
         // 战斗力、体力解不开（小数、字符串）就当没写，不连累整张名片
@@ -129,7 +135,7 @@ struct CatProfile {
 inline bool operator==(const CatProfile& a, const CatProfile& b) {
     return a.name == b.name && a.breed == b.breed && a.coat == b.coat && a.eye == b.eye && a.petID == b.petID &&
            a.accessory == b.accessory && a.petSpec == b.petSpec && a.injuries == b.injuries && a.power == b.power &&
-           a.stamina == b.stamina;
+           a.stamina == b.stamina && a.accountCombat == b.accountCombat && a.siameseSanta==b.siameseSanta;
 }
 inline bool operator!=(const CatProfile& a, const CatProfile& b) { return !(a == b); }
 
@@ -1180,6 +1186,8 @@ struct VisitMailbox {
     };
 
     static constexpr size_t capacity = 10;
+    size_t unread = 0;
+    void markRead() { unread = 0; }
 
     /// 最近的在前面
     const std::vector<Letter>& letters() const { return letters_; }
@@ -1187,6 +1195,7 @@ struct VisitMailbox {
     void receive(const std::string& sender, const std::string& text, Date date,
                  std::optional<std::vector<uint8_t>> imageData = std::nullopt) {
         letters_.insert(letters_.begin(), Letter{sender, VisitLetter::clean(text), date, std::move(imageData)});
+        unread = std::min(capacity, unread + 1);
         if (letters_.size() > capacity) letters_.resize(capacity);
     }
 

@@ -1,8 +1,10 @@
 // Exercises the same portable C++ client and protocol used by the Win32 application.
 // curl replaces only WinHTTP for macOS-hosted integration tests. No production credentials.
 #include "CloudVisitClient.hpp"
+#include "RankedArena.hpp"
 #include "VisitProtocol.hpp"
 #include <curl/curl.h>
+#include <atomic>
 #include <iostream>
 #include <cstdlib>
 using namespace coolcat;
@@ -57,8 +59,45 @@ static void waitFor(const std::string& label, std::initializer_list<CloudVisitCl
     }
     check(condition(), label);
 }
+static void rankedMenuTests(const std::string& base) {
+    struct Menu {
+        std::vector<std::string> items;
+        int submenu(int, const std::string&) { return 1; }
+        void add(int, const std::string& title, bool, std::function<void()> = {}, bool = false) {
+            items.push_back(title);
+        }
+    };
+    CloudVisitClient client(transport(base));
+    RankedArena arena(client, {}, {});
+    auto menu = [&] { Menu builder; arena.append(0, builder); return builder.items; };
+    using Titles = std::vector<std::string>;
+    check(menu() == Titles{"请到「设置 → 公网社交」登录小聚账号"}, "signed out");
+    client.restore("local-test-token");
+    check(menu() == Titles{"暂未连上小聚，正在自动重试…"}, "restoring session");
+    client.connected = true;
+    client.user.id = 1;
+    check(menu() == Titles{"已连接小聚，服务器暂未返回正式赛数据"}, "missing battle");
+    client.battle = Json::object().set("power", 10);
+    check(menu().size() > 1, "ranked ready");
+    client.connected = false;
+    check(menu() == Titles{"暂未连上小聚，正在自动重试…"}, "stale battle while offline");
+    std::cout << "PASS: ranked menu states and stale battle" << std::endl;
+}
 static void accountTests(const std::string& base) {
-    CloudVisitClient a(transport(base)), b(transport(base));
+    rankedMenuTests(base);
+    MemoryDefaults store;
+    AccountCombat stats(store);
+    std::atomic<int> attempts{0};
+    auto flaky = [http = transport(base), &attempts](const auto& path, const auto& body, const auto& token) {
+        auto response = http(path, body, token);
+        if (path == "poll" && body.find("\"efforts\"") != std::string::npos && response.code == 200 && ++attempts == 1)
+            return CloudVisitClient::Response{0, "", "lost acknowledgement"};
+        return response;
+    };
+    CloudVisitClient a(flaky), b(transport(base));
+    a.combat = &stats;
+    a.battleCard = [](Json& body) { body.set("battleVersion", 2); };
+    a.arenaPower = [] { return 79; };
     std::string saved;
     int saves = 0;
     a.saveToken = [&](const std::string& token) {
@@ -74,6 +113,9 @@ static void accountTests(const std::string& base) {
     a.login("alice", "local-test-password");
     b.login("bobby", "local-test-password");
     waitFor("C++ account login", {&a, &b}, [&] { return a.connected && b.connected; });
+    stats.spend(CombatPower::Bout::casual, true);
+    waitFor("lost poll response retried", {&a, &b}, [&] { return stats.pending().empty(); });
+    check(attempts >= 2 && stats.power() == 10 && stats.stamina() == 90, "lost ack charged exactly once");
     check(!saved.empty() && saves == 1, "only token passed to credential storage");
     check(a.visibility == "private" && a.directory.empty(), "private by default");
     a.setVisibility("public");
@@ -106,6 +148,7 @@ static void accountTests(const std::string& base) {
     waitFor("replacement login invalidates saved token", {&a, &b, &restored, &replacement},
             [&] { return replacement.connected && !a.loggedIn && !restored.loggedIn; });
     check(saved.empty(), "401 deletes old credentials");
+    check(!stats.active(), "401 clears combat cache selection");
     replacement.updateFriend(replacement.friends[0].id, "remove");
     waitFor("remove friend", {&replacement, &b},
             [&] { return replacement.friends.empty() && b.friends.empty() && !replacement.busy; });
@@ -124,12 +167,23 @@ static void accountTests(const std::string& base) {
               << std::endl;
 }
 static void interoperability(const std::string& base) {
+    MemoryDefaults store;
+    AccountCombat stats(store);
     CloudVisitClient c(transport(base));
+    c.combat = &stats;
     c.configure(true, "device-cpp-bobby", "小白", "open", 7);
+    c.battleCard = [](Json& body){
+        body.set("battleVersion",2).set("card",Json::object().set("petID","siamese-v2")
+            .set("siameseSanta",true).set("coat","siamese").set("accessory","none"));
+    };
     c.arenaPower = [] { return 33; };
     c.reportsClaw = true;
     c.login("bobby", "local-test-password");
     waitFor("C++ login", {&c}, [&] { return c.connected; });
+    check(stats.ready() && stats.power() == 10 && stats.stamina() == 100, "server ignores local 33");
+    stats.spend(CombatPower::Bout::friendly, true);
+    waitFor("C++ claw stamina ack", {&c}, [&] { return stats.pending().empty(); });
+    check(stats.power() == 10 && stats.stamina() == 90, "C++ server claw cost only");
     c.setVisibility("public");
     bool accepted = false, hostDone = false, guestDone = false, revoked = false, welcome = false;
     bool challengedBySwift = false, dueled = false, arenaClosed = false;
@@ -212,6 +266,28 @@ static void interoperability(const std::string& base) {
             return !c.friends.empty() && c.friends[0].online && !c.busy;
         },
         25);
+    waitFor("ranked invitation",{&c},[&]{ return !cloudjson::array(c.battle,"matches").empty(); });
+    auto id = cloudjson::text(cloudjson::array(c.battle,"matches").front(),"id");
+    bool replayed=false;
+    c.battleCommand(Json::object().set("op","accept").set("id",id),[&](const Json& reply){
+        check(reply.find("match")!=nullptr,"server accepted");
+        auto result=ranked::parse(*reply.find("match"),c.user.id);
+        check(result && result->match.mySide==ArenaScript::Side::challenged,"C++ mirrored report");
+        const auto& opponent=result->match.opponent;
+        check(opponent.petSpec && opponent.petSpec->id=="custom-apricot" && opponent.accessory=="bow"
+            && opponent.injuries && opponent.injuries->at(0)=="scratch","Swift custom appearance");
+        check(result->match.homeCard()->siameseSanta.value_or(false),"C++ Santa snapshot");
+        const auto& s=result->match.script;
+        std::cout<<"official "<<id;
+        for (auto part:s.contacts) {
+            const double t=s.playbackTime(part.ms/1000.0+7.1+1e-8);
+            std::cout<<" "<<part.ms<<"-"<<s.health(ArenaScript::Side::challenger,t)
+                     <<"-"<<s.health(ArenaScript::Side::challenged,t);
+        }
+        std::cout<<" end-"<<std::llround(s.playbackDuration()*1000)<<std::endl;
+        replayed=true;
+    });
+    waitFor("C++ report playback",{&c},[&]{ return replayed; });
     waitFor("Swift visits C++", {&c}, [&] { return hostDone; }, 25);
     CatProfile profile{"小白", "大橘", "orange", "amber", std::nullopt, "none"};
     guest = c.connect(c.friends[0].id);

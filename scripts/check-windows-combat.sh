@@ -7,4 +7,8 @@ CHECK_DIR="$(mktemp -d)"
 trap 'rm -rf "$CHECK_DIR"' EXIT
 clang++ -std=c++17 -O1 -Wall -Wextra -Werror -I "$ROOT/windows/src/core" \
     -o "$CHECK_DIR/check" "$ROOT/tests/windows-core/combat/main.cpp"
+if command -v php >/dev/null; then
+    php "$ROOT/tests/siamese-arena/official.php" > "$CHECK_DIR/reports.json"
+    export COOLCAT_TEST_REPORTS="$CHECK_DIR/reports.json"
+fi
 "$CHECK_DIR/check"

@@ -53,3 +53,53 @@ CREATE TABLE IF NOT EXISTS xj_locks (
  id INT PRIMARY KEY, cleaned DOUBLE NOT NULL DEFAULT 0
 ) ENGINE=InnoDB;
 INSERT IGNORE INTO xj_locks(id) VALUES (1),(2);
+CREATE TABLE IF NOT EXISTS battle_accounts (
+ uid INT PRIMARY KEY, power INT NOT NULL DEFAULT 10, xp INT NOT NULL DEFAULT 0,
+ stamina DOUBLE NOT NULL DEFAULT 100, updated DOUBLE NOT NULL, roam_until DOUBLE NOT NULL DEFAULT 0,
+ style INT, card TEXT, token BINARY(64), ready TINYINT NOT NULL DEFAULT 0,
+ source VARCHAR(24) NOT NULL DEFAULT 'new', imported DOUBLE, fish INT NOT NULL DEFAULT 5,
+ fish_day INT NOT NULL DEFAULT 0, wins INT NOT NULL DEFAULT 0, losses INT NOT NULL DEFAULT 0,
+ FOREIGN KEY(uid) REFERENCES users(id)
+) ENGINE=InnoDB CHARACTER SET utf8mb4;
+INSERT IGNORE INTO battle_accounts(uid,power,updated,source,imported)
+ SELECT user_id,power,UNIX_TIMESTAMP(),'legacy-unverified',UNIX_TIMESTAMP()
+ FROM cat_devices WHERE power BETWEEN 1 AND 100;
+CREATE TABLE IF NOT EXISTS battle_ledger (
+ uid INT NOT NULL, kind VARCHAR(16) NOT NULL, ref VARBINARY(64) NOT NULL,
+ day INT NOT NULL, ts DOUBLE NOT NULL, xp INT NOT NULL DEFAULT 0, fish INT NOT NULL DEFAULT 0,
+ PRIMARY KEY(uid,kind,ref), INDEX(uid,day,kind), FOREIGN KEY(uid) REFERENCES users(id)
+) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS battle_matches (
+ id BINARY(32) PRIMARY KEY, a INT NOT NULL, b INT NOT NULL, pair_key VARBINARY(32) NOT NULL,
+ phase VARCHAR(12) NOT NULL, deadline DOUBLE NOT NULL, accepted DOUBLE, day INT,
+ header TEXT NOT NULL, report MEDIUMTEXT, settlement TEXT,
+ INDEX(phase,deadline), INDEX(pair_key,accepted), INDEX(a,phase), INDEX(b,phase),
+ FOREIGN KEY(a) REFERENCES users(id), FOREIGN KEY(b) REFERENCES users(id)
+) ENGINE=InnoDB CHARACTER SET utf8mb4;
+CREATE TABLE IF NOT EXISTS battle_seats (
+ bout BINARY(32) NOT NULL, uid INT NOT NULL, side INT, stake INT NOT NULL DEFAULT 0,
+ payout INT NOT NULL DEFAULT 0, PRIMARY KEY(bout,uid), INDEX(uid,bout),
+ FOREIGN KEY(bout) REFERENCES battle_matches(id), FOREIGN KEY(uid) REFERENCES users(id)
+) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS battle_pending (
+ uid INT NOT NULL, kind VARCHAR(16) NOT NULL, ref VARBINARY(64) NOT NULL,
+ bout BINARY(32) NOT NULL, ts DOUBLE NOT NULL,
+ PRIMARY KEY(uid,kind,ref), INDEX(bout,ts), FOREIGN KEY(bout) REFERENCES battle_matches(id)
+) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS battle_odds (
+ version INT NOT NULL, lhs INT NOT NULL, rhs INT NOT NULL, gap INT NOT NULL, odds INT NOT NULL,
+ PRIMARY KEY(version,lhs,rhs,gap)
+) ENGINE=InnoDB;
+INSERT IGNORE INTO xj_locks(id) VALUES (3);
+CREATE TABLE IF NOT EXISTS battle_podium (
+ uid INT PRIMARY KEY, wins INT NOT NULL DEFAULT 0, losses INT NOT NULL DEFAULT 0,
+ alias_code CHAR(8) NOT NULL, INDEX(wins,losses,uid), FOREIGN KEY(uid) REFERENCES users(id)
+) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS battle_bulletins (
+ bout BINARY(32) PRIMARY KEY, winner INT NOT NULL, loser INT NOT NULL, ko TINYINT NOT NULL,
+ reveal_at DOUBLE NOT NULL, published DOUBLE, champion INT, crowned TINYINT NOT NULL DEFAULT 0,
+ INDEX(published,reveal_at), INDEX(reveal_at,bout), FOREIGN KEY(bout) REFERENCES battle_matches(id)
+) ENGINE=InnoDB;
+INSERT IGNORE INTO battle_podium(uid,wins,losses,alias_code)
+ SELECT uid,wins,losses,LEFT(SHA2(UUID(),256),8) FROM battle_accounts WHERE wins+losses>0;
+INSERT IGNORE INTO xj_locks(id) VALUES (4);

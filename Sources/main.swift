@@ -51,6 +51,13 @@ if let idx = CommandLine.arguments.firstIndex(of: "--render-siamese-preview"),
     exit(0)
 }
 
+// Offline Siamese skill replay. No matchmaking or writes to player stats.
+if let idx = CommandLine.arguments.firstIndex(of: "--render-siamese-arena"),
+   idx + 1 < CommandLine.arguments.count {
+    ArenaPreview.renderSiamese(toDirectory: CommandLine.arguments[idx + 1])
+    exit(0)
+}
+
 // 打架效果图（调试用）
 if let idx = CommandLine.arguments.firstIndex(of: "--render-notebook"),
    idx + 1 < CommandLine.arguments.count {
@@ -1031,8 +1038,9 @@ func renderBondPreviewSheet(to path: String) {
 
 /// 体型对比：坐在键盘前的小猫 vs 屏幕上同比例的侧身小猫（脚底对齐座位高度）
 func renderRoamCompare(to path: String) {
-    let k = CatRenderer.walkerArtScale
-    let width: CGFloat = 360 + 4 * CatRenderer.walkerCanvas.width * k * 0.62, height: CGFloat = 320
+    let k = CatRenderer.walkerArtScale * CatRenderer.desktopMagnification(for: CatSettings.shared.customPetID)
+    let column = CatRenderer.walkerCanvas.width * k
+    let width: CGFloat = 360 + 4 * column, height: CGFloat = 320
     let scale: CGFloat = 2
     guard let ctx = CGContext(data: nil, width: Int(width * scale), height: Int(height * scale), bitsPerComponent: 8, bytesPerRow: 0,
                               space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
@@ -1048,8 +1056,8 @@ func renderRoamCompare(to path: String) {
     for (i, pose) in poses.enumerated() {
         ctx.saveGState()
         // 脚底放在座位那条线上
-        let x = 360 + CGFloat(i) * CatRenderer.walkerCanvas.width * k * 0.62
-        ctx.translateBy(x: x - CatRenderer.walkerFeet.x * k * 0.25, y: seatY - CatRenderer.walkerFeet.y * k)
+        let x = 360 + (CGFloat(i) + 0.5) * column
+        ctx.translateBy(x: x - CatRenderer.walkerFeet.x * k, y: seatY - CatRenderer.walkerFeet.y * k)
         ctx.scaleBy(x: k, y: k)
         CatRenderer.drawWalker(in: ctx, pose: .init(pose: pose, phase: .pi / 2, facing: 1, air: 0.4, time: 0.3, blink: false))
         ctx.restoreGState()

@@ -4,7 +4,7 @@
 //     发起方 → challenge（我的名片：战斗力、体力）
 //     被挑战方 → 头顶冒气泡问主人应不应战（30 秒没点算没理）→ 应战就掷骰子、回 duel（种子、谁赢、输的伤）/ 不应战回 busy
 //     两边各自记上战斗力和体力的涨跌（开打前就记，中途退出也躲不掉），按同一个种子演同一场：
-//     笼子从天而降，自家猫跳进笼子，三个回合打完分胜负，笼子升走，猫自己走回座位
+//     八角笼升起，自家猫跳进笼子，三个回合打完分胜负，笼子升走，猫自己走回座位
 //     两边都认得围观（challenge 带 ring）：亮相后定格 10 秒准备时间，被挑战方同时请局域网里的同事围观押注
 //     （VisitCompanionRingside.hpp），倒数完再揭晓结果
 // 只由 VisitCompanion.hpp 末尾 include（模板成员的定义）。画笼子的窗口是平台的：P::ArenaWin。
@@ -35,11 +35,11 @@ std::optional<std::string> VisitCompanionT<P>::challengeBlocker(const Peer& peer
     return std::nullopt;
 }
 
-/// 菜单里的胜率（对方体力不知道，按满的算）
+/// 菜单里的胜率（旧版和纯局域网不知道对方体力时，按满的算）
 template <class P>
 double VisitCompanionT<P>::challengeOdds(const Peer& peer) const {
     return CombatPower::winChance(MyCombatPower::shared().value(), peer.power.value_or(CombatPower::initial), false,
-                                  MyStamina::shared().value());
+                                  MyStamina::shared().value(), peer.stamina.value_or(Stamina::maximum));
 }
 
 // MARK: - Arena: Challenger
@@ -84,12 +84,13 @@ void VisitCompanionT<P>::handleChallengeReply(const VisitMessage& message) {
             const PowerChange stamina =
                 MyStamina::shared().spend(CombatPower::Bout::challenger, challengerWins, now());
             if (!challengerWins) MyInjuries::shared().state.add(arenaInjuries(message.injuries), now());
-            const int theirAfter =
+            const int theirAfter = profile.accountCombat.value_or(false) ? theirBefore :
                 CombatPower::applying(CombatPower::Bout::challenged, !challengerWins, theirBefore, 1 - chance);
             ArenaMatch match;
             match.script = ArenaScript(message.seed, challengerWins, message.prep.value_or(0));
             match.mySide = ArenaScript::Side::challenger;
-            match.myName = CatProfileMine().displayName();
+            match.localCard = card;
+            match.myName = card.displayName();
             match.opponent = profile;
             match.myPower = myPower;
             match.theirPower = {theirBefore, theirAfter};
@@ -180,13 +181,11 @@ VisitBubbleContent VisitCompanionT<P>::challengeBubbleContent(const CatProfile& 
     const int theirs = CombatPower::of(profile), stamina = Stamina::of(profile);
     const int mine = MyCombatPower::shared().value(), myStamina = MyStamina::shared().value();
     const double chance = CombatPower::winChance(mine, theirs, false, myStamina, stamina);
-    const std::string win = CombatPower::describe(CombatPower::delta(CombatPower::Bout::challenged, true, chance));
-    const std::string lose = CombatPower::describe(CombatPower::delta(CombatPower::Bout::challenged, false, chance));
     return bubbleContent("🥊 「" + profile.displayName() + "」（⚔️ " + std::to_string(theirs) + " ⚡ " +
                              std::to_string(stamina) + "）向你家猫下战书！",
                          "八角笼里见：你家猫 ⚔️ " + std::to_string(mine) + " ⚡ " + std::to_string(myStamina) +
-                             "，胜率 " + std::to_string(static_cast<int>(std::lround(chance * 100))) + "%，赢 " +
-                             win + " / 输 " + lose + "。不想打就点叉",
+                             "，胜率 " + std::to_string(static_cast<int>(std::lround(chance * 100))) + "%，" +
+                             combatDuelTerms(chance) + "。不想打就点叉",
                          true, true, VisitBubbleStyle::openedLetter, "应战");
 }
 
@@ -230,10 +229,11 @@ void VisitCompanionT<P>::answerChallenge(bool accept, VisitBusyReason reason) {
     const PowerChange myPower = MyCombatPower::shared().record(CombatPower::Bout::challenged, iWin, chance);
     const PowerChange stamina = MyStamina::shared().spend(CombatPower::Bout::challenged, iWin, now());
     if (!iWin) MyInjuries::shared().state.add(injuries, now());
-    const int theirAfter = CombatPower::applying(CombatPower::Bout::challenger, !iWin, theirBefore, 1 - chance);
+    const int theirAfter = invite.profile.accountCombat.value_or(false) ? theirBefore : CombatPower::applying(CombatPower::Bout::challenger, !iWin, theirBefore, 1 - chance);
     ArenaMatch match;
     match.script = ArenaScript(seed, !iWin, prep);
     match.mySide = ArenaScript::Side::challenged;
+    match.localCard = card;
     match.myName = card.displayName();
     match.opponent = invite.profile;
     match.myPower = myPower;
@@ -292,13 +292,24 @@ ArenaCatControl VisitCompanionT<P>::stepArena(double at, const Rect& visible, fl
         dropChallengeLink();
         postNotice("🥊 「" + peerName + "」一直没回战书");
     }
+    if (rankedReplay) {
+        const double elapsed = at-rankedReplay->start;
+        if (arenaBout || elapsed>=rankedReplay->match.script.playbackDuration()) {
+            rankedReplay->window->orderOut();
+            rankedReplay.reset();
+        } else if (elapsed>=0) {
+            const bool meeting = busyReason && busyReason()==VisitBusyReason::meeting;
+            rankedReplay->window->show(rankedReplay->match,elapsed,visible,unit,!meeting);
+        }
+    }
     if (!arenaBout) return {};
     const double time = at - arenaBout->start;
+    if (time<0) return {};
     if (time >= arenaBout->match.script.betsClose()) revealRingside();
     const ArenaBout bout = *arenaBout;
     const ArenaScript& script = bout.match.script;
-    if (time >= script.totalDuration()) {
-        const Pt exit = bout.window->myFeetOnScreen(bout.match, script.totalDuration() - 0.01);
+    if (time >= script.playbackDuration()) {
+        const Pt exit = bout.window->myFeetOnScreen(bout.match, script.playbackDuration() - 0.01);
         endArena();
         return {ArenaCatControl::Kind::release, exit};
     }
@@ -324,7 +335,7 @@ void VisitCompanionT<P>::endArena() {
     const ArenaMatch& match = bout.match;
     const std::string power =
         "⚔️ " + std::to_string(match.myPower.before) + " → " + std::to_string(match.myPower.after);
-    const std::string stamina =
+    const std::string stamina = !match.script.ranked() && AccountCombat::shared().active() ? " · 体力由小聚结算" :
         " · ⚡ " + std::to_string(bout.stamina.before) + " → " + std::to_string(bout.stamina.after);
     const std::string name = match.opponent.displayName();
     postNotice(match.iWon() ? "🏆 八角笼里赢了「" + name + "」！（" + power + stamina + "）"

@@ -233,9 +233,229 @@ class HTTPTests(unittest.TestCase):
         self.accept()
         self.assertTrue(self.poll(0)['friends'][0]['online'])
 
+    def test_account_feed_queue(self):
+        self.ready(0)
+        sql("UPDATE battle_accounts SET stamina=20 WHERE uid=1")
+        feed = dict(event='a'*32,kind='feed')
+        duel = dict(event='b'*32,kind='duel',won=False)
+        for _ in range(2):
+            p = self.ready(0,efforts=[duel,feed])
+            self.assertEqual((p['stamina'],p['fedToday'],p['xp']), (15,1,10))
+        self.command(0,'grow',source='feed',event=feed['event'])
+        # Zero-cooldown events must tolerate clock/DB timestamp skew.
+        sql("UPDATE battle_ledger SET ts=ts+2 WHERE uid=1 AND kind='feed'")
+        p = self.ready(0,efforts=[dict(event='%032x'%n,kind='feed') for n in range(7)])
+        self.assertEqual((p['stamina'],p['fedToday'],p['xp']), (90,6,35))
+        self.assertEqual(self.ready(1)['fedToday'],0)
+
+    def test_account_efforts(self):
+        self.accept()
+        first = self.ready(0, power=99)
+        other = self.ready(1)
+        events = [dict(event='%032x'%n, kind=k, won=w)
+                  for n,(k,w) in enumerate([('casual',True),('casual',False),('duel',True),('duel',False)])]
+        for n, expected in enumerate([90,70,50,20]):
+            state = self.ready(0, efforts=events[:n+1], power=99)
+            self.assertEqual(state['effortAck'], [e['event'] for e in events[:n+1]])
+            self.assertEqual(state['stamina'], expected)
+            for field in ('wins','losses','power','xp','fish'):
+                self.assertEqual(first[field], state[field])
+        self.assertEqual(self.ready(1)['stamina'], other['stamina'])
+        friend = self.poll(1, battleVersion=2, arena=True)['friends'][0]
+        self.assertEqual((friend['power'], friend['stamina']), (first['power'],20))
+        self.assertEqual(sql("SELECT COUNT(*) FROM battle_ledger WHERE kind='effort' AND uid=1"), '4')
+        # Even identical IDs belong to distinct accounts.
+        self.assertEqual(self.ready(1, efforts=events[:1])['stamina'], 90)
+        body = dict(peer_id='device000', name='猫0', door='open', version=7, enabled=True,
+                    after=0, battleVersion=2, arena=True)
+        for invalid in [dict(events[0],uid=2),dict(events[0],won=1),dict(events[0],kind='ranked'),
+                        dict(events[0],cost=-50), dict(events[0],event='bad')]:
+            self.assertEqual(self.cat(0,'poll',dict(body,efforts=[invalid])).status_code,400)
+        self.assertEqual(self.ready(0, efforts=events)['stamina'],20)
+        self.assertEqual(self.ready(0, efforts=[dict(events[-1],event='f'*32)])['stamina'],0)
+
+    def ready(self, i, **kwargs):
+        return self.poll(i, battleVersion=2, arena=True, **kwargs)['battle']
+
+    def command(self, i, op, code=200, **data):
+        response = self.cat(i, 'battle', dict(op=op, **data))
+        self.assertEqual(response.status_code, code, response.json)
+        return response.json.get('match', response.json)
+
+    def test_ranked_appearance_snapshot(self):
+        self.accept()
+        spec = dict(id='apricot', name='杏子', style='bicolor', main='#FA8712', secondary='#FFFABC',
+                    accent='#CA5012', eye='#DA9832', shape=dict(earSize=1.2))
+        self.ready(0, card=dict(petID='apricot', petSpec=dict(spec, power=99), accessory='bow'))
+        self.ready(1, card=dict(petID='cat-b', petSpec=dict(spec, id='cat-b', shape=dict(headSize=999))))
+        key = self.command(0, 'challenge', peer=2)['id']
+        self.command(1, 'accept', id=key)
+        self.ready(0, card=dict(petID='another'))
+        a,b = self.command(0, 'read', id=key)['fighters']
+        self.assertEqual(a['petSpec'],spec)
+        self.assertEqual(a['accessory'],'bow')
+        self.assertNotIn('petSpec',b)
+        self.assertEqual(b['petID'],'cat-b')
+
+    def test_public_podium_and_bulletins(self):
+        self.accept()
+        for i in range(3):
+            self.assertEqual(self.ready(i)['leaders'], [])
+        key = self.command(0, 'challenge', peer=2)['id']
+        self.command(1, 'accept', id=key)
+        result = self.command(0, 'read', id=key)
+        winner = result['report']['winner']
+        last = result['report']['events'][-1]['contactMs'] / 1000
+        ko = 1.6 if result['report']['endReason'] == 'ko' else 0
+        reveal = float(sql('SELECT reveal_at FROM battle_bulletins'))
+        self.assertAlmostEqual(reveal - result['playAt'], last + 7.1 + .28 + ko + 3.2 + .8, delta=.01)
+        self.assertEqual(self.ready(2)['bulletins'], [])
+        self.assertEqual(self.ready(winner)['leaders'], [])
+        self.assertEqual(sql('SELECT COUNT(*) FROM battle_bulletins'), '1')
+        sql('UPDATE battle_bulletins SET reveal_at=UNIX_TIMESTAMP()-1')
+        stranger = self.ready(2)
+        self.assertEqual(stranger['myRank'], 0)
+        self.assertEqual([r['wins'] for r in stranger['leaders']], [1,0])
+        self.assertEqual(len(stranger['bulletins']),1)
+        news = stranger['bulletins'][0]
+        self.assertTrue(news['crowned'])
+        self.assertTrue(news['winner'].startswith('隐身猫·'))
+        self.assertEqual(news['winner'],stranger['leaders'][0]['name'])
+        self.assertNotIn(key,json.dumps(stranger))
+        self.assertEqual(self.ready(winner)['myRank'],1)
+        self.assertTrue(self.ready(winner)['leaders'][0]['mine'])
+        self.assertIsNone(stranger['championPeer'])
+        self.assertEqual(self.ready(1-winner)['championPeer'],winner+1)
+        self.assertEqual(self.ready(1-winner)['myRank'],2)
+        self.assertEqual(self.ready(winner)['bulletins'][0]['key'],news['key'])
+        self.assertEqual(self.ready(1-winner)['bulletins'][0]['winner'],'猫'+str(winner))
+        self.assertEqual(sql('SELECT SUM(wins), SUM(losses) FROM battle_podium'),'1\t1')
+        self.assertEqual(self.cat(winner,'visibility',dict(visibility='public')).status_code,200)
+        self.assertEqual(self.ready(2)['leaders'][0]['name'],'猫'+str(winner))
+        sql('UPDATE battle_bulletins SET reveal_at=UNIX_TIMESTAMP()-100')
+        self.assertEqual(self.ready(2)['bulletins'],[])
+        self.assertEqual(len(self.ready(2)['leaders']),2)
+
+    def test_reigning_champion_and_migration(self):
+        for i in range(3):
+            self.ready(i)
+        sql("UPDATE battle_accounts SET wins=3,losses=2 WHERE uid=1; UPDATE battle_accounts SET wins=3, losses=3 WHERE uid=2; DELETE FROM xj_locks WHERE id=4")
+        migrated = self.ready(0)
+        self.assertEqual(migrated['myRank'],1)
+        self.assertEqual(migrated['bulletins'],[])
+        self.assertEqual(self.ready(1)['myRank'],2)
+        for n in range(2):
+            bout = str(n+10)*16
+            sql("INSERT INTO battle_matches(id,a,b,pair_key,phase,deadline,header) VALUES('%s',2,1,'1-2','done',0,'{}'); " % bout +
+                "INSERT INTO battle_bulletins(bout,winner,loser,ko,reveal_at) VALUES('%s',2,1,1,UNIX_TIMESTAMP()-1)" % bout)
+            board = self.ready(2)
+            self.assertEqual(len(board['bulletins']),n+1)
+            self.assertEqual(board['bulletins'][-1]['crowned'],n==0)
+            self.assertEqual(self.ready(0)['myRank'],2)
+            self.assertEqual(self.ready(1)['myRank'],1)
+            self.assertEqual(self.ready(1)['leaders'][0]['wins'],4+n)
+
+    def test_battle_protected_report_and_wallet(self):
+        self.accept()
+        self.accept(0, 2)
+        self.accept(1, 2)
+        for i in range(3):
+            self.ready(i)
+        m = self.command(0, 'challenge', peer=2)
+        key = m['id']
+        self.command(0, 'accept', 403, id=key)
+        self.command(2, 'read', 404, id=key)
+        self.command(1, 'style', 409, style=2)
+        self.command(1, 'accept', 400, id=key, winner=1)
+        sealed = self.command(1, 'accept', id=key)
+        self.assertEqual(sealed['phase'], 'sealed')
+        self.assertEqual(self.command(1, 'accept', id=key), sealed)
+        for r in (sealed, self.ready(2)['matches'][0], self.command(2, 'read', id=key)):
+            self.assertFalse(set(r) & {'report','winner','awards','playAt','events','rolls'})
+        self.command(0, 'bet', 403, id=key, side=0, stake=1)
+        self.command(2, 'bet', 400, id=key, side=0, stake=6)
+        for _ in range(2):
+            self.command(2, 'bet', id=key, side=0, stake=5)
+        self.command(2, 'bet', 409, id=key, side=1, stake=1)
+        self.assertEqual(self.ready(2)['fish'], 0)
+        pending = [dict(event='a'*32,kind='casual',won=True)]
+        self.assertEqual(self.ready(0, efforts=pending)['effortAck'],[])
+        self.assertEqual(self.ready(0)['stamina'],100)
+        sql("UPDATE battle_matches SET deadline=UNIX_TIMESTAMP()-1")
+        result = self.command(0, 'read', id=key)
+        self.assertEqual(result['phase'], 'done')
+        self.assertNotIn('rolls',result['report'])
+        for i in (2, 1, 0):
+            self.assertEqual(result['report'], self.command(i, 'read', id=key)['report'])
+        win = result['report']['winner']
+        self.assertEqual(self.ready(2)['fish'], 10 if win==0 else 0)
+        self.assertEqual(self.ready(win)['stamina'],80)
+        self.assertEqual(self.ready(1-win)['stamina'],70)
+        self.assertEqual(self.ready(0, efforts=pending)['stamina'],70 if win==0 else 60)
+        self.assertEqual(self.ready(win)['xp'],20)
+        self.assertEqual(self.ready(1-win)['xp'],15)
+        self.assertEqual(sql("SELECT COUNT(*) FROM battle_ledger WHERE kind='fight'"),'2')
+        self.command(1,'challenge',409,peer=1)
+
+    def test_battle_expiration_refund_and_pending(self):
+        self.accept()
+        self.accept(0,2)
+        self.accept(1,2)
+        for i in range(3):
+            self.ready(i)
+        key = self.command(0,'challenge',peer=2)['id']
+        sql('UPDATE battle_matches SET deadline=0')
+        self.assertEqual(self.command(1,'accept',id=key)['phase'],'expired')
+        key = self.command(0,'challenge',peer=2)['id']
+        self.command(1,'accept',id=key)
+        self.command(2,'bet',id=key,side=1,stake=3)
+        self.command(0,'grow',source='feed',event='feedAmid')
+        self.assertEqual(self.ready(0)['xp'],5)
+        sql("UPDATE battle_matches SET report=NULL,deadline=UNIX_TIMESTAMP() WHERE phase='sealed'")
+        self.assertEqual(self.command(0,'read',id=key)['phase'],'void')
+        self.assertEqual(self.ready(0)['xp'],10)
+        self.assertEqual(self.ready(0)['wins'],0)
+        self.assertEqual(self.ready(2)['fish'],5)
+        self.assertEqual(self.ready(2)['fish'],5)
+        self.assertEqual(sql("SELECT COUNT(*) FROM battle_ledger WHERE kind='refund'"),'1')
+        key = self.command(0,'challenge',peer=2)['id']
+        self.command(1,'accept',id=key)
+        self.command(0,'grow',source='feed',event='secondFeed')
+        sql("UPDATE battle_matches SET deadline=UNIX_TIMESTAMP() WHERE phase='sealed'")
+        self.command(2,'bet',409,id=key,side=0,stake=1)
+        result = self.command(0,'read',id=key)
+        self.assertEqual(self.ready(0)['stamina'],result['awards'][0]['stamina']+15)
+        self.assertEqual(self.ready(0)['xp'],15+result['awards'][0]['xp'])
+
+    def test_battle_casual_legacy_growth(self):
+        self.accept()
+        p = self.ready(0,card={'petID':'siamese-v2'}, power=100)
+        self.assertEqual((p['power'],p['style'],p['xp']), (10,1,5))
+        self.command(0,'challenge',409,peer=2)
+        self.ready(1)
+        self.command(0,'style',style=3)
+        sql('UPDATE battle_accounts SET stamina=10 WHERE uid=1')
+        self.command(0,'challenge',409,peer=2)
+        for _ in range(2):
+            self.command(0,'grow',source='feed',event='firstFeed')
+        p = self.ready(0)
+        self.assertEqual((p['stamina'],p['style'],p['xp']), (25,3,10))
+        self.command(0,'grow',400,source='fight',event='fakeEvent')
+        invitation = self.command(0,'challenge',peer=2)
+        self.command(1,'decline',id=invitation['id'])
+        self.assertEqual(self.command(1,'accept',id=invitation['id'])['phase'],'declined')
+        for n in range(3):
+            sql("UPDATE battle_matches SET accepted=accepted-601")
+            m = self.command(0,'challenge',peer=2)
+            self.assertEqual(m['fighters'][0]['winXP'],15 if n<2 else 0)
+            done = self.command(1,'accept',id=m['id'])
+            self.assertEqual(done['phase'],'done')
+            sql('UPDATE battle_accounts SET stamina=100')
+        self.assertEqual(sql("SELECT MAX(xp) FROM battle_ledger WHERE ref='"+m['id']+"'"),'0')
+
     def setUp(self):
         self.assertEqual(Client().get('/healthz').json,{'ok':True})
-        tables = 'cat_events cat_links cat_devices cat_friends cat_profiles sessions messages chat_reads users rate_limits'
+        tables = 'battle_bulletins battle_podium battle_pending battle_odds battle_seats battle_matches battle_ledger battle_accounts cat_events cat_links cat_devices cat_friends cat_profiles sessions messages chat_reads users rate_limits'
         sql('SET FOREIGN_KEY_CHECKS=0;'+''.join('TRUNCATE '+t+';' for t in tables.split()))
         self.app = SimpleNamespace(test_client=Client)
         self.headers = {'X-Chat-Request':'1','Origin':ORIGIN}

@@ -692,6 +692,46 @@ inline PageSpec appearancePage(SettingsContext& ctx) {
         ctx.host.shellSettingsChanged();
     }));
     page.sections.push_back(std::move(keyboard));
+    Section shortcuts = section("键盘旁的快捷键", "点图标展开，再点一次、点空白处或按 Esc 收起。");
+    shortcuts.rows.push_back(segmentedRow("shortcutTheme","菜单风格","",{"像素街机","美式漫画贴纸","奶油风"},
+        settings.shortcutTheme,[](int i){ CatSettings::shared().setShortcutTheme(i); }));
+    shortcuts.rows.push_back(segmentedRow("shortcutSide","靠近键盘哪一侧","",{"自动","左侧","右侧"},
+        settings.shortcutSide,[](int i){ CatSettings::shared().setShortcutSide(i); }));
+    auto adjustment=[&](std::string key, std::string title,int lo,int hi,int step,int value,
+                        void (CatSettings::*setter)(int),const char* unit) {
+        Row row;
+        row.kind=Row::Kind::slider;
+        row.key=key;
+        row.title=title;
+        row.value=std::to_string(value)+unit;
+        row.minValue=0;
+        row.maxValue=(hi-lo)/step;
+        row.position=(value-lo)/step;
+        row.onSlide=[=](int i){ (CatSettings::shared().*setter)(lo+i*step); };
+        shortcuts.rows.push_back(std::move(row));
+    };
+    adjustment("shortcutSize","图标与面板大小",75,150,5,settings.shortcutSize,&CatSettings::setShortcutSize,"%");
+    adjustment("shortcutGap","水平间距",-24,180,4,settings.shortcutGap,&CatSettings::setShortcutGap," pt");
+    adjustment("shortcutLift","上下位置",-160,240,5,settings.shortcutLift,&CatSettings::setShortcutLift," pt");
+    shortcuts.rows.push_back(actionRow("shortcutReset","快捷键布局","数值越大，离键盘越远或位置越高",{"恢复默认"},[](int){
+        auto& s=CatSettings::shared();
+        s.setShortcutSide(0); s.setShortcutSize(100); s.setShortcutGap(0); s.setShortcutLift(0);
+    }));
+    shortcuts.rows.push_back(toggleRow("showToolsShortcut","常用操作（也可右键小猫）","",settings.showToolsShortcut,
+        [](bool on){ CatSettings::shared().setShowToolsShortcut(on); }));
+    shortcuts.rows.push_back(toggleRow("showMailShortcut", "信箱", "", settings.showMailShortcut, [&ctx](bool on) {
+        CatSettings::shared().setShowMailShortcut(on);
+        ctx.host.shellSettingsChanged();
+    }));
+    shortcuts.rows.push_back(toggleRow("showArenaShortcut", "擂台", "", settings.showArenaShortcut, [&ctx](bool on) {
+        CatSettings::shared().setShowArenaShortcut(on);
+        ctx.host.shellSettingsChanged();
+    }));
+    shortcuts.rows.push_back(toggleRow("showVisitShortcut", "串门", "", settings.showVisitShortcut, [&ctx](bool on) {
+        CatSettings::shared().setShowVisitShortcut(on);
+        ctx.host.shellSettingsChanged();
+    }));
+    page.sections.push_back(std::move(shortcuts));
     return page;
 }
 
@@ -1061,7 +1101,7 @@ inline PageSpec bondPage(SettingsContext& ctx) {
 
     Section feed = section("喂食", "摸摸、逗猫、喂鱼、一起听歌、陪 Claude Code 干完活都会加亲密度；每种每天有上限，不理它也不会掉分。");
     feed.rows.push_back(actionRow("feed", "🐟 喂一条小鱼干",
-                                  "今天 " + std::to_string(physics.feedLog.count) + " / " +
+                                  "今天 " + std::to_string(physics.mealsToday()) + " / " +
                                       std::to_string(FeedLog::dailyLimit) + " 条，吃饱了会摇头",
                                   {"喂"}, [&host](int) { host.feedPet(); }));
     page.sections.push_back(std::move(feed));

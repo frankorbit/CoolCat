@@ -1,0 +1,586 @@
+#pragma once
+#include "../../../shared/Arcade/ArcadeArt.h"
+#include "VisitCompanionWin.hpp"
+#include "ShellSettings.hpp"
+#include "SettingsWindow.hpp"
+#include "../core/RankedArena.hpp"
+#include <array>
+#include <deque>
+#include "WinInputEngine.hpp"
+
+namespace coolcat {
+class ArcadeDock {
+    enum Key { none=-1, mail, arena, visit, tools };
+    using Action = std::function<void()>;
+    struct Row {
+        std::string name, detail;
+        int icon;
+        std::string button;
+        int tone;
+        Action action;
+    };
+    VisitCompanion& visits;
+    RankedArena& rankedArena;
+    CloudVisitClient& cloud;
+    std::function<void(SettingsPane)> settings;
+    Action enable;
+    VisitLayeredSurface rail, popup, announcement{true};
+    std::unique_ptr<VisitBubbleWindow> reader;
+    double openedAt=0;
+    bool podium=false, arenaFromMenu=false;
+    int64_t viewer=0;
+    double stamp=0, started=0, elapsed=0;
+    std::set<std::string> seen;
+    std::deque<Json> pendingNews;
+    Json bulletin;
+
+    void broadcast(const RECT& area,float dpi,double now) {
+        using namespace cloudjson;
+        const int64_t user=cloud.loggedIn ? cloud.user.id : 0;
+        if (user!=viewer) {
+            viewer=user;
+            stamp=0;
+            seen.clear();
+            pendingNews.clear();
+            bulletin=Json{};
+            announcement.hide();
+        }
+        if (!user) return;
+        const double serverTime=ranked::number(cloud.battle,"now");
+        if (cloud.connected && serverTime && stamp!=serverTime) {
+            std::set<std::string> batch;
+            for (const auto& item:array(cloud.battle,"bulletins")) {
+                const auto key=text(item,"key");
+                if (!key.empty() && batch.insert(key).second && !seen.count(key)
+                    && (stamp || serverTime-ranked::number(item,"at")<8)) pendingNews.push_back(item);
+            }
+            seen.swap(batch);
+            stamp=serverTime;
+        }
+        if (bulletin.isObject() && now-started>=CCShowSeconds) {
+            bulletin=Json{};
+            announcement.hide();
+        }
+        if (!bulletin.isObject() && !pendingNews.empty()) {
+            bulletin=std::move(pendingNews.front());
+            pendingNews.pop_front();
+            started=now;
+        }
+        if (!bulletin.isObject()) return;
+        elapsed=now-started;
+        const float scale=std::min(dpi,(area.right-area.left)/500.f);
+        LONG x=std::lround((area.left+area.right)/2.f-250*scale),y=area.top+std::lround(8*scale);
+        RECT rect{x,y,x+std::lround(500*scale),y+std::lround(156*scale)};
+        announcement.setAlpha(float(ccBannerAlpha(elapsed)),false);
+        if (announcement.render(rect,scale,[&](Canvas&){ paint(false,scale,true); }) && !announcement.isVisible())
+            announcement.orderFront();
+    }
+    void closeLetter() {
+        if (reader) reader->orderOut();
+        reader.reset();
+    }
+    std::vector<Key> keys;
+    std::array<int,4> badges{};
+    std::vector<Row> rows;
+    std::string footer;
+    Key selected = none;
+    int page=0, railHover=-1, rowHover=-1;
+    double refresh=0;
+    bool down=false, railDirty=true, popupDirty=true;
+
+    struct Command {
+        std::string title;
+        UINT id=0;
+        bool enabled=false,checked=false;
+        std::vector<Command> children;
+    };
+    struct Level { std::string title; std::vector<Command> items; int page=0; };
+    std::vector<Level> stack;
+    std::function<void(UINT)> dispatch;
+    int theme=0;
+    bool grid() const { return stack.size()==1; }
+    int toolPages() const { return grid()?1:std::max(1,(int(stack.back().items.size())+5)/6); }
+    int toolCount() const { return std::min(grid()?8:6,int(stack.back().items.size())-stack.back().page*6); }
+    const Command& tool(int i) const { return stack.back().items[stack.back().page*6+i]; }
+    static std::vector<Command> snapshot(HMENU menu) {
+        std::vector<Command> result;
+        for(int i=0;i<GetMenuItemCount(menu);++i) {
+            MENUITEMINFOW m{};
+            m.cbSize=sizeof(m);
+            m.fMask=MIIM_ID|MIIM_SUBMENU|MIIM_STATE|MIIM_FTYPE|MIIM_STRING;
+            if(!GetMenuItemInfoW(menu,i,TRUE,&m) || (m.fType&MFT_SEPARATOR)) continue;
+            std::wstring title(m.cch+1,L'\0');
+            m.dwTypeData=title.data();
+            ++m.cch;
+            if(!GetMenuItemInfoW(menu,i,TRUE,&m)) continue;
+            title.resize(m.cch);
+            size_t first=title.find_first_not_of(L" 　");
+            if(first==std::wstring::npos) continue;
+            title.erase(0,first);
+            if((title[0]>=0xd800 && title[0]<=0xdbff) || (title[0]>=0x2300 && title[0]<=0x2bff)) {
+                auto space=title.find(L' ');
+                if(space<=4) title.erase(0,space+1);
+            }
+            for(size_t j=0;(j=title.find(L"&&",j))!=std::wstring::npos;++j) title.erase(j,1);
+            Command c{visit_win::narrow(title),m.wID,!(m.fState&MFS_DISABLED),bool(m.fState&MFS_CHECKED),{}};
+            if(m.hSubMenu) c.children=snapshot(m.hSubMenu);
+            result.push_back(std::move(c));
+        }
+        return result;
+    }
+    void tapTool(Pt p) {
+        int i=ccHitTool(grid(),toolCount(),int(p.x),int(p.y));
+        if(!grid() && (p.y<44 || (p.y>=ccToolsHeight(0,toolCount())-32 && p.x<176))) {
+            stack.pop_back();
+        } else if(i>=0) {
+            const auto& c=tool(i);
+            if(!c.enabled) return;
+            if(!c.children.empty()) stack.push_back({c.title,c.children});
+            else if(c.id && dispatch) {
+                const UINT cmd=c.id;
+                auto run=std::move(dispatch);
+                select(none);
+                run(cmd);
+                return;
+            }
+        } else if(p.y>=ccToolsHeight(grid(),toolCount())-32 && p.x>=176 && toolPages()>1) {
+            auto& current=stack.back().page;
+            current=(current+toolPages()+(p.x<223?-1:1))%toolPages();
+        }
+        popupDirty=true;
+    }
+    int pages() const { return std::max(1,(int(rows.size())+2)/3); }
+    int count() const { return std::min(3,int(rows.size())-page*3); }
+    void select(Key key) {
+        closeLetter();
+        podium=false;
+        arenaFromMenu=false;
+        stack.clear();
+        dispatch={};
+        selected=key;
+        page=0;
+        refresh=0;
+        railDirty=popupDirty=true;
+        popup.hide();
+        rows.clear();
+    }
+    int keyAt(Pt p) const {
+        const int i=int(p.y)/44;
+        return p.y>=0 && int(p.y)%44<40 && i<int(keys.size()) ? i : -1;
+    }
+    int rowAt(Pt p) const {
+        const int y=int(p.y)-CCHead;
+        return p.x>=10 && p.x<271 && y>=0 && y%CCRow<54 && y/CCRow<count() ? y/CCRow : -1;
+    }
+    void add(std::string name, std::string detail, int icon, std::string label={}, int tone=2, Action action={}) {
+        rows.push_back({std::move(name),std::move(detail),icon,std::move(label),action ? tone : 0,std::move(action)});
+    }
+    static int avatar(const std::string& identity) {
+        int index=0;
+        for (unsigned char ch:identity) index=(index+ch)%3;
+        return 3+index;
+    }
+    void inbox() {
+        visits.mailbox.markRead();
+        footer="最近的带话与回信";
+        if (visits.mailbox.letters().empty()) {
+            add("还没有来信","去好友家串门吧",0,"串门",2,[this]{
+                if (CatSettings::shared().showVisitShortcut) select(visit);
+                else settings(SettingsPane::interaction);
+            });
+        }
+        for (const auto& letter:visits.mailbox.letters()) {
+            const auto date=letter.date;
+            const auto from=letter.from;
+            add(from,letter.text,avatar(from),"拆信",2,[this,date,from]{ readLetter(date,from); });
+        }
+    }
+    void guests() {
+        footer="附近的小猫和小聚好友";
+        auto& s=CatSettings::shared();
+        if (visits.knockRequest) {
+            const auto& guest=visits.knockRequest->guest;
+            for (bool open:{true,false}) {
+                add(guest.profile.displayName(),"正在敲门",2,open?"开门":"谢绝",open?1:2,[this,link=guest.link,open]{
+                    if (visits.knockRequest && visits.knockRequest->guest.link==link) visits.answerKnock(open);
+                });
+            }
+        }
+        if (!s.visits) add("串门未开启","开启局域网串门",2,"开启",1,enable);
+        else if (visits.isOut()) add("小猫出门了","叫它回家吧",3,"召回",2,[this]{ visits.recall(true); });
+        else if (staysHome(s.visitDoorMode)) add("不合群模式","暂时不能出门",2,"设置",2,[this]{ settings(SettingsPane::interaction); });
+        else for (const auto& p:visits.peers()) if (p.canVisit()) {
+            add(p.name,p.canKnock()?"需先敲门":"欢迎串门",avatar(p.id),p.canKnock()?"敲门":"串门",1,[this,id=p.id]{
+                for (const auto& target:visits.peers()) if (target.id==id && target.canVisit()) {
+                    if (visits.visit(target)) return;
+                    break;
+                }
+                if (visits.onNotice) visits.onNotice("暂时不能出门");
+            });
+        }
+        if (rows.empty()) add("暂无可拜访的小猫","管理小聚好友",2,"好友",2,[this]{ settings(SettingsPane::social); });
+    }
+    void battles() {
+        using namespace cloudjson;
+        footer="小聚正式赛";
+        const auto& state=cloud.battle;
+        const auto social=[this]{ settings(SettingsPane::social); };
+        if (!cloud.loggedIn) return add("还没登录小聚","登录后参加正式赛",1,"登录",1,social);
+        if (!cloud.connected || cloud.user.id<=0) return add("小聚连接中","正在自动重试",1,"设置",1,social);
+        if (!state.isObject()) return add("正式赛暂不可用","等待服务器数据",1,"设置",1,social);
+        footer="战力 "+std::to_string(integer(state,"power"))+"   体力 "+std::to_string(integer(state,"stamina"));
+        const auto mineRank=integer(state,"myRank");
+        if (podium) {
+            if (!state.find("leaders")) return add("排行榜暂不可用","等待小聚服务更新",1);
+            footer=mineRank>0?"我的排名  第 "+std::to_string(mineRank)+" 名":"我还未上榜";
+            for (const auto& player:array(state,"leaders")) {
+                int place=int(rows.size())+1;
+                auto name=text(player,"name");
+                auto score=std::to_string(integer(player,"wins"))+" 胜  "+std::to_string(integer(player,"losses"))+" 负";
+                rows.push_back({(boolean(player,"mine")?"我 · ":"")+name,score,place==1?8:avatar(name),
+                    place==1?"八角笼之王":"第 "+std::to_string(place)+" 名",place==1?1:2,{}});
+            }
+            if(rows.empty()) add("冠军虚位以待","完成正式赛即可上榜",1);
+            return;
+        }
+        if (mineRank==1) footer="八角笼之王  ·  战力 "+std::to_string(integer(state,"power"));
+        auto command=[this](std::string op,std::string id) {
+            return [this,op,id]{ rankedArena.performAction(Json::object().set("op",op).set("id",id)); };
+        };
+        std::set<int64_t> occupied;
+        for (const auto& m:array(state,"matches")) {
+            const auto& cards=array(m,"fighters");
+            const auto phase=text(m,"phase"), id=text(m,"id");
+            if (integer(m,"rulesVersion")!=2 || cards.size()!=2 || phase=="done") continue;
+            for (const auto& c:cards) occupied.insert(integer(c,"uid"));
+            const auto mine=ranked::participant(m,cloud.user.id);
+            const std::string time=std::to_string(std::max(0,int(std::ceil(ranked::number(m,"deadline")-ranked::number(state,"now")))))+" 秒";
+            if (mine>=0) {
+                const auto index=rows.size();
+                const auto name=text(cards[1-mine],"name");
+                if (phase=="invite") {
+                    if (mine==1) add(name,"发来战书 · "+time,1,"应战",1,command("accept",id));
+                    add(name,mine==1?"婉拒这次挑战":"等待应战 · "+time,1,mine==1?"拒绝":"撤回",2,command("decline",id));
+                } else add(name,"即将开赛 · "+time,1);
+                std::rotate(rows.begin(),rows.begin()+index,rows.end());
+            } else if (phase=="sealed") {
+                add(text(cards[0],"name")+" vs "+text(cards[1],"name"),"即将开赛 · "+time,5,"围观",2,command("watch",id));
+            }
+        }
+        const auto& s=CatSettings::shared();
+        const bool busy=occupied.count(cloud.user.id)>0;
+        if (!busy && !s.visits) {
+            add("串门未开启","正式赛需开启串门",2,"开启",1,enable);
+        } else if (!busy && staysHome(s.visitDoorMode)) {
+            add("不合群模式","换个模式参加比赛",2,"设置",2,[this]{ settings(SettingsPane::interaction); });
+        } else if (!busy) for (const auto& f:cloud.friends) {
+            if (!f.online || !f.ranked || occupied.count(f.id)) continue;
+            const bool king=integer(state,"championPeer")==f.id;
+            add(f.name,king?"八角笼之王":"@"+f.username,king?8:avatar(std::to_string(f.id)),"挑战",1,[this,id=f.id]{
+                rankedArena.performAction(Json::object().set("op","challenge").set("peer",id));
+            });
+        }
+        if (rows.empty()) add("暂无可挑战好友","邀请好友上线",3,"好友",2,social);
+        const auto last=text(state,"last");
+        if (!last.empty()) add("最近一场","正式赛战报",6,"回放",2,command("read",last));
+    }
+
+    void paint(bool panel,float scale,bool news=false) {
+        auto& g=*visit_win::currentImageGraphics();
+        g.ResetTransform();
+        g.ScaleTransform(scale,scale);
+        g.SetSmoothingMode(Gdiplus::SmoothingModeNone);
+        g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
+        const CCInk ink{&g,[](void* ctx,int x,int y,int w,int h,uint32_t rgb) {
+            Gdiplus::SolidBrush brush(Gdiplus::Color(0xff000000u|rgb));
+            static_cast<Gdiplus::Graphics*>(ctx)->FillRectangle(&brush,x,y,w,h);
+        }};
+        if(theme || news) g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        const CCSkin skin{ink,[](void* ctx,int x,int y,int w,int h,int r,uint32_t fill,uint32_t edge,int stroke) {
+            auto& gfx=*static_cast<Gdiplus::Graphics*>(ctx);
+            int d=std::min(2*r,std::min(w,h));
+            Gdiplus::GraphicsPath path;
+            if(!d) path.AddRectangle(Gdiplus::Rect(x,y,w,h));
+            else {
+                path.AddArc(x,y,d,d,180,90);
+                path.AddArc(x+w-d,y,d,d,270,90);
+                path.AddArc(x+w-d,y+h-d,d,d,0,90);
+                path.AddArc(x,y+h-d,d,d,90,90);
+                path.CloseFigure();
+            }
+            Gdiplus::SolidBrush b(Gdiplus::Color(0xff000000u|fill));
+            gfx.FillPath(&b,&path);
+            if(stroke) { Gdiplus::Pen pen(Gdiplus::Color(0xff000000u|edge),float(stroke)); gfx.DrawPath(&pen,&path); }
+        },[](void* ctx,const int* xy,int n,uint32_t fill,uint32_t edge,int stroke) {
+            auto& gfx=*static_cast<Gdiplus::Graphics*>(ctx);
+            std::vector<Gdiplus::Point> pts;
+            for(int i=0;i<n;i++) pts.emplace_back(xy[i*2],xy[i*2+1]);
+            Gdiplus::SolidBrush b(Gdiplus::Color(0xff000000u|fill));
+            gfx.FillPolygon(&b,pts.data(),n);
+            if(stroke) { Gdiplus::Pen pen(Gdiplus::Color(0xff000000u|edge),float(stroke)); gfx.DrawPolygon(&pen,pts.data(),n); }
+        },news?1:theme};
+        const auto primary=ccText(skin),muted=ccSoft(skin);
+        auto label=[&](const std::string& text,float x,float y,float width,float size,
+                       uint32_t color=CCNavy,bool center=false) {
+            if (text.empty()) return;
+            Gdiplus::Font font(L"Microsoft YaHei UI",size,Gdiplus::FontStyleBold,Gdiplus::UnitPixel);
+            Gdiplus::SolidBrush brush(Gdiplus::Color(0xff000000u|color));
+            Gdiplus::StringFormat fmt;
+            const bool wrap=!news && selected==tools && !grid() && width>=220;
+            if(!wrap) fmt.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
+            fmt.SetAlignment(center?Gdiplus::StringAlignmentCenter:Gdiplus::StringAlignmentNear);
+            fmt.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+            fmt.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
+            auto str=visit_win::widen(text);
+            std::replace(str.begin(),str.end(),L'\n',L' ');
+            if (news) {
+                Gdiplus::RectF measured;
+                g.MeasureString(str.c_str(),int(str.size()),&font,Gdiplus::PointF(0,0),&fmt,&measured);
+                if (measured.Width>width) {
+                    float fit=std::max(11.f,std::floor(size*width/measured.Width));
+                    Gdiplus::Font small(L"Microsoft YaHei UI",fit,Gdiplus::FontStyleBold,Gdiplus::UnitPixel);
+                    g.DrawString(str.c_str(),int(str.size()),&small,Gdiplus::RectF(x,y-size,width,size*2),&fmt,&brush);
+                    return;
+                }
+            }
+            const float half=wrap?18.f:size;
+            g.DrawString(str.c_str(),int(str.size()),&font,Gdiplus::RectF(x,y-half,width,half*2),&fmt,&brush);
+        };
+        if(news) {
+            using namespace cloudjson;
+            bool fresh=boolean(bulletin,"crowned");
+            bool ko=boolean(bulletin,"ko");
+            auto scene=ccBroadcast(skin,elapsed,fresh,ko);
+            if(scene.versus) {
+                label(text(bulletin,"winner"),scene.left-65,123,130,16,0xfff3ce,true);
+                label(text(bulletin,"loser"),scene.right-65,123,130,16,0xc5faff,true);
+            }
+            if(scene.result) {
+                label(std::string("八角笼  /  ")+(fresh?"新王加冕":ko?"击倒获胜":"赛果揭晓"),
+                      scene.caption-82,30,164,15,CCWhite,true);
+                label(text(bulletin,"winner"),scene.score-135,71+scene.rise,110,19,0xffdd6a,true);
+                label("战胜",scene.score-24,71+scene.rise,48,14,0xc7b5e8,true);
+                label(text(bulletin,"loser"),scene.score+25,71+scene.rise,110,19,CCWhite,true);
+                label("八角笼之王  ·  "+text(bulletin,"champion"),scene.belt-128,117,256,17,0x24112e,true);
+            }
+            return;
+        }
+        if (!panel) {
+            for (int i=0;i<int(keys.size());++i) {
+                const auto k=keys[i];
+                ccDrawKey(skin,i*44,k,k==selected,railHover==i,badges[k]);
+                if (badges[k]) label(k==mail?std::to_string(badges[k]):"!",24,i*44+8,19,10,CCWhite,true);
+            }
+            return;
+        }
+        if(selected==tools) {
+            const int h=ccToolsHeight(grid(),toolCount());
+            ccBackdrop(skin,h,3);
+            label(grid()?"常用操作":"‹ 返回 · "+stack.back().title,52,22,theme==1?122:193,grid()?21:16,theme?primary:CCWhite);
+            const char* labels[]={"喂小鱼干","专注模式","番茄钟","串门","设置","重置位置","隐藏小猫","更多"};
+            for(int i=0;i<toolCount();i++) {
+                const auto& item=tool(i);
+                int x=12+(grid()?i%2*132:0),y=48+(grid()?i/2:i)*44,w=grid()?126:258;
+                ccToolTile(skin,x,y,w,rowHover==i,item.checked,item.enabled);
+                std::string title=item.title;
+                if(grid()) {
+                    ccToolIcon(skin,x+8,y+6,i);
+                    title=i==1 && item.checked?"取消专注":labels[i];
+                } else if(item.checked) title="✓ "+title;
+                const bool arrow=!item.children.empty();
+                int inset=grid()?37:10;
+                label(title,x+inset,y+18,w-inset-(arrow?16:6),grid()?15:13,item.enabled?primary:muted);
+                if(arrow) label("›",x+w-15,y+17,14,18,primary);
+            }
+            label(grid()?tool(0).title:"‹ 返回上一级",16,h-20,grid()?248:152,12,muted);
+            if(toolPages()>1) label("◀   "+std::to_string(stack.back().page+1)+"/"+std::to_string(toolPages())+"   ▶",176,h-20,94,13,primary,true);
+            return;
+        }
+        ccBackdrop(skin,ccHeight(count()),selected);
+        label(selected==mail?"小猫信箱":selected==arena?(podium?"正式赛榜":"小猫擂台"):"小猫串门",52,22,210,21,theme?primary:CCWhite);
+        if (selected==arena) {
+            ccArenaTab(skin);
+            label(podium?"‹ 返回":"排行榜",190,22,78,14,0x4f2409,true);
+        }
+        for (int i=0;i<count();i++) {
+            const auto& r=rows[page*3+i];
+            const int y=CCHead+CCRow*i;
+            ccDrawRow(skin,i,r.icon==8?3:r.icon,rowHover==i && r.action,r.tone);
+            if(r.icon==8) ccGoldCrown(skin,38,y+13,1);
+            label(r.name,60,y+16,r.tone?134:202,17,primary);
+            label(r.detail,60,y+39,r.tone?134:202,13,muted);
+            label(r.button,198,y+26,66,podium?10:15,r.tone==1||theme?CCWhite:primary,true);
+        }
+        const int y=ccHeight(count())-20;
+        label(footer,16,y,pages()>1?159:248,12,muted);
+        if (pages()>1) label("◀   "+std::to_string(page+1)+"/"+std::to_string(pages())+"   ▶",176,y,94,13,primary,true);
+    }
+public:
+    void readLetter(Date date,const std::string& from) {
+        for (const auto& l:visits.mailbox.letters()) if (l.date==date && l.from==from) {
+            select(none);
+            VisitBubbleContent content;
+            content.header="来自「"+from+"」";
+            content.text=l.text;
+            content.showDismissButton=true;
+            content.style=VisitBubbleStyle::openedLetter;
+            reader=std::make_unique<VisitBubbleWindow>();
+            reader->onDismiss=[this]{ closeLetter(); };
+            if (l.imageData) {
+                content.image=VisitLetterImage::image(*l.imageData);
+                if (content.image) reader->onImageClick=[img=*content.image,data=*l.imageData,from]{
+                    VisitImageViewer::shared().show(img,data,from);
+                };
+            }
+            reader->update(content);
+            reader->setOpenProgress(0);
+            openedAt=mediaTime();
+            return;
+        }
+    }
+    Action showTools;
+    void openStandings() {
+        select(arena);
+        podium=arenaFromMenu=true;
+        down=true;
+    }
+    void openTools(HMENU menu,const std::array<UINT,7>& ids,std::function<void(UINT)> run) {
+        select(tools);
+        dispatch=std::move(run);
+        std::vector<Command> home(8);
+        home[7].title="更多";
+        home[7].enabled=true;
+        for(auto& item:snapshot(menu)) {
+            int slot=7;
+            if(!item.children.empty()) slot=item.title=="串门"?3:2;
+            else if(item.id) for(int j=0;j<7;j++) if(item.id==ids[j]) slot=j;
+            if(slot==7) home[7].children.push_back(std::move(item));
+            else home[slot]=std::move(item);
+        }
+        stack.push_back({"常用操作",std::move(home)});
+    }
+    ArcadeDock(VisitCompanion& v,RankedArena& r,CloudVisitClient& c,std::function<void(SettingsPane)> open,Action enableVisits)
+        :visits(v),rankedArena(r),cloud(c),settings(std::move(open)),enable(std::move(enableVisits)) {
+        rail.setTitle("小猫快捷键");
+        rail.setPointingHand(true);
+        rail.onMouseDown=[this](Pt p) {
+            const int i=keyAt(p);
+            if (i>=0 && keys[i]==tools && selected!=tools && showTools) showTools();
+            else if (i>=0) select(selected==keys[i]?none:keys[i]);
+        };
+        popup.onMouseDown=[this](Pt p) {
+            if(selected==arena && p.x>=186 && p.x<=272 && p.y<43) {
+                podium=!podium;
+                page=0;
+                refresh=0;
+                return;
+            }
+            if(selected==tools) return tapTool(p);
+            const int i=rowAt(p);
+            if (i>=0) {
+                auto action=rows[page*3+i].action;
+                if (action) { select(none); action(); }
+            } else if (pages()>1 && p.x>=176 && p.y>=ccHeight(count())-32) {
+                page=(page+pages()+(p.x<223?-1:1))%pages();
+                popupDirty=true;
+            }
+        };
+    }
+    void hide() {
+        closeLetter();
+        announcement.hide();
+        if (selected!=none) select(none);
+        rankedArena.shortcutVisible=false;
+        if (rail.isVisible()) rail.hide();
+    }
+    void update(RECT home,float scale,double now,const ShellSettings& shell) {
+        const auto& s=CatSettings::shared();
+        std::vector<Key> shown;
+        if (s.showMailShortcut) shown.push_back(mail);
+        if (s.showArenaShortcut) shown.push_back(arena);
+        if (s.showVisitShortcut) shown.push_back(visit);
+        if(s.showToolsShortcut) shown.push_back(tools);
+        MONITORINFO info{};
+        info.cbSize=sizeof(info);
+        if (!GetMonitorInfoW(MonitorFromRect(&home,MONITOR_DEFAULTTONEAREST),&info)) return hide();
+        const RECT a=info.rcWork;
+        broadcast(a,scale,now);
+        if (reader && (GetAsyncKeyState(VK_ESCAPE)&0x8000)) closeLetter();
+        if (reader) {
+            double progress=(mediaTime()-openedAt-VisitCompanion::bubbleClosedHold)/VisitCompanion::bubbleOpenDuration;
+            reader->setOpenProgress(float(std::clamp(progress,0.0,1.0)));
+            const auto f=toMacScreen(home);
+            reader->place({f.x+f.width/2,f.y+f.height*0.88f},toMacScreen(a),1);
+        }
+        if(shown.empty() && selected!=tools && !arenaFromMenu) {
+            if(selected!=none) select(none);
+            rankedArena.shortcutVisible=false;
+            if(rail.isVisible()) rail.hide();
+            return;
+        }
+        if(theme!=s.shortcutTheme) { theme=s.shortcutTheme; railDirty=popupDirty=true; }
+        if (keys!=shown) { keys=std::move(shown); railDirty=true; }
+        const bool pass=shell.fullClickThrough && !(GetAsyncKeyState(VK_MENU)&0x8000);
+        const bool pressed=(GetAsyncKeyState(VK_LBUTTON)|GetAsyncKeyState(VK_RBUTTON))&0x8000;
+        POINT mouse{};
+        GetCursorPos(&mouse);
+        if (selected!=none && (pass || (selected!=tools && !arenaFromMenu && std::find(keys.begin(),keys.end(),selected)==keys.end()) ||
+            (GetAsyncKeyState(VK_ESCAPE)&0x8000) ||
+            (pressed && !down && !PtInRect(&rail.frame(),mouse) && !PtInRect(&popup.frame(),mouse)))) select(none);
+        down=pressed;
+        rankedArena.shortcutVisible=s.showArenaShortcut && !pass;
+        int invite=0;
+        for (const auto& m:cloudjson::array(cloud.battle,"matches"))
+            if (cloud.loggedIn && cloud.connected && cloudjson::integer(m,"rulesVersion")==2 && cloudjson::text(m,"phase")=="invite" &&
+                ranked::participant(m,cloud.user.id)==1) invite=1;
+        std::array<int,4> next{int(visits.mailbox.unread),invite,visits.knockRequest?1:0};
+        if (next!=badges) { badges=next; railDirty=true; refresh=0; }
+        float dpi=scale;
+        scale=std::min({dpi*s.shortcutSize/100.f,(a.right-a.left)/340.f,(a.bottom-a.top)/344.f});
+        const float inset=(home.right-home.left)*0.11f;
+        const auto pos=ccPlacement((home.left+inset-a.left)/dpi,(home.right-inset-a.left)/dpi,
+            (a.right-a.left)/dpi,scale/dpi,s.shortcutSide,s.shortcutGap,!keys.empty());
+        const float anchor=a.left+float(pos.rail)*dpi;
+        const float bottom=home.bottom-(home.bottom-home.top)*0.09f-s.shortcutLift*dpi;
+        auto show=[&](VisitLayeredSurface& surface,bool panel,float x,int width,int height,bool& dirty,int& hover) {
+            const LONG w=std::lround(width*scale), h=std::lround(height*scale);
+            const LONG l=std::max(a.left,std::min(std::lround(x),a.right-w));
+            const LONG t=std::max(a.top,std::min(std::lround(bottom)-h,a.bottom-h));
+            RECT frame{l,t,l+w,t+h};
+            if (surface.clickThrough()!=pass) surface.setClickThrough(pass);
+            const Pt p{(mouse.x-l)/scale,(mouse.y-t)/scale};
+            const int focus=pass || !PtInRect(&frame,mouse)?-1:!panel?keyAt(p):
+                selected==tools?ccHitTool(grid(),toolCount(),int(p.x),int(p.y)):rowAt(p);
+            if(panel && selected==tools) surface.setPointingHand((focus>=0 && tool(focus).enabled) || (!grid() && (p.y<44 || p.y>=height-32)));
+            else if (panel) surface.setPointingHand((selected==arena && p.x>=186 && p.y<43) || (focus>=0 && rows[page*3+focus].action) ||
+                (pages()>1 && p.x>=176 && p.y>=height-32));
+            if (dirty || hover!=focus || !surface.isVisible() || !EqualRect(&frame,&surface.frame())) {
+                hover=focus;
+                if (!surface.render(frame,scale,[&](Canvas&){ paint(panel,scale); })) return;
+                dirty=false;
+                if (!surface.isVisible()) ShowWindow(surface.handle(),SW_SHOWNOACTIVATE);
+            }
+            const bool top=(GetWindowLongPtrW(surface.handle(),GWL_EXSTYLE)&WS_EX_TOPMOST)!=0;
+            if (top!=shell.alwaysOnTop) SetWindowPos(surface.handle(),shell.alwaysOnTop?HWND_TOPMOST:HWND_NOTOPMOST,
+                    0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
+        };
+        if(keys.empty()) rail.hide();
+        else show(rail,false,anchor,42,int(keys.size())*44-4,railDirty,railHover);
+        if (selected==none) return;
+        if(selected==tools) {
+            show(popup,true,a.left+float(pos.panel)*dpi,CCWidth,ccToolsHeight(grid(),toolCount()),popupDirty,rowHover);
+            return;
+        }
+        if (now>=refresh) {
+            refresh=now+0.25;
+            rows.clear();
+            if (selected==mail) inbox();
+            else if (selected==arena) battles();
+            else guests();
+            page=std::min(page,pages()-1);
+            popupDirty=true;
+        }
+        show(popup,true,a.left+float(pos.panel)*dpi,CCWidth,ccHeight(count()),popupDirty,rowHover);
+    }
+};
+} // namespace coolcat

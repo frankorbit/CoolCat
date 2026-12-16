@@ -133,6 +133,18 @@ inline const std::vector<std::pair<std::string, std::string>>& builtInPetJSON() 
   "style": "tabby"
 }
 )PETJSON"},
+        {"siamese-v2", R"PETJSON({
+  "id": "siamese-v2",
+  "name": "新版暹罗猫",
+  "style": "colorpoint",
+  "main": "#553135",
+  "secondary": "#FFF0CF",
+  "accent": "#8A5551",
+  "innerEar": "#ED998C",
+  "eye": "#61BEEB",
+  "nose": "#422126"
+}
+)PETJSON"},
         {"tuxedo", R"PETJSON({
   "accent": "#232326",
   "eye": "#E9C84A",

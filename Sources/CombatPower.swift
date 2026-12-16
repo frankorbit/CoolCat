@@ -5,7 +5,7 @@ import Foundation
 /// 战斗力：每只猫 10 起步，满级 100，最低 1（再低胜率公式就没意义了）。
 /// 名片里带着（CatProfile.power），旧版本没写的当 10。
 ///
-/// 输赢规则：
+/// 未登录时的输赢规则（登录后非正式对战只扣体力）：
 ///
 ///     普通打架（串门时打起来）：赢 +1，输 −1
 ///     约架（八角笼，两边都点了头）：按胜率定涨跌，赢 +round(8 × 输的几率)，输 −round(8 × 赢的几率)，至少 1；
@@ -71,6 +71,13 @@ enum CombatPower {
         clamp(clamp(power) + delta(bout, won: won, chance: chance))
     }
 
+    static func duelTerms(chance: Double) -> String {
+        if AccountCombat.shared.active { return "战力不变，体力赢扣 20 / 输扣 30" }
+        let win = describe(delta: delta(.challenger, won: true, chance: chance))
+        let lose = describe(delta: delta(.challenger, won: false, chance: chance))
+        return "赢 \(win) / 输 \(lose)"
+    }
+
     /// 涨跌写成「+5」「−10」「±0」
     static func describe(delta: Int) -> String {
         delta > 0 ? "+\(delta)" : delta < 0 ? "−\(-delta)" : "±0"
@@ -114,9 +121,98 @@ enum Stamina {
     }
 }
 
+/// 登录期间只展示服务器快照。未确认的非正式对战按账号保存，重试沿用同一事件号。
+final class AccountCombat {
+    static let shared = AccountCombat()
+    struct Effort: Codable {
+        let event, kind: String
+        let won: Bool?
+    }
+    private struct Cache: Codable {
+        var power = 0, stamina = 0
+        var fedToday: Int?
+        var pending: [Effort] = []
+    }
+    private let defaults: UserDefaults
+    private let prefix = "CoolCat.AccountCombat.v1."
+    private var cache = Cache()
+    private(set) var uid: Int?
+    var onPowerChange: (() -> Void)?
+    var active: Bool { uid != nil }
+    var ready: Bool { cache.power > 0 }
+    var power: Int { ready ? cache.power : CombatPower.initial }
+    var stamina: Int { cache.stamina }
+    var pending: [Effort] { cache.pending }
+    var fedToday: Int? {
+        cache.fedToday.map { $0 + pending.filter { $0.kind == "feed" }.count }
+    }
+
+    func recordMeal() {
+        guard ready, cache.fedToday != nil else { return }
+        enqueue(kind: "feed", won: nil)
+    }
+
+    init(defaults: UserDefaults = .standard) { self.defaults = defaults }
+
+    // 仅在凭据恢复成功时调用。旧版本首次升级可能还没有账号编号。
+    func restore() { signIn(defaults.integer(forKey: prefix + "last")) }
+
+    func signIn(_ id: Int) {
+        guard uid != id else { return }
+        uid = id
+        cache = Cache()
+        if id > 0 {
+            defaults.set(id, forKey: prefix + "last")
+            if let data = defaults.data(forKey: prefix + String(id)),
+               let saved = try? JSONDecoder().decode(Cache.self, from: data),
+               (1...100).contains(saved.power), (0...100).contains(saved.stamina) {
+                cache = saved
+            }
+        }
+        onPowerChange?()
+    }
+
+    func signOut() {
+        uid = nil
+        defaults.removeObject(forKey: prefix + "last")
+        cache = Cache()
+        onPowerChange?()
+    }
+
+    private func save() {
+        guard let uid, uid > 0, let data = try? JSONEncoder().encode(cache) else { return }
+        defaults.set(data, forKey: prefix + String(uid))
+    }
+
+    func receive(uid id: Int, power: Int, stamina: Int, ack: [String], fedToday: Int? = nil) {
+        guard id > 0, uid == id, (1...100).contains(power), (0...100).contains(stamina) else { return }
+        let oldPower = cache.power
+        let count = cache.pending.count
+        cache.pending.removeAll { ack.contains($0.event) }
+        guard oldPower != power || cache.stamina != stamina || cache.fedToday != fedToday || count != cache.pending.count else { return }
+        cache.fedToday = fedToday
+        cache.power = power
+        cache.stamina = stamina
+        save()
+        if oldPower != power { onPowerChange?() }
+    }
+
+    func spend(_ bout: CombatPower.Bout, won: Bool) {
+        guard ready else { return }
+        let kind = bout == .challenger || bout == .challenged ? "duel" : "casual"
+        enqueue(kind: kind, won: won)
+    }
+
+    private func enqueue(kind: String, won: Bool?) {
+        let id = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        cache.pending.append(Effort(event: id, kind: kind, won: won))
+        save()
+    }
+}
+
 /// 自家猫的体力（存在 UserDefaults：数值和上次结算的时间，重新打开 App 时把关着的这段补成歇着）
 final class MyStamina {
-    static let shared = MyStamina()
+    static let shared = MyStamina(account: .shared)
     static let key = "CoolCat.Stamina"
     static let timeKey = "CoolCat.StaminaTime"
 
@@ -125,10 +221,15 @@ final class MyStamina {
     private var lastTick: Date
     private var lastSaved: Date = .distantPast
 
-    var value: Int { Int(exact.rounded(.down)) }
+    private let account: AccountCombat?
+    var value: Int {
+        if let account, account.active { return account.stamina }
+        return Int(exact.rounded(.down))
+    }
     var isTired: Bool { Stamina.isTired(value) }
 
-    init(defaults: UserDefaults = .standard, now: Date = Date()) {
+    init(defaults: UserDefaults = .standard, now: Date = Date(), account: AccountCombat? = nil) {
+        self.account = account
         self.defaults = defaults
         exact = (defaults.object(forKey: Self.key) as? Double) ?? Double(Stamina.maximum)
         lastTick = (defaults.object(forKey: Self.timeKey) as? Date) ?? now
@@ -138,12 +239,14 @@ final class MyStamina {
 
     /// 每帧 / 每隔一会儿推一下：歇着（在座位上）回得快，出门溜达回得慢；最多半分钟存一次盘
     func tick(now: Date = Date(), resting: Bool) {
+        guard account?.active != true else { return }
         regen(until: now, resting: resting)
         if now.timeIntervalSince(lastSaved) > 30 { save(now: now) }
     }
 
     /// 吃了一条小鱼干
     func feed(now: Date = Date()) {
+        guard account?.active != true else { return }
         regen(until: now, resting: true)
         exact = min(Double(Stamina.maximum), exact + Double(Stamina.perFish))
         save(now: now)
@@ -152,6 +255,10 @@ final class MyStamina {
     /// 打完一架：扣体力、马上存盘，返回扣之前、之后
     @discardableResult
     func spend(_ bout: CombatPower.Bout, won: Bool, now: Date = Date()) -> (before: Int, after: Int) {
+        if let account, account.active {
+            account.spend(bout, won: won)
+            return (value, value)
+        }
         regen(until: now, resting: true)
         let before = value
         exact = max(0, exact - Double(Stamina.cost(bout, won: won)))
@@ -175,22 +282,29 @@ final class MyStamina {
 
 /// 自家猫的战斗力（存在 UserDefaults 的 CoolCat.CombatPower 里）
 final class MyCombatPower {
-    static let shared = MyCombatPower()
+    static let shared = MyCombatPower(account: .shared)
     static let key = "CoolCat.CombatPower"
 
     private let defaults: UserDefaults
-    private(set) var value: Int
+    private var localValue: Int
+    private let account: AccountCombat?
+    var value: Int {
+        if let account, account.active { return account.power }
+        return localValue
+    }
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, account: AccountCombat? = nil) {
+        self.account = account
         self.defaults = defaults
-        value = CombatPower.clamp((defaults.object(forKey: Self.key) as? Int) ?? CombatPower.initial)
+        localValue = CombatPower.clamp((defaults.object(forKey: Self.key) as? Int) ?? CombatPower.initial)
     }
 
     /// 记一架的输赢：马上存盘（约架开打前就记上，中途退出、断网也躲不掉），返回涨跌前后
     @discardableResult
     func record(_ bout: CombatPower.Bout, won: Bool, chance: Double = 0.5) -> (before: Int, after: Int) {
         let before = value
-        value = CombatPower.applying(bout, won: won, chance: chance, to: before)
+        guard account?.active != true else { return (before, before) }
+        localValue = CombatPower.applying(bout, won: won, chance: chance, to: before)
         defaults.set(value, forKey: Self.key)
         return (before, value)
     }

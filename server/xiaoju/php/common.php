@@ -10,7 +10,7 @@ function connect(array $config, string $root): PDO {
     ]);
     // Only initialize a dedicated empty database. The last row marks completion.
     try {
-        $ready = $pdo->query('SELECT id FROM xj_locks WHERE id=2')->fetchColumn();
+        $ready = $pdo->query('SELECT id FROM xj_locks WHERE id=4')->fetchColumn();
     } catch (PDOException $e) {
         if ($e->getCode() !== '42S02') throw $e;
         $ready = false;

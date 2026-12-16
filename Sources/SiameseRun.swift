@@ -23,6 +23,7 @@ struct SiameseRun {
         let head, shoulder, waist, hip: CGPoint
         let tailBend, tailTip: CGPoint
         let front, farFront, rear, farRear: Leg
+        var limp = false
     }
 
     private static func ease(_ t: CGFloat) -> CGFloat {
@@ -67,7 +68,7 @@ struct SiameseRun {
         }
     }
 
-    func pose(at time: CGFloat) -> Pose {
+    func pose(at time: CGFloat, limp: Bool = false) -> Pose {
         let n = CGFloat(cycles)
         let u = min(n, max(0, (time - Self.launch) / Self.period))
         let phase = (u + 0.75).truncatingRemainder(dividingBy: 1)
@@ -186,7 +187,15 @@ struct SiameseRun {
                     (-96, 298), (-131, 290), (-170, 313), (-104, 355), (-54, 337), (-26, 336), (-22, 296), (-48, 304),
                 ])
             let rest: CGFloat = far ? -148 : -78
-            let toe = blend(rest, far ? 451 : 455, goal)
+            var toe = blend(rest, far ? 451 : 455, goal)
+            // Unload the near paw early. Its brief contact is still locked
+            // to the floor, and the supporting limbs keep their original stride.
+            let unload = limp && !far ? Self.ease((abs(phase - 0.49) - 0.035) / 0.12) : 0
+            // At full tuck the pad is already airborne. Ease off the extra
+            // lift and lower the elbow together so the carpus clears the ruff.
+            let tuck = unload * run * Self.ease((137 - (toe.y - root.y)) / 53)
+            toe.y -= 24 * unload - 19 * tuck
+            toe.x += (root.x - toe.x) * 0.10 * unload - 9 * tuck
             // Express the wrist as a direction around the anchored pad.
             // This avoids an angle flip when a paw passes underneath the elbow.
             let direction =
@@ -196,10 +205,13 @@ struct SiameseRun {
             let dx = 25 + (direction.x - 25) * run
             let dy = -12 + (direction.y + 12) * run
             let angle = atan2(dy, dx)
+            let wrist = CGPoint(x: toe.x + 31 * cos(angle), y: toe.y + 31 * sin(angle))
+            var joint = blend(rest + 20, 347, elbow)
+            joint.y += tuck * 18
+            joint.x -= tuck * 4
             return Leg(
-                root: root, joint: blend(rest + 20, 347, elbow),
-                wrist: CGPoint(x: toe.x + 31 * cos(angle), y: toe.y + 31 * sin(angle)), toe: toe,
-                planted: contact || run == 0)
+                root: root, joint: joint, wrist: wrist, toe: toe,
+                planted: unload == 0 && (contact || run == 0))
         }
         func leg(_ far: Bool) -> Leg {
             let (toe, contact) = paw(fore: false, far: far)
@@ -222,6 +234,6 @@ struct SiameseRun {
         return Pose(
             distance: distance / Self.units, phase: phase, running: run, blink: blink,
             head: head, shoulder: shoulder, waist: waist, hip: hip, tailBend: bend, tailTip: tip,
-            front: arm(false), farFront: arm(true), rear: leg(false), farRear: leg(true))
+            front: arm(false), farFront: arm(true), rear: leg(false), farRear: leg(true), limp: limp)
     }
 }

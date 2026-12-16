@@ -1,6 +1,12 @@
 import Foundation
 import CoreGraphics
 
+enum KeyboardTheme: String, CaseIterable {
+    case classicMilk = "经典奶白暖黄 (原版)"
+    case midnightHacker = "暗夜极客黑"
+    case retroCream = "复古奶油灰"
+}
+
 /// Canonical physical key identifier shared across IOHIDManager (raw USB HID)
 /// and CGEventTap (virtual key codes), ensuring full-state NKRO tracking in both
 /// normal typing (any IME) and games.
@@ -344,6 +350,7 @@ struct VisualKeycap {
     let xUnits: CGFloat      // start X in normalized [0..1] keyboard interior units
     let widthUnits: CGFloat  // width in normalized [0..1] units
     let isAmberAccent: Bool
+    var legend: String { key == .space ? "space" : key.badgeLabel }
     /// Normalized center (u in 0..1, v in 0..1) inside the keyboard key-well
     var normalizedCenter: CGPoint {
         let u = xUnits + widthUnits * 0.5

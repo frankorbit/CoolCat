@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/battle.php';
+
 function relayLock(): float {
     $cleaned = lockGroup(2);
     $now = microtime(true);
@@ -40,9 +42,11 @@ function relay(string $action, array $b): never {
     $auth = $_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '';
     if (!str_starts_with($auth,'Bearer ') || strlen($auth)>160) fail('请登录小聚账号',401);
     $key = hash('sha256',substr($auth,7));
-    if ($action === 'send' || $action === 'friends/request') {
+    if ($action === 'send' || $action === 'friends/request' || $action === 'battle') {
         $uid = value('SELECT user_id FROM cat_devices WHERE token=? AND expires>?',[$key,microtime(true)]);
         if (!$uid) fail('请重新登录小聚账号',401);
+        if ($action === 'battle' && ($b['op'] ?? '')==='challenge' && limited('battle-invite:'.$uid,20,60))
+            fail('下战书过于频繁',429);
         if ($action === 'send' && limited('cat-send:'.$uid,240,60)) fail('互动过于频繁',429);
         if ($action === 'friends/request' && limited('cat-friend:'.$uid,20,3600)) fail('申请过于频繁，请稍后重试',429);
     }
@@ -52,6 +56,7 @@ function relay(string $action, array $b): never {
     if (!$d) fail('登录已过期，或账号已在另一台 CoolCat 登录',401);
     $uid = $d['id'];
     switch ($action) {
+        case 'battle': battleCommand($d,$b,$now);
         case 'logout':
             query('DELETE FROM cat_devices WHERE token=?',[$key]);
             respond(['ok'=>true]);
@@ -96,7 +101,8 @@ function poll(array $d, array $b, float $now): never {
     $b += ['peer_id'=>'','name'=>'','door'=>'closed','version'=>7,'after'=>0,'enabled'=>false,
            'arena'=>false,'power'=>null,'claw'=>false];
     $peerID = $b['peer_id'];
-    $power = $b['power'];
+    // Only pre-V2 clients can supply legacy device power. battleSave publishes the account value.
+    $power = ($b['battleVersion'] ?? 0)===2 ? null : $b['power'];
     $after = $b['after'];
     if (!is_string($peerID) || !preg_match('/^[a-zA-Z0-9_-]{8,64}$/D',$peerID)) fail('设备标识不正确');
     if (!is_string($b['name']) || mb_strlen($b['name'],'UTF-8')>40
@@ -108,12 +114,14 @@ function poll(array $d, array $b, float $now): never {
     if ($d['peer_id']!=='' && ($d['peer_id']!==$peerID || ($d['enabled'] && !$b['enabled']))) sever($key);
     query('UPDATE cat_devices SET seen=?,enabled=?,peer_id=?,name=?,door=?,version=?,arena=?,power=?,claw=? WHERE token=?',
         [$now,(int)$b['enabled'],$peerID,$b['name'],$b['door'],$b['version'],(int)$b['arena'],$b['arena']?$power:null,(int)$b['claw'],$key]);
+    $battle = battlePoll($d,$b,$now);
     if ($after) query('DELETE FROM cat_events WHERE recipient=? AND id<=?',[$key,$after]);
     $contacts = $allowed = [];
     $friends = query('SELECT f.status,f.requester,u.id,u.username,u.nickname,d.peer_id,d.name,d.door,
-        d.version,d.arena,d.power,d.claw,d.seen,d.enabled,d.expires
+        d.version,d.arena,d.power,d.claw,
+        IF(v.token=d.token AND v.ready=1,FLOOR(v.stamina),NULL) AS stamina,(v.token=d.token AND v.ready=1) AS ranked,d.seen,d.enabled,d.expires
         FROM cat_friends f JOIN users u ON u.id=IF(f.low_id=?,f.high_id,f.low_id)
-        LEFT JOIN cat_devices d ON d.user_id=u.id WHERE f.low_id=? OR f.high_id=? ORDER BY u.username',[$uid,$uid,$uid]);
+        LEFT JOIN cat_devices d ON d.user_id=u.id LEFT JOIN battle_accounts v ON v.uid=u.id WHERE f.low_id=? OR f.high_id=? ORDER BY u.username',[$uid,$uid,$uid]);
     foreach ($friends as $r) {
         $accepted = $r['status']==='accepted';
         $online = $accepted && $r['enabled'] && $r['seen']>$now-35 && $r['expires']>$now;
@@ -124,7 +132,8 @@ function poll(array $d, array $b, float $now): never {
             'status'=>$r['status'],'incoming'=>$r['requester']!==$uid,'online'=>$online,
             'peer_id'=>$device['peer_id'] ?? '','name'=>($device['name'] ?? '') ?: $r['nickname'],
             'door'=>$device['door'] ?? 'closed','version'=>$device['version'] ?? 7,
-            'arena'=>!empty($device['arena']),'power'=>$device['power'] ?? null,'claw'=>!empty($device['claw'])
+            'stamina'=>$online && isset($device['stamina']) ? (int)$device['stamina'] : null,
+            'ranked'=>$online && !empty($device['ranked']), 'arena'=>!empty($device['arena']),'power'=>$device['power'] ?? null,'claw'=>!empty($device['claw'])
         ];
     }
     $visibility = value('SELECT visibility FROM cat_profiles WHERE user_id=?',[$uid]) ?: 'private';
@@ -150,7 +159,7 @@ function poll(array $d, array $b, float $now): never {
         $events[] = ['id'=>$r['id'],'sender'=>$r['user_id'],'peer_id'=>$r['peer_id'],'name'=>$r['name'],
             'channel'=>$r['link_id'],'message'=>$r['message'],'closing'=>(bool)$r['closing']];
     }
-    respond(['user'=>publicUser($d),'friends'=>$contacts,'events'=>$events,
+    respond(['battle'=>$battle,'user'=>publicUser($d),'friends'=>$contacts,'events'=>$events,
              'active_channels'=>array_values(array_unique($active)),'visibility'=>$visibility,'directory'=>$directory]);
 }
 

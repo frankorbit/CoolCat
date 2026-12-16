@@ -92,6 +92,7 @@ inline CloudVisitClient& cloudVisitClient() {
     struct Instance {
         CloudVisitClient client{cloudwin::request};
         Instance() {
+            client.combat = &AccountCombat::shared();
             client.saveToken = cloudwin::saveToken;
             client.arenaPower = [] { return MyCombatPower::shared().value(); };
             client.reportsClaw = true;

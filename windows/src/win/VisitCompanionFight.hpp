@@ -430,6 +430,7 @@ std::string VisitCompanionT<P>::tiredNotice() {
 /// 战斗力、体力变化写在提示末尾：「（⚔️ 23 → 24 · ⚡ 80 → 70）」
 template <class P>
 std::string VisitCompanionT<P>::powerChange(PowerChange change, PowerChange stamina) {
+    if (AccountCombat::shared().active()) return "（战力不变 · 体力由小聚结算）";
     return "（⚔️ " + std::to_string(change.before) + " → " + std::to_string(change.after) + " · ⚡ " +
            std::to_string(stamina.before) + " → " + std::to_string(stamina.after) + "）";
 }

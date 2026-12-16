@@ -39,7 +39,7 @@ final class VisitCompanion {
         let hasReplied: Bool
     }
 
-    let network = VisitNetwork()
+    let network: VisitNetwork
     /// 提示气泡
     var onNotice: ((String) -> Void)?
     /// 贴出 / 换了串门小纸条（标题 + 内容）：外面收掉正冒着的气泡，别叠在一起
@@ -280,7 +280,8 @@ final class VisitCompanion {
         }
     }
 
-    init() {
+    init(network: VisitNetwork = VisitNetwork()) {
+        self.network = network
         network.onPeersChanged = { [weak self] _ in self?.onPeersChanged?() }
         network.onStatusChanged = { [weak self] _ in self?.onPeersChanged?() }
         network.onIncoming = { [weak self] link in self?.accept(link) }
@@ -550,9 +551,10 @@ extension VisitCompanion {
         case let .challenge(profile, from, ring):
             awaitingKnock[key] = nil
             receivedChallenge(from: profile, peerID: from, ring: ring == true, link: link)
-        case let .ringside(challenger, challenged, chance, prep):
+        case let .ringside(challenger, challenged, chance, prep, resources):
             awaitingKnock[key] = nil
-            receivedRingside(challenger: challenger, challenged: challenged, chance: chance, prep: prep, link: link)
+            receivedRingside(challenger: challenger, challenged: challenged, chance: chance, prep: prep,
+                             resources: resources, link: link)
         default:
             break
         }
@@ -617,10 +619,20 @@ extension VisitCompanion {
     @discardableResult
     func admit(_ profile: CatProfile, link: VisitLink?, letter: String? = nil,
                style: VisitNoteStyle? = nil, imageData: Data? = nil,
-               version: Int = VisitService.protocolVersion, recordVisit: Bool = true) -> UUID {
+               version: Int = VisitService.protocolVersion, recordVisit: Bool = true,
+               previewPack: VisitPack? = nil) -> UUID {
         var roam = RoamDirector()
         roam.goOutNow()
         let window = RoamWindow()
+        if let previewPack {
+            window.walkerView.visitPack = previewPack
+        } else if link != nil, let id = profile.petSpec?.id ?? profile.petID {
+            // One lookup on admission. A missed or failed pack leaves the original
+            // profile path intact. Each visitor window owns its own playback clock.
+            VisitPackStore.shared.load(id: id) { [weak window] pack in
+                if let pack { window?.walkerView.visitPack = pack }
+            }
+        }
         window.walkerView.onClick = { [weak self, weak window] event in
             guard let self, let window else { return }
             self.showActions(forVisitorIn: window, event: event)
@@ -908,6 +920,14 @@ extension VisitCompanion {
         case .urgent: text = "紧急！楼下咖啡店买一送一最后五分钟，速来！"
         }
         demoVisitor(letter: text, style: style)
+    }
+
+    func demoVisitPack(_ pack: VisitPack) {
+        guard visitors.count < Self.maxGuests, let spec = PetLibrary.shared.pet(id: pack.id) else { return }
+        let profile = CatProfile(name: "暹罗 · 动态包", breed: spec.name, coat: spec.style.baseCoat.rawValue,
+                                 eye: spec.style.baseCoat.signatureEye.rawValue, petID: spec.id,
+                                 accessory: CatAccessory.none.rawValue, petSpec: spec)
+        admit(profile, link: nil, recordVisit: false, previewPack: pack)
     }
 
     /// 演示（`--visit-demo`、设置里的「客人预览」）：不走网络，假装来了一只叫「阿橘」的大橘

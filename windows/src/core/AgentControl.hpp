@@ -1091,6 +1091,12 @@ struct PetSpecSchema {
              "是否在 bicolor 基础上叠加黑色/accent 色块（三花效果，仅 bicolor 生效）"},
             {"whiteFace", "boolean?", false, std::nullopt, none, "false",
              "大白脸遮罩：白色从额头细线向下覆盖两眼之间与下半张脸"},
+            {"seatedForm","enum?",false,std::vector<std::string>{"xiaoheiHuman"},none,"null",
+             "xiaoheiHuman=键盘前的小黑人形，离座漫游变猫；省略保持猫形"},
+            {"faceStyle","enum?",false,std::vector<std::string>{"minimal"},none,"null",
+             "minimal=简洁动画脸，小圆瞳、无胡须/腮红/眼部高光；省略保留原画法"},
+            {"innerEar","hexColor?",false,std::nullopt,"#RRGGBB","null","自定义耳内颜色，省略使用模板颜色"},
+            {"nose","hexColor?",false,std::nullopt,"#RRGGBB","null","自定义鼻子颜色，省略使用模板颜色"},
             {"whiteLegs", "boolean?", false, std::nullopt, none, "false",
              "前腿整条使用副色（白色），适用于白袜/双色猫"},
         };

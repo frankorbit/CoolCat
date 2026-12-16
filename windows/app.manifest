@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0" xmlns:asmv3="urn:schemas-microsoft-com:asm.v3">
-  <assemblyIdentity version="1.0.0.0" processorArchitecture="*" name="CoolCat" type="win32"/>
+  <assemblyIdentity version="1.2.4.161" processorArchitecture="*" name="CoolCat" type="win32"/>
   <description>CoolCat Desktop Keyboard Pet</description>
   <!-- Common Controls 6：系统对话框、改名字的输入框、按钮用现在的样式（串门的输入框按钮是自绘的，不受影响） -->
   <dependency>

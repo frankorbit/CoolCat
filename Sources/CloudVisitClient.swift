@@ -14,9 +14,11 @@ final class CloudVisitClient: ObservableObject {
         let peer_id, name, door: String
         let version: Int
         /// 对方认得八角笼约架（老服务器不回这一项：当不认得）
+        let ranked: Bool?
         let arena: Bool?
         /// 对方的战斗力（不认得约架的不报）
         let power: Int?
+        let stamina: Int?
         /// 对方认得机械飞爪（老服务器不回这一项：当不认得，飞爪只能抓分身）
         let claw: Bool?
     }
@@ -43,6 +45,7 @@ final class CloudVisitClient: ObservableObject {
         let active_channels: [String]
         let visibility: Visibility?
         let directory: [DirectoryUser]?
+        let battle: BattleState?
     }
     private struct Channel {
         let peer: Int
@@ -64,6 +67,28 @@ final class CloudVisitClient: ObservableObject {
     @Published private(set) var connected = false
     var onPeersChanged: (() -> Void)?
     var onIncoming: ((VisitLink) -> Void)?
+    private(set) var battle: BattleState?
+    // 恢复会话时，首次同步成功前还没有用户信息。断线后也可能保留上次战报。
+    var rankedUnavailableReason: String? {
+        guard loggedIn else { return "请到「设置 → 公网社交」登录小聚账号" }
+        guard connected, let id = user?.id, id > 0 else { return "暂未连上小聚，正在自动重试…" }
+        guard battle != nil else { return "已连接小聚，服务器暂未返回正式赛数据" }
+        return nil
+    }
+
+    var battleCard: (() -> (CatProfile, Bool))?
+    var onBattle: ((BattleState) -> Void)?
+
+    func battleCommand(_ body: [String: Any], completion: @escaping (Result<Data, Error>) -> Void) {
+        guard connected, battle != nil else { completion(.failure(URLError(.notConnectedToInternet))); return }
+        let epoch = generation
+        request("battle", body: body) { [weak self] result in
+            guard let self, self.generation == epoch else { return }
+            completion(result)
+            self.poll()
+        }
+    }
+
     private var token: String?
     private var generation = 0
     private var socialRevision = 0
@@ -79,11 +104,13 @@ final class CloudVisitClient: ObservableObject {
     private var name = "小猫"
     private var door = VisitDoorMode.closed
     private let baseURL: URL
+    private let combat: AccountCombat?
     private let persists: Bool
     private let session: URLSession
 
     // 可注入仅用于本地协议测试；正式界面固定使用 HTTPS 小聚站点。
-    init(baseURL: URL = CloudVisitClient.website, persists: Bool = true) {
+    init(baseURL: URL = CloudVisitClient.website, persists: Bool = true, combat: AccountCombat? = nil) {
+        self.combat = combat ?? (persists ? .shared : nil)
         self.baseURL = baseURL
         self.persists = persists
         let config = URLSessionConfiguration.ephemeral
@@ -93,6 +120,7 @@ final class CloudVisitClient: ObservableObject {
         session = URLSession(configuration: config)
         if persists, let saved = Self.readToken() {
             token = saved
+            self.combat?.restore()
             loggedIn = true
             status = "正在连接小聚…"
         }
@@ -171,6 +199,7 @@ final class CloudVisitClient: ObservableObject {
                 }
                 self.reset()
                 self.token = login.token; self.user = login.user; self.loggedIn = true
+                self.combat?.signIn(login.user.id)
                 self.status = "正在同步好友…"
                 if self.persists && !Self.saveToken(login.token) {
                     self.status = "已登录，但钥匙串保存失败；退出应用后需重新登录"
@@ -261,10 +290,31 @@ final class CloudVisitClient: ObservableObject {
         polling = true
         let revision = socialRevision
         let epoch = generation
-        request("poll", body: ["peer_id": peerID, "name": name, "door": door.rawValue,
+        var body: [String: Any] = ["peer_id": peerID, "name": name, "door": door.rawValue,
                                "version": VisitService.protocolVersion, "enabled": enabled, "after": cursor,
-                               "arena": true, "power": MyCombatPower.shared.value,
-                               "claw": true]) { [weak self] result in
+                               "arena": true, "claw": true]
+        if let (card, roaming) = battleCard?() {
+            // 恢复凭据后的首轮先核对身份，避免把旧账号的记录发给新账号。
+            if let combat, let user, combat.uid == user.id, !combat.pending.isEmpty {
+                body["efforts"] = combat.pending.prefix(8).map {
+                    var item: [String: Any] = ["event": $0.event, "kind": $0.kind]
+                    item["won"] = $0.won
+                    return item
+                }
+            }
+            body["battleVersion"] = 2
+            body["roaming"] = roaming
+            var appearance: [String: Any] = ["breed": card.breed, "coat": card.coat, "eye": card.eye,
+                "petID": card.petID ?? "", "accessory": card.accessory,
+                "siameseSanta": card.siameseSanta == true, "injuries": Array((card.injuries ?? []).prefix(8))]
+            if let spec = card.petSpec, let data = try? JSONEncoder().encode(spec), data.count <= 4096 {
+                appearance["petSpec"] = try? JSONSerialization.jsonObject(with: data)
+            }
+            body["card"] = appearance
+        } else {
+            body["power"] = MyCombatPower.shared.value
+        }
+        request("poll", body: body) { [weak self] result in
             guard let self, self.generation == epoch else { return }
             self.polling = false
             // A pre-mutation snapshot must not restore removed friends or the old visibility.
@@ -277,6 +327,13 @@ final class CloudVisitClient: ObservableObject {
                 self.lastSuccess = Date()
                 let wasConnected = self.connected
                 self.connected = true; self.user = poll.user; self.friends = poll.friends
+                self.battle = poll.battle
+                self.combat?.signIn(poll.user.id)
+                if let state = poll.battle {
+                    self.combat?.receive(uid: poll.user.id, power: state.power, stamina: state.stamina,
+                                         ack: state.effortAck ?? [], fedToday: state.fedToday)
+                    self.onBattle?(state)
+                }
                 self.supportsVisibility = poll.visibility != nil
                 self.visibility = poll.visibility ?? .private
                 self.directory = self.visibility == .public ? (poll.directory ?? []) : []
@@ -335,8 +392,10 @@ final class CloudVisitClient: ObservableObject {
         old.forEach { $0.link.endRelay() }
     }
     private func reset() {
+        combat?.signOut()
         generation += 1; token = nil; loggedIn = false; connected = false
         polling = false; sending = false; busy = false; cursor = 0
+        battle = nil
         user = nil; friends = []; directory = []; visibility = .private; supportsVisibility = false
         socialRevision += 1
         closeAll(); onPeersChanged?()

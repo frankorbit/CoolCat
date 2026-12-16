@@ -9,6 +9,9 @@
 #include <utility>
 
 #include "Platform.hpp"
+#include "Json.hpp"
+#include <functional>
+#include <random>
 
 namespace coolcat {
 
@@ -16,6 +19,7 @@ namespace coolcat {
 
 /// 战斗力：每只猫 10 起步，满级 100，最低 1。名片里带着（CatProfile.power），旧版本没写的当 10。
 ///
+/// 未登录时的输赢规则（登录后非正式对战只扣体力）：
 ///     普通打架（串门时打起来）：赢 +1，输 −1
 ///     约架（八角笼，两边都点了头）：按胜率定涨跌，赢 +round(8 × 输的几率)，输 −round(8 × 赢的几率)，至少 1；
 ///         两边用同一个胜率算，一个涨多少另一个就跌多少，长期期望是 0（挑软柿子刷分、躲着不应战都占不到便宜）
@@ -125,6 +129,124 @@ struct PowerChange {
     bool operator==(const PowerChange& other) const { return before == other.before && after == other.after; }
 };
 
+// Authenticated snapshots and unacknowledged local bouts are persisted separately per account.
+class AccountCombat {
+    DefaultsStore& defaults_;
+    const std::string prefix_ = "CoolCat.AccountCombat.v1.";
+    int64_t uid_ = -1;
+    int power_ = 0, stamina_ = 0;
+    int fedToday_ = -1;
+    Json::Array pending_;
+
+    void save() {
+        auto data = Json::object().set("power", power_).set("stamina", stamina_).set("fedToday", fedToday_).set("pending", pending_).dump();
+        if (data) defaults_.setString(prefix_ + std::to_string(uid_), *data);
+    }
+
+public:
+    static AccountCombat& shared() {
+        static AccountCombat instance(Defaults::standard());
+        return instance;
+    }
+    explicit AccountCombat(DefaultsStore& defaults) : defaults_(defaults) {}
+    std::function<void()> onPowerChange;
+    bool active() const { return uid_ >= 0; }
+    int64_t uid() const { return uid_; }
+    bool ready() const { return power_ > 0; }
+    int power() const { return ready() ? power_ : CombatPower::initial; }
+    int stamina() const { return stamina_; }
+    const Json::Array& pending() const { return pending_; }
+
+    std::optional<int> fedToday() const {
+        if (fedToday_ < 0) return std::nullopt;
+        int count = fedToday_;
+        for (const auto& item : pending_) {
+            auto k = item.find("kind");
+            if (k && k->asString() && *k->asString() == "feed") ++count;
+        }
+        return count;
+    }
+    void recordMeal() {
+        if (!ready() || fedToday_ < 0) return;
+        pending_.push_back(Json::object().set("event", eventID()).set("kind", "feed"));
+        save();
+    }
+    void restore() { signIn(static_cast<int64_t>(defaults_.number(prefix_ + "last").value_or(0))); }
+    void signIn(int64_t id) {
+        if (uid_ == id) return;
+        uid_ = id;
+        pending_.clear();
+        power_ = stamina_ = 0;
+        fedToday_ = -1;
+        if (id > 0) {
+            defaults_.setNumber(prefix_ + "last", static_cast<double>(id));
+            auto data = Json::parse(defaults_.string(prefix_ + std::to_string(id)).value_or(""));
+            if (data && data->find("power") && data->find("stamina")) {
+                int p = data->find("power")->asInt().value_or(0);
+                int s = data->find("stamina")->asInt().value_or(-1);
+                if (p >= 1 && p <= 100 && s >= 0 && s <= 100) {
+                    power_ = p;
+                    stamina_ = s;
+                    if (auto fed = data->find("fedToday")) fedToday_ = fed->asInt().value_or(-1);
+                    auto list = data->find("pending");
+                    if (list && list->asArray()) pending_ = *list->asArray();
+                }
+            }
+        }
+        if (onPowerChange) onPowerChange();
+    }
+    void signOut() {
+        defaults_.remove(prefix_ + "last");
+        signIn(-1);
+    }
+    void receive(int64_t id, const Json& state) {
+        if (id <= 0 || id != uid_ || !state.find("power") || !state.find("stamina")) return;
+        int p = state.find("power")->asInt().value_or(0);
+        int s = state.find("stamina")->asInt().value_or(-1);
+        if (p < 1 || p > 100 || s < 0 || s > 100) return;
+        const auto count = pending_.size();
+        const auto* ack = state.find("effortAck");
+        if (ack && ack->asArray()) {
+            for (const auto& ref : *ack->asArray()) {
+                if (!ref.asString()) continue;
+                pending_.erase(std::remove_if(pending_.begin(), pending_.end(), [&](const Json& e) {
+                    auto key = e.find("event");
+                    return key && key->asString() && *key->asString() == *ref.asString();
+                }), pending_.end());
+            }
+        }
+        const bool changed = power_ != p;
+        auto fed = state.find("fedToday");
+        int meals = fed ? fed->asInt().value_or(-1) : -1;
+        if (!changed && stamina_ == s && meals == fedToday_ && count == pending_.size()) return;
+        fedToday_ = meals;
+        power_ = p;
+        stamina_ = s;
+        save();
+        if (changed && onPowerChange) onPowerChange();
+    }
+
+    static std::string eventID() {
+        std::random_device random;
+        std::string out;
+        for (int i = 0; i < 32; ++i) out += "0123456789abcdef"[random() & 15];
+        return out;
+    }
+    void spend(CombatPower::Bout bout, bool won) {
+        if (!ready()) return;
+        bool duel = bout == CombatPower::Bout::challenger || bout == CombatPower::Bout::challenged;
+        pending_.push_back(Json::object().set("event", eventID()).set("kind", duel ? "duel" : "casual").set("won", won));
+        save();
+    }
+};
+
+inline std::string combatDuelTerms(double chance) {
+    if (AccountCombat::shared().active()) return "战力不变，体力赢扣 20 / 输扣 30";
+    const auto win = CombatPower::describe(CombatPower::delta(CombatPower::Bout::challenger, true, chance));
+    const auto lose = CombatPower::describe(CombatPower::delta(CombatPower::Bout::challenger, false, chance));
+    return "赢 " + win + " / 输 " + lose;
+}
+
 /// 自家猫的体力（存数值和上次结算的时间，重新打开 App 时把关着的这段补成歇着）
 class MyStamina {
 public:
@@ -132,28 +254,32 @@ public:
     static constexpr const char* timeKey = "CoolCat.StaminaTime";
 
     static MyStamina& shared() {
-        static MyStamina instance(Defaults::standard(), now());
+        static MyStamina instance(Defaults::standard(), now(), &AccountCombat::shared());
         return instance;
     }
 
-    MyStamina(DefaultsStore& defaults, Date at) : defaults_(defaults) {
+    MyStamina(DefaultsStore& defaults, Date at, AccountCombat* account = nullptr) : defaults_(defaults), account_(account) {
         exact_ = defaults.number(key).value_or(static_cast<double>(Stamina::maximum));
         lastTick_ = defaults.number(timeKey).value_or(at);
         regen(at, true);
         save(at);
     }
 
-    int value() const { return static_cast<int>(std::floor(exact_)); }
+    int value() const {
+        return account_ && account_->active() ? account_->stamina() : static_cast<int>(std::floor(exact_));
+    }
     bool isTired() const { return Stamina::isTired(value()); }
 
     /// 每帧推一下：歇着（在座位上）回得快，出门溜达回得慢；最多半分钟存一次
     void tick(Date at, bool resting) {
+        if (account_ && account_->active()) return;
         regen(at, resting);
         if (at - lastSaved_ > 30) save(at);
     }
 
     /// 吃了一条小鱼干
     void feed(Date at) {
+        if (account_ && account_->active()) return;
         regen(at, true);
         exact_ = std::min(static_cast<double>(Stamina::maximum), exact_ + Stamina::perFish);
         save(at);
@@ -161,6 +287,10 @@ public:
 
     /// 打完一架：扣体力、马上存，返回扣之前、之后
     PowerChange spend(CombatPower::Bout bout, bool won, Date at) {
+        if (account_ && account_->active()) {
+            account_->spend(bout, won);
+            return {value(), value()};
+        }
         regen(at, true);
         const int before = value();
         exact_ = std::max(0.0, exact_ - Stamina::cost(bout, won));
@@ -183,6 +313,7 @@ private:
     }
 
     DefaultsStore& defaults_;
+    AccountCombat* account_;
     double exact_ = Stamina::maximum;
     Date lastTick_ = 0;
     Date lastSaved_ = -1e18;
@@ -194,18 +325,19 @@ public:
     static constexpr const char* key = "CoolCat.CombatPower";
 
     static MyCombatPower& shared() {
-        static MyCombatPower instance(Defaults::standard());
+        static MyCombatPower instance(Defaults::standard(), &AccountCombat::shared());
         return instance;
     }
 
-    explicit MyCombatPower(DefaultsStore& defaults) : defaults_(defaults) {
+    explicit MyCombatPower(DefaultsStore& defaults, AccountCombat* account = nullptr) : defaults_(defaults), account_(account) {
         value_ = CombatPower::clamp(static_cast<int>(defaults.number(key).value_or(CombatPower::initial)));
     }
 
-    int value() const { return value_; }
+    int value() const { return account_ && account_->active() ? account_->power() : value_; }
 
     /// 记一架的输赢：马上存（约架开打前就记上，中途退出、断网也躲不掉），返回涨跌前后
     PowerChange record(CombatPower::Bout bout, bool won, double chance = 0.5) {
+        if (account_ && account_->active()) return {value(), value()};
         const int before = value_;
         value_ = CombatPower::applying(bout, won, before, chance);
         defaults_.setNumber(key, value_);
@@ -214,6 +346,7 @@ public:
 
 private:
     DefaultsStore& defaults_;
+    AccountCombat* account_;
     int value_ = CombatPower::initial;
 };
 

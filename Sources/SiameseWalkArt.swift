@@ -7,12 +7,13 @@ struct SiameseWalkArt: SiameseInk {
     let g: CGContext
     private let time: CGFloat
     private let p: SiameseWalk.Pose
+    private var response = SiameseResponse()
     private let outline = 0x974d39
     private let light = 0xffdf91
 
     static func draw(
         in g: CGContext, feet: CGPoint, scale: CGFloat, facing: CGFloat,
-        time: CGFloat, pose: SiameseWalk.Pose
+        time: CGFloat, pose: SiameseWalk.Pose, response: SiameseResponse = .init()
     ) {
         g.saveGState()
         defer { g.restoreGState() }
@@ -22,11 +23,16 @@ struct SiameseWalkArt: SiameseInk {
         g.translateBy(x: -752, y: -905)
         g.setLineCap(.round)
         g.setLineJoin(.round)
-        let art = Self(g: g, time: time, p: pose)
+        let art = Self(g: g, time: time, p: pose, response: response)
         art.shadows()
         art.tail()
         art.farLegs()
-        art.body()
+        let band = art.body()
+        if response.bodyDetail != nil || response.snow > 0 {
+            let feet = [art.fore, art.hind, art.backFore, art.backHind].map { CGPoint(x: $0.x, y: $0.y - 23) }
+            response.coat(g, hip: CGPoint(x: 936, y: 490 + art.hip), feet: feet, unit: 2,
+                          wrist: band.center, joint: band.axis)
+        }
         art.head()
     }
 
@@ -34,10 +40,10 @@ struct SiameseWalkArt: SiameseInk {
     // The scapula glides forward with the reaching paw. The hips lead
     // by a fraction of a stride while the head rides above the weight shift.
     private var shoulder: CGFloat { p.weight * 14 * cos(p.phase + 0.14) }
-    private var chest: CGFloat { p.weight * (5.4 * cos(2 * p.phase + 0.50) - 5) - breath * 3 }
+    private var chest: CGFloat { p.weight * (5.4 * cos(2 * p.phase + 0.50) - 5) - breath * 3 - 9 * p.unload }
     private var hip: CGFloat { p.weight * 6.4 * cos(2 * p.phase + 2.85) - breath * 2 }
     private var pelvis: CGFloat { p.weight * 11 * cos(p.phase + 1.32) }
-    private var blade: CGFloat { p.weight * (6 - 9 * cos(p.phase - 0.60)) }
+    private var blade: CGFloat { p.weight * (6 - 9 * cos(p.phase - 0.60)) + 4 * p.unload }
 
     private func tail() {
         let h = hip
@@ -113,7 +119,12 @@ struct SiameseWalkArt: SiameseInk {
         return joint + 0.24 * paw.offset + 23 * paw.fold
     }
 
-    private func foreleg(_ edge: CGMutablePath, _ paw: Paw, far: Bool) {
+    private struct Cuff {
+        let center, axis: CGPoint
+    }
+
+    @discardableResult
+    private func foreleg(_ edge: CGMutablePath, _ paw: Paw, far: Bool) -> Cuff {
         let x = paw.x
         let y = paw.y
         let f = paw.fold
@@ -124,13 +135,48 @@ struct SiameseWalkArt: SiameseInk {
         let reach = min(1, max(-0.35, (elbow - x - 43) / 167))
         let wrist = x + 0.13 * (elbow - x)
         let bend = min(1, max(0, reach))
-        edge.c(
-            elbow - 48 - 17 * bend, e + 57 - 30 * bend, wrist - 10 - 41 * f, y - 103 - 49 * f - 30 * reach, x - 12 - 21 * f,
-            y - 46 - 37 * f)
+        let a = point(elbow - 48 - 17 * bend, e + 57 - 30 * bend)
+        if p.limp {
+            // The supporting arm swings further back as the sore wrist rises.
+            // Match the tangent on both sides of the chest-to-leg join.
+            let root = point(elbow - (far ? 58 : 69), e + (far ? -7 : 9))
+            let control = point(root.x - 0.52 * (a.x - root.x), root.y - 0.52 * (a.y - root.y))
+            let neck = far ? point(388 + shoulder, 554 + chest) : point(500 + shoulder, 616 + chest)
+            edge.addCurve(to: root, control1: neck, control2: control)
+        } else if far {
+            edge.q(391 + shoulder, 563 + chest, elbow - 58, e - 7)
+        } else {
+            edge.q(502 + shoulder, 625 + chest, elbow - 69, e)
+        }
+        let start = edge.currentPoint
+        let b = point(wrist - 10 - 41 * f, y - 103 - 49 * f - 30 * reach)
+        let c = point(x - 12 - 21 * f, y - 46 - 37 * f)
+        edge.addCurve(to: c, control1: a, control2: b)
         toes(edge, paw, f)
-        edge.c(
-            wrist + 63 - 48 * f - 24 * max(0, -reach), y - 111 - 20 * f + 12 * reach, elbow + 60 + 10 * bend,
-            e + 60 + 10 * bend, elbow + 50, e)
+        let end = edge.currentPoint
+        let d = point(wrist + 63 - 48 * f - 24 * max(0, -reach), y - 111 - 20 * f + 12 * reach)
+        let h = point(elbow + 60 + 10 * bend, e + 60 + 10 * bend)
+        let j = point(elbow + 50, e + (p.limp && !far ? 14 : 0))
+        edge.addCurve(to: j, control1: d, control2: h)
+
+        if p.limp && !far {
+            // Round the armpit into the belly instead of doubling back
+            // around the elbow. The wrist anchor still uses the leg edges.
+            edge.c(j.x + 0.58 * (j.x - h.x), j.y + 0.58 * (j.y - h.y),
+                   elbow + 68, e - 17, elbow + 92, e - 11)
+        }
+
+        // Measure the centerline on the actual cubic edges. The inner edge
+        // is drawn in reverse. Its tangent turns with the flexing carpus.
+        func mid(_ a: CGPoint, _ b: CGPoint) -> CGPoint { point((a.x+b.x)/2, (a.y+b.y)/2) }
+        func lerp(_ a: CGPoint, _ b: CGPoint) -> CGPoint {
+            point(a.x + 0.75 * (b.x - a.x), a.y + 0.75 * (b.y - a.y))
+        }
+        let m = mid(a, h), n = mid(b, d)
+        let pivot = lerp(m, n)
+        let from = lerp(lerp(mid(start, j), m), pivot)
+        let to = lerp(pivot, lerp(n, mid(c, end)))
+        return Cuff(center: lerp(from, to), axis: from)
     }
 
     private func stifle(_ paw: Paw, far: Bool) -> CGFloat {
@@ -198,7 +244,6 @@ struct SiameseWalkArt: SiameseInk {
         stroke(rear, 0x773322, 2.4)
         let arm = path(372 + shoulder, 508 + chest)
         let e = elbowX(b, far: true)
-        arm.q(391 + shoulder, 563 + chest, e - 58, 606 + chest - 0.22 * b.height)
         foreleg(arm, b, far: true)
         arm.q(e + 45, 525 + chest, 459 + shoulder, 461 + chest)
         shade(arm, [0xdb9d75, 0x995537, 0x70381f, 0x52281f], b.x, 586 + chest, b.x, b.y)
@@ -215,7 +260,7 @@ struct SiameseWalkArt: SiameseInk {
 
     // The entire near side is a single filled outline. Gradients fade up
     // from the paws inside that outline, without a border at either joint.
-    private func body() {
+    private func body() -> Cuff {
         let c = chest
         let s = shoulder
         let h = hip
@@ -238,13 +283,18 @@ struct SiameseWalkArt: SiameseInk {
             .q(347 + s, 568 + c, 415 + s, 594 + c)
             .q(445 + s, 617 + c, 498 + s, 630 + c)
             .l(478 + s, 606 + c)
-            .q(502 + s, 625 + c, elbow - 69, q)
-        foreleg(cat, a, far: false)
-        cat.q(elbow + 57, q + 14, elbow + 52, q + 30)
-            .q(elbow + 69, q + 4, elbow + 60, q - 12)
-            .q(elbow + 69, q - 3, elbow + 93, q - 5)
-            .l(elbow + 75, q - 11)
-            .c(749, 626 + c, knee - 93, 550 + h, knee - 62, 597 + h - 18 * r.fold)
+        let cuff = foreleg(cat, a, far: false)
+        let belly: CGPoint
+        if p.limp {
+            belly = point(elbow + 116, q - 5)
+        } else {
+            cat.q(elbow + 57, q + 14, elbow + 52, q + 30)
+                .q(elbow + 69, q + 4, elbow + 60, q - 12)
+                .q(elbow + 69, q - 3, elbow + 93, q - 5)
+                .l(elbow + 75, q - 11)
+            belly = point(749, 626 + c)
+        }
+        cat.c(belly.x, belly.y, knee - 93, 550 + h, knee - 62, 597 + h - 18 * r.fold)
         hindleg(cat, r, far: false)
         cat.q(1078 + b, 500 + h, 1051 + b, 456 + h).l(1075 + b, 496 + h)
             .q(1075 + b, 458 + h, 1033 + b, 423 + h)
@@ -286,14 +336,19 @@ struct SiameseWalkArt: SiameseInk {
             fill(
                 path(875 + b, 473 + h).q(940 + b, 365 + h, 1010 + b, 421 + h)
                     .q(952 + b, 389 + h, 875 + b, 473 + h), 0xffebc7, 0.8)
-            let arm = path(621 + s, 471 + c)
-                .q(615 + s, 550 + c, elbow + 27, q - 30)
-                .l(elbow + 5, q - 55).q(elbow + 23, q - 26, elbow + 25, q - 6)
-                .c(elbow - 14, q - 31, 495 + s, 595 + c, 515 + s, 534 + c)
-                .l(455 + s, 613 + c).l(a.x - 75, a.y)
-                .l(a.x + 58, a.y).l(elbow + 73, q)
-                .q(631 + s, 564 + c, 621 + s, 471 + c)
-            fill(arm, 0xb36e55, 0.24)
+            if p.limp {
+                glow(elbow + 50, q - 7, 88, 102, 0x854253, 0.39)
+                glow(elbow - 19, q - 55, 85, 120, 0xffd29f, 0.42)
+            } else {
+                let arm = path(621 + s, 471 + c)
+                    .q(615 + s, 550 + c, elbow + 27, q - 30)
+                    .l(elbow + 5, q - 55).q(elbow + 23, q - 26, elbow + 25, q - 6)
+                    .c(elbow - 14, q - 31, 495 + s, 595 + c, 515 + s, 534 + c)
+                    .l(455 + s, 613 + c).l(a.x - 75, a.y)
+                    .l(a.x + 58, a.y).l(elbow + 73, q)
+                    .q(631 + s, 564 + c, 621 + s, 471 + c)
+                fill(arm, 0xb36e55, 0.24)
+            }
             glow(a.x + 22, a.y - 48, 92, 135, 0x421c1c, 0.56)
             glow(r.x + 39, r.y - 105, 125, 132, 0x55232b, 0.46)
             glow(423 + s, 408 + c, 176, 124, 0x8d464c, 0.72)
@@ -308,20 +363,30 @@ struct SiameseWalkArt: SiameseInk {
         stroke(cat, outline, 2.4)
         stroke(ridge, 0xe27838, 2.7)
         stroke(path(knee - 62, 597 + h - 18 * r.fold).q(knee - 66, 557 + h, 879 + b, 500 + h), 0xac6756, 2.4, 0.64)
-        stroke(path(elbow + 60, q - 12).q(621 + s, 567 + c, 629 + s, 517 + c), 0x9d594d, 2, 0.77)
+        if p.limp {
+            inside(cat) {
+                stroke(path(elbow + 51, q - 7).c(elbow + 45, q - 26, 618 + s, 549 + c, 629 + s, 517 + c),
+                       0x9d594d, 2, 0.54)
+            }
+        } else {
+            stroke(path(elbow + 60, q - 12).q(621 + s, 567 + c, 629 + s, 517 + c), 0x9d594d, 2, 0.77)
+        }
         ruff()
+        return cuff
     }
 
     private func ruff() {
         g.saveGState()
         defer { g.restoreGState() }
         g.translateBy(x: shoulder, y: chest)
+        // The last chest tuft follows the raised elbow; its root stays at the neck.
+        let tuck = p.limp ? fore.fold : 0
         let mane = path(307, 388).q(376, 440, 321, 492).l(317, 508)
             .q(328, 490, 349, 478).q(318, 530, 353, 562)
             .q(341, 543, 359, 504).q(347, 575, 411, 590)
             .l(393, 571).q(420, 609, 497, 631)
-            .l(473, 601).q(494, 622, 529, 635)
-            .c(426, 515, 584, 493, 520, 426)
+            .l(473, 601).q(494, 622 - 8 * tuck, 529 + 9 * tuck, 635 - 15 * tuck)
+            .c(426 + 12 * tuck, 515, 584, 493, 520, 426)
             .q(481, 376, 431, 361)
         shade(mane, [0xab6c65, 0xf7c9a7, 0xffefcb, 0xffe5be, 0xd59070], 444, 388, 413, 616)
         inside(mane) {
@@ -350,10 +415,10 @@ struct SiameseWalkArt: SiameseInk {
         g.saveGState()
         defer { g.restoreGState() }
         g.translateBy(
-            x: 397 + 0.23 * shoulder + 6 * p.turn - 7 * p.weight, y: 374 + chest * 0.31 - 8 * p.turn - 10 * p.weight)
-        g.rotate(by: p.weight * (0.032 + 0.010 * sin(p.phase + 1.0)) + 0.097 * p.turn)
+            x: 397 + 0.23 * shoulder + 6 * p.turn - 7 * p.weight, y: 374 + chest * 0.31 - 8 * p.turn - 10 * p.weight - 12 * p.unload)
+        g.rotate(by: p.weight * (0.032 + 0.010 * sin(p.phase + 1.0)) + 0.097 * p.turn + 0.033 * p.unload)
         g.translateBy(x: -397, y: -374)
-        SiameseFace(g:g, time:time, glance:p.glance, turn:p.turn, blink:p.blink, sweep:0).draw()
+        response.face(g, time: time, glance: p.glance, turn: p.turn, blink: p.blink, sweep: 0)
     }
 }
 
@@ -417,9 +482,66 @@ extension SiameseInk {
 
 }
 
+/// Reactions are sampled per frame. Pass joints in the current art space so
+/// overlays rotate with the head and track planted/lifted paws on either side.
+struct SiameseResponse {
+    var tilt: CGFloat = 0
+    var frontal: CGFloat = 0
+    var nod: CGFloat = 0
+    var sway: CGFloat = 0
+    var happy: CGFloat = 0
+    var focus: CGFloat = 0
+    var chew: CGFloat = 0
+    var snow: CGFloat = 0
+    var nearLid: CGFloat = 0
+    var farLid: CGFloat = 0
+    var earDetail: ((CGContext, CGPath) -> Void)?
+    var neckDetail: ((CGContext) -> Void)?
+    var headDetail: ((CGContext) -> Void)?
+    var bodyDetail: ((CGContext, CGPoint, CGPoint, CGPoint, CGFloat) -> Void)?
+
+    func face(_ g: CGContext, time: CGFloat, glance: CGFloat, turn: CGFloat, blink: CGFloat, sweep: CGFloat) {
+        g.saveGState()
+        defer { g.restoreGState() }
+        g.translateBy(x: 397 + sway, y: 374 + nod)
+        g.rotate(by: tilt)
+        g.translateBy(x: -397, y: -374)
+        neckDetail?(g)
+        SiameseFace(g: g, time: time, glance: glance, turn: turn, blink: max(blink, happy),
+                    sweep: sweep, focus: focus, chew: chew, frontal: frontal,
+                    nearLid: nearLid, farLid: farLid, earDetail: earDetail).draw()
+        headDetail?(g)
+    }
+
+    func coat(_ g: CGContext, hip: CGPoint, feet: [CGPoint], unit: CGFloat, wrist: CGPoint, joint: CGPoint) {
+        bodyDetail?(g, hip, wrist, joint, unit)
+        guard snow > 0 else { return }
+        for foot in feet {
+            g.saveGState()
+            g.translateBy(x: foot.x, y: foot.y)
+            g.scaleBy(x: unit, y: unit)
+            g.setAlpha(min(1,snow))
+            g.setFillColor(CGColor(red: 0.77, green: 0.88, blue: 1, alpha: 0.85))
+            g.fillEllipse(in: CGRect(x: -22, y: -7, width: 40, height: 16))
+            g.setFillColor(CGColor(gray: 1, alpha: 0.96))
+            for x in [-17, -5, 6] {
+                g.fillEllipse(in: CGRect(x: CGFloat(x), y: -8, width: 11, height: 9))
+            }
+            g.restoreGState()
+        }
+    }
+}
+
+
 struct SiameseFace: SiameseInk {
     let g: CGContext
     let time, glance, turn, blink, sweep: CGFloat
+    var focus: CGFloat = 0
+    var chew: CGFloat = 0
+    var frontal: CGFloat = 0
+    var nearLid: CGFloat = 0
+    var farLid: CGFloat = 0
+    var earDetail: ((CGContext, CGPath) -> Void)?
     private let light = 0xffdf91
 
     func draw() {
@@ -483,6 +605,10 @@ struct SiameseFace: SiameseInk {
         stroke(path(192, 290).c(249, 305, 215, 195, 355, 170), 0xf28538, 2.7)
         eye(far: true)
         eye(far: false)
+        // Bring the muzzle forward faster than the back of the skull.
+        g.saveGState()
+        defer { g.restoreGState() }
+        g.translateBy(x: 65 * frontal, y: -3 * frontal)
         let nose = path(288, 330).c(286, 319, 319, 321, 322, 330)
             .q(323, 336, 310, 338).q(302, 355, 294, 340).q(291, 333, 288, 330).z
         shade(nose, [0xbf6332, 0x753124, 0x4c1c1a], 303, 322, 306, 344)
@@ -491,6 +617,10 @@ struct SiameseFace: SiameseInk {
         fill(oval(293, 333, 2.2, 2.6), 0x3e130f)
         fill(oval(312, 335, 4.6, 1.6), 0x3e130f)
         stroke(path(300, 346).q(299, 353, 302, 359).q(280, 376, 268, 351), 0x351612, 2.1)
+        if chew > 0 {
+            fill(oval(306, 364, 16, 15 * chew), 0x361613)
+            fill(oval(307, 365 + 6 * chew, 11, 8 * chew), 0xfb9493)
+        }
         stroke(path(302, 359).q(334, 384, 360, 364), 0x361613, 2.3)
         let whiskers = [
             path(264, 337).q(193, 313, 121, 353), path(266, 344).q(175, 343, 120, 399),
@@ -506,7 +636,9 @@ struct SiameseFace: SiameseInk {
     private func ears() {
         g.saveGState()
         g.translateBy(x: 295, y: 201)
-        g.rotate(by: 0.027 * sin(time * 3.1) - 0.06 * turn + 0.14 * sweep)
+        let swivel = 0.027 * sin(time * 3.1) - 0.06 * turn + 0.14 * sweep
+        let tilt = earDetail == nil ? swivel : 0.22 * swivel - 0.82
+        g.rotate(by: tilt - 0.57 * frontal)
         g.translateBy(x: -295, y: -201)
         let left = path(236, 258).c(197, 219, 225, 92, 261, 54)
             .q(277, 35, 304, 65).q(327, 93, 394, 180)
@@ -521,11 +653,12 @@ struct SiameseFace: SiameseInk {
             path(252, 195).q(266, 166, 291, 172).q(271, 150, 253, 157)
                 .q(274, 137, 304, 157).l(280, 119).q(316, 145, 320, 178), 0xffdfb7)
         stroke(path(224, 219).c(209, 177, 247, 16, 289, 55), light, 3.8)
+        earDetail?(g, left)
         g.restoreGState()
         g.saveGState()
         defer { g.restoreGState() }
         g.translateBy(x: 489, y: 241)
-        g.rotate(by: 0.031 * sin(time * 2.8 + 1) + 0.13 * turn + 0.17 * sweep)
+        g.rotate(by: 0.031 * sin(time * 2.8 + 1) + 0.13 * turn + 0.17 * sweep - 0.34 * frontal)
         g.translateBy(x: -489, y: -241)
         let right = path(415, 197).c(500, 157, 593, 117, 608, 119)
             .c(658, 112, 591, 320, 525, 341)
@@ -545,6 +678,8 @@ struct SiameseFace: SiameseInk {
     }
 
     private func eye(far: Bool) {
+        let droop = far ? farLid : nearLid
+        let blink = droop + (1 - droop) * self.blink
         let x: CGFloat = far ? 280 : 411
         let y: CGFloat = far ? 282 : 294
         let rx: CGFloat = far ? 21 : 34
@@ -561,8 +696,8 @@ struct SiameseFace: SiameseInk {
         if far { lens.c(268, 315, 243, 294, 251, 251) } else { lens.q(435, 349, 359, 318) }
         g.saveGState()
         defer { g.restoreGState() }
-        g.translateBy(x: x, y: y + 7 * blink)
-        g.scaleBy(x: 1, y: max(0.03, 1 - 0.97 * blink))
+        g.translateBy(x: x + (far ? 23 : 26) * frontal, y: y + 7 * blink + (far ? 6 : -6) * frontal)
+        g.scaleBy(x: 1 + (far ? 0.34 : -0.12) * frontal, y: max(0.03, 1 - 0.97 * blink))
         g.translateBy(x: -x, y: -y)
         fill(shadeEdge, 0x331512)
         shade(lens, [0x432945, 0x88a9cf, 0xabfff5], x, y - 29, x, y + 34)
@@ -571,7 +706,7 @@ struct SiameseFace: SiameseInk {
             let iris = oval(focus, y, rx, ry)
             shade(iris, [0x27203b, 0x374774, 0x61c4e3, 0x9bfff8], x, y - 26, x, y + 34)
             stroke(iris, 0x35233a, 1.3, 0.5)
-            let pupil = oval(focus + (far ? 6 : 0), y - 3, rx * 0.48, ry * 0.55)
+            let pupil = oval(focus + (far ? 6 : 0), y - 3, rx * (0.48 + 0.44 * self.focus), ry * (0.55 + 0.32 * self.focus))
             shade(pupil, [0x26111b, 0x4a2423], x, y - 18, x, y + 16)
             glow(x, y - 27, 58, 37, 0x241326, 0.64)
             glow(x + 3, y + 15, 29, 18, 0xc7fffb, 0.11)

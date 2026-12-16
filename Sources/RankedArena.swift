@@ -1,0 +1,196 @@
+import AppKit
+
+/// Official fights never pass through peer-to-peer duel, local XP or the local fish jar.
+final class RankedArena: NSObject {
+    private let visits: VisitCompanion
+    private let cloud = CloudVisitClient.shared
+    private var observed = Set<String>()
+    private var requested = Set<String>()
+    private var watching = Set<String>()
+    private var replay: (match: ArenaMatch, start: Double, window: ArenaWindow)?
+    private let styles = ["均衡", "迅捷", "强攻", "坚韧"]
+
+    init(visits: VisitCompanion) { self.visits = visits }
+
+    func grow(_ source: BondSource) {
+        guard source != .visit, cloud.connected, cloud.battle != nil else { return }
+        cloud.battleCommand(["op":"grow","source":source.rawValue,"event":UUID().uuidString]) { _ in }
+    }
+
+    func receive(_ state: BattleState) {
+        guard let me = cloud.user?.id else { return }
+        let ids = Set(state.matches.map(\.id))
+        watching.formIntersection(ids)
+        requested.formIntersection(ids)
+        var seen = Set<String>()
+        for m in state.matches where m.supported {
+            let mine = m.fighters.firstIndex { $0.uid == me }
+            let key = m.id + m.phase
+            seen.insert(key)
+            if !observed.contains(key) {
+                let a = m.fighters[0].card.displayName, b = m.fighters[1].card.displayName
+                if m.phase != "done" || mine != nil || watching.contains(m.id) {
+                    ArenaLibrary.shared.prepare(m.fighters[0].card, m.fighters[1].card)
+                }
+                if m.phase == "invite" && mine == 1 {
+                    if !CatSettings.shared.showArenaShortcut || CatSettings.shared.fullClickThrough {
+                        visits.onNotice?("「\(a)」邀请你参加正式赛，打开串门 → 八角笼应战")
+                    }
+                } else if m.phase == "sealed" {
+                    visits.onNotice?(mine == nil ? "\(a) vs \(b) · 串门 → 八角笼可围观押注" : "已应战，封盘后自动开播")
+                }
+            }
+            if m.phase == "done", mine != nil || watching.contains(m.id) || m.stake > 0,
+               !requested.contains(m.id), visits.arenaBout == nil {
+                requested.insert(m.id)
+                read(m.id, live: true)
+            }
+        }
+        observed = seen
+    }
+
+    private func read(_ id: String, live: Bool) {
+        cloud.battleCommand(["op":"read","id":id]) { [weak self] result in
+            guard let self else { return }
+            guard case .success(let data) = result,
+                  let r = try? JSONDecoder().decode(BattleResponse.self, from: data),
+                  r.match.id == id, let at = r.match.playAt, let me = self.cloud.user?.id,
+                  let match = Self.resolve(r.match, me: me) else {
+                if case .failure = result { self.requested.remove(id) }
+                if !live { self.visits.onNotice?("暂时取不到战报") }
+                return
+            }
+            let elapsed = live ? r.now - at : 0
+            guard elapsed < match.script.playbackDuration else { return }
+            let start = CACurrentMediaTime() - elapsed
+            if live, match.leftCat == nil, !self.visits.isOut, self.visits.arenaBout == nil,
+               self.visits.fight == nil, self.visits.clawGrab == nil,
+               let i = r.match.fighters.firstIndex(where: { $0.uid == me }), let awards = r.match.awards {
+                self.replay?.window.orderOut(nil)
+                self.replay = nil
+                self.visits.arenaBout = ArenaBout(match: match, start: start, window: ArenaWindow(),
+                    stamina: (r.match.fighters[i].stamina, awards[i].stamina))
+            } else if self.visits.arenaBout == nil {
+                self.replay?.window.orderOut(nil)
+                self.replay = (match,start,ArenaWindow())
+            }
+        }
+    }
+
+    static func resolve(_ m: BattleTicket, me: Int) -> ArenaMatch? {
+        guard m.supported, m.phase == "done", let report = m.report, let script = ArenaScript(report: report),
+              let awards = m.awards, awards.count == 2 else { return nil }
+        let mine = m.fighters.firstIndex { $0.uid == me }
+        let i = mine ?? 0, j = 1-i
+        let a = m.fighters[i], b = m.fighters[j]
+        var match = ArenaMatch(script: script, mySide: i == 0 ? .challenger : .challenged,
+            myName: a.card.displayName, opponent: b.card, myPower: (a.power,awards[i].power),
+            theirPower: (b.power,awards[j].power), leftCat: mine == nil ? a.card : nil, localCard: a.card)
+        let reason = ["ko":"击倒","points":"血量判定","decider":"加赛"][report.endReason] ?? ""
+        let extra = mine == nil ? (m.stake == 0 ? "围观" : "押 \(m.stake) 条 · 返还 \(m.payout) 条")
+            : "经验 +\(awards[i].xp) · 体力 \(awards[i].stamina)"
+        match.spectatorResult = SpectatorResult(title: m.fighters[report.winner].card.displayName + " 胜",
+            good: mine == nil ? m.stake == 0 || m.payout > 0 : match.iWon, line: "\(reason) · \(extra)")
+        match.playback = ArenaPlayback(host: match)
+        return match
+    }
+
+    func step(now: Double, screen: NSScreen, unit: CGFloat) {
+        guard let replay else { return }
+        let elapsed = now - replay.start
+        guard elapsed >= 0 else { return }
+        if elapsed >= replay.match.script.playbackDuration || visits.arenaBout != nil {
+            replay.window.orderOut(nil)
+            self.replay = nil
+            return
+        }
+        replay.window.show(replay.match, time: elapsed, on: screen, unit: unit,
+                           onScreen: visits.busyReason?() != .meeting)
+    }
+
+    func menu() -> NSMenuItem {
+        let root = NSMenuItem(title: "八角笼 · 正式赛", action: nil, keyEquivalent: "")
+        let menu = NSMenu()
+        root.submenu = menu
+        func add(_ title: String, _ body: [String:Any]? = nil, to list: NSMenu? = nil) {
+            let item = NSMenuItem(title: title, action: body == nil ? nil : #selector(choose(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = body
+            (list ?? menu).addItem(item)
+        }
+        if let reason = cloud.rankedUnavailableReason {
+            add(reason)
+            return root
+        }
+        guard let state = cloud.battle, let me = cloud.user?.id else { return root }
+        add("战力 \(state.power) · 经验 \(state.xp)/\(state.need) · 体力 \(state.stamina)")
+        add("\(state.wins) 胜 \(state.losses) 负 · 正式鱼干罐 \(state.fish) 条")
+        add(String(format: "攻 %.1f · 防 %.1f · 速度 %d · 暴击 %d%% · 闪避 %d%%",
+                   Double(state.atk200)/200, Double(state.def200)/200, state.speed, state.crit, state.evade))
+        menu.addItem(.separator())
+        var busy = false
+        for m in state.matches where m.supported && m.phase != "done" {
+            let mine = m.fighters.firstIndex { $0.uid == me }
+            let a = m.fighters[0].card.displayName, b = m.fighters[1].card.displayName
+            let seconds = max(0,Int(ceil(m.deadline-state.now)))
+            add("\(a) vs \(b) · \(seconds) 秒 · \(Double(m.odds)/100)% / \(Double(10000-m.odds)/100)%")
+            if let i = mine {
+                busy = true
+                let f = m.fighters[i]
+                add("预计经验 · 胜 +\(f.winXP) / 负 +\(f.loseXP)")
+                if m.phase == "invite" {
+                    if i == 1 { add("应战",["op":"accept","id":m.id]) }
+                    add(i == 0 ? "撤回战书" : "拒绝",["op":"decline","id":m.id])
+                }
+            } else if m.phase == "sealed" {
+                add(watching.contains(m.id) ? "已加入围观" : "围观",["op":"watch","id":m.id])
+                if m.stake == 0 && state.fish > 0 {
+                    for i in 0...1 {
+                        let item = NSMenuItem(title: "押 \(i == 0 ? a : b)", action: nil, keyEquivalent: "")
+                        let choices = NSMenu()
+                        item.submenu = choices
+                        menu.addItem(item)
+                        for n in 1...min(5,state.fish) {
+                            add("\(n) 条",["op":"bet","side":i,"stake":n,"id":m.id],to:choices)
+                        }
+                    }
+                } else if m.stake > 0 { add("已押 \(m.stake) 条") }
+            }
+        }
+        if !busy {
+            for (i,title) in styles.enumerated() {
+                add((i == state.style ? "✓ " : "　") + title,["op":"style","style":i])
+            }
+            menu.addItem(.separator())
+            let peers = cloud.friends.filter { $0.online && $0.ranked == true }
+            if peers.isEmpty { add("暂无支持正式赛的在线好友") }
+            for f in peers { add("挑战 \(f.name) · @\(f.username)",["op":"challenge","peer":f.id]) }
+        }
+        if let id = state.last { add("回放最近一场",["op":"read","id":id]) }
+        return root
+    }
+
+    @objc private func choose(_ item: NSMenuItem) {
+        guard let body = item.representedObject as? [String:Any] else { return }
+        performAction(body)
+    }
+
+    func performAction(_ body: [String:Any]) {
+        guard let op = body["op"] as? String else { return }
+        if let id = body["id"] as? String {
+            if op == "read" { read(id,live:false); return }
+            if op == "watch" { watching.insert(id); visits.onNotice?("已加入围观"); return }
+        }
+        cloud.battleCommand(body) { [weak self] result in
+            switch result {
+            case .failure(let error): self?.visits.onNotice?(error.localizedDescription)
+            case .success(let data):
+                if op == "challenge", let response = try? JSONDecoder().decode(BattleResponse.self,from:data),
+                   response.match.supported {
+                    let f = response.match.fighters[0]
+                    self?.visits.onNotice?("已下战书 · 预计经验 胜 +\(f.winXP) / 负 +\(f.loseXP)")
+                } else if op == "bet" { self?.visits.onNotice?("押注成功") }
+            }
+        }
+    }
+}

@@ -7,7 +7,7 @@
 
 namespace coolcat {
 
-class CGCanvas final : public Canvas {
+class CGCanvas : public Canvas {
 public:
     explicit CGCanvas(CGContextRef ctx) : ctx_(ctx) {
         space_ = CGColorSpaceCreateWithName(kCGColorSpaceGenericRGB);

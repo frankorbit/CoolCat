@@ -36,6 +36,8 @@ struct Font {
 class Canvas {
 public:
     virtual ~Canvas() = default;
+    float globalAlpha() const { return state_.alpha; }
+    virtual bool drawWebP(const unsigned char*, size_t, int, int, Rect) { return false; }
 
     // MARK: 状态
 

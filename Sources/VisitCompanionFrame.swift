@@ -256,6 +256,9 @@ extension VisitCompanion {
             world.holdStill = true
             world.playmate = nil
         }
+        if let pack = current.window.walkerView.visitPack {
+            current.roam.allowsTricks = RoamDirector.Trick.allCases.allSatisfy { pack.count(String(describing: $0)) > 0 }
+        }
         let events = look == nil ? current.roam.update(dt: dt, world: world) : []
         current.speed = dt > 0 && look == nil ? (current.roam.pos.x - before.x) / dt : 0
         if events.contains(.greeted) || look != nil || current.reply != nil {
@@ -297,7 +300,7 @@ extension VisitCompanion {
             base: fightLook != nil ? fight?.guestFeet : current.leash?.stake,
             tagSuffix: tag,
             clickable: !current.leaving && fightLook == nil && !current.roam.isCarried,
-            santaHat: coop.santaHat,
+            santaHat: coop.santaHat || (current.profile.siameseSanta == true && ArenaLibrary.pet(current.profile) == SiamesePet.id),
             pawSnow: current.pawSnow,
             kickTime: current.roam.kickPose?.t ?? 0,
             kickAngle: current.roam.kickPose?.angle ?? 0,

@@ -129,9 +129,9 @@ extension CatRenderer {
     // MARK: - Held Prop
 
     /// 爪子捧着的道具：画在右爪位置上方；抿一口时杯口朝嘴边倾斜
-    static func drawHeldProp(in ctx: CGContext, physics: CatPhysics) {
+    static func drawHeldProp(in ctx: CGContext, physics: CatPhysics, grip: CGPoint? = nil) {
         guard physics.isHoldingProp, let prop = physics.heldProp else { return }
-        let paw = pet?.id == XiaoheiVector.petID ? XiaoheiDeskMotion(physics).handCenter(rightSide: true) : physics.rightPaw.point
+        let paw = grip ?? (pet?.id == XiaoheiVector.petID ? XiaoheiDeskMotion(physics).handCenter(rightSide: true) : physics.rightPaw.point)
         let tilt: CGFloat = physics.isSipping ? -0.55 : -0.08
         ctx.saveGState()
         ctx.translateBy(x: paw.x - 1, y: paw.y - 9)

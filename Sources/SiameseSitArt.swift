@@ -6,6 +6,7 @@ import Foundation
 struct SiameseSitArt: SiameseInk {
     let g: CGContext
     let p: SiameseSit
+    var response = SiameseResponse()
     private let ink = 0x964633
 
     func draw() {
@@ -57,12 +58,14 @@ struct SiameseSitArt: SiameseInk {
         }
         ruff()
         if p.wrapping { tail(front: true) }
+        response.coat(g, hip: h, feet: [p.front, p.farFront, p.rear.paw, p.farRear.paw], unit: 1,
+                      wrist: CGPoint(x: p.front.x + 9, y: p.front.y - 30), joint: s)
         g.saveGState()
         g.translateBy(x: p.head.x, y: p.head.y)
         g.rotate(by: 0.175 * p.tilt - 0.025 * p.lower)
         g.scaleBy(x: 0.50, y: 0.50)
         g.translateBy(x: -397, y: -374)
-        SiameseFace(g: g, time: p.time, glance: 0.65 - 0.92 * p.tilt, turn: p.tilt, blink: p.blink, sweep: 0).draw()
+        response.face(g, time: p.time, glance: 0.65 - 0.92 * p.tilt, turn: p.tilt, blink: p.blink, sweep: 0)
         g.restoreGState()
     }
 

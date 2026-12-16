@@ -485,6 +485,7 @@ public:
     std::optional<ArenaChallenge> arenaChallenge;
     std::optional<ArenaInvite> arenaInvite;
     std::optional<ArenaBout> arenaBout;
+    std::optional<ArenaBout> rankedReplay;
     /// 和谁打完了、到什么时候才能再约（菜单里认人用的名字 → 时间）
     std::map<std::string, Date> arenaCooldowns;
     /// 正在围观的一场（别人的八角笼）：押了多少、窗口

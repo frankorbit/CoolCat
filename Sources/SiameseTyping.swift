@@ -21,14 +21,6 @@ struct SiameseTyping {
         var impact: CGFloat { max(left.pressure, right.pressure) }
     }
 
-    static let rows: [[CGFloat]] = [
-        Array(repeating: 1, count: 15),
-        [1.5] + Array(repeating: 1, count: 12) + [1.5],
-        [1.75] + Array(repeating: 1, count: 11) + [2.25],
-        [2.25] + Array(repeating: 1, count: 10) + [2.75],
-        [1.25, 1.25, 1.25, 6.25, 1.25, 1.25, 2.5],
-    ]
-
     static func keyPoint(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
         let u = x / 15
         let v = y / 5
@@ -57,7 +49,8 @@ struct SiameseTyping {
             let load = ease(t, 0.092, 0.122) * (1 - ease(t, 0.152, 0.197))
             let bounce = ease(t, 0.158, 0.233) * (1 - ease(t, 0.233, 0.365))
             let lift = from.lift * (1 - up) + up - down + 0.47 * bounce
-            let offset = (target.x - (left ? 410 : 618)) * (1 - back)
+            let wristX = left ? min(495, max(343, target.x)) : min(887, max(629, target.x))
+            let offset = (wristX - (left ? 410 : 618)) * (1 - back)
             let depth = target.y - (left ? 1036 : 1010) + 8
             let raised = -77 * (up - down + 0.47 * bounce)
             let dx = from.dx * (1 - travel) + travel * offset
@@ -84,23 +77,10 @@ struct SiameseTyping {
         startFocus = current.attention
         startEyes = current.eyes
         last = time
+        // Keep the actual key for lighting even if the wrist cannot reach the edge.
         let cap = KeyboardLayout.lookup[key.visualKey]
-        let u = cap?.normalizedCenter.x ?? 0.5
-        // Mirror the two hands and constrain their reach to avoid crossing wrists.
-        // The illustrated board has a long space bar on its bottom row.
-        let x = near ? max(1.9, min(5.0, (1 - u) * 15)) : max(8, min(11.5, (1 - u) * 15))
-        let row = cap?.row ?? 2
-        // Aim off-centre on wide keys so simultaneous strokes stay separated.
-        let aim = row == 4 && near ? min(3.5, x) : x
-        var column: CGFloat = 0
-        for width in Self.rows[row] {
-            if aim < column + width {
-                column += width > 1.5 ? min(width - 0.4, max(0.4, aim - column)) : width * 0.5
-                break
-            }
-            column += width
-        }
-        let target = Self.keyPoint(column, CGFloat(row) + 0.5)
+        let center = cap?.normalizedCenter ?? CGPoint(x: 0.5, y: 0.5)
+        let target = Self.keyPoint((1 - center.x) * 15, (1 - center.y) * 5)
         let hit = Strike(time: time, from: near ? current.left : current.right, target: target, left: near)
         if near { left = hit } else { right = hit }
     }

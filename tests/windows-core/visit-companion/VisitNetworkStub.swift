@@ -28,13 +28,13 @@ func describe(_ message: VisitMessage) -> String {
         return "grabbed name=\(profile.displayName) v=\(version.map { "\($0)" } ?? "nil")"
     case let .challenge(profile, from, ring):
         return "challenge name=\(profile.displayName) from=\(opt(from)) ring=\(ring.map { $0 ? "1" : "0" } ?? "nil")"
-    case let .duel(profile, seed, challengerWins, _, prep):
+    case let .duel(profile, seed, challengerWins, _, prep, _):
         return "duel name=\(profile.displayName) seed=\(seed) challengerWins=\(challengerWins ? "1" : "0")"
             + " prep=\(prep.map { String(format: "%.1f", $0) } ?? "nil")"
-    case let .ringside(challenger, challenged, chance, prep):
+    case let .ringside(challenger, challenged, chance, prep, _):
         return "ringside challenger=\(challenger.displayName) challenged=\(challenged.displayName)"
             + " chance=\(String(format: "%.1f", chance)) prep=\(String(format: "%.1f", prep))"
-    case let .ringResult(seed, challengerWins):
+    case let .ringResult(seed, challengerWins, _):
         return "ringResult seed=\(seed) challengerWins=\(challengerWins ? "1" : "0")"
     }
 }
@@ -129,6 +129,7 @@ final class VisitNetwork {
         var arenaAware = false
         var ringAware = false
         var power: Int?
+        var stamina: Int?
         var cloudUserID: Int?
 
         var acceptsChallenges: Bool { arenaAware }

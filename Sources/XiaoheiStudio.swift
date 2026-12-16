@@ -74,13 +74,6 @@ enum XiaoheiStudio {
         return []
     }()
 
-    // The keyboard can be parked partly beyond the display. Constrain just
-    // the roaming launch/return point, leaving its saved position untouched.
-    static func roamingSeat(_ point: CGPoint, on display: CGRect, scale: CGFloat) -> CGPoint {
-        let margin = min(display.width/2, CatRenderer.walkerCanvas.width/2 * CatRenderer.walkerArtScale * scale + 1)
-        return CGPoint(x:min(display.maxX-margin,max(display.minX+margin,point.x)),y:point.y)
-    }
-
     static func select(_ p: CatRenderer.WalkerPose, _ state: XiaoheiRig.State) -> Pose? {
         let act=state.performance
         // A trick has its own clock. Residual gait/turn springs from the

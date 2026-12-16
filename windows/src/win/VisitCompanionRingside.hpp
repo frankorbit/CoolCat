@@ -167,7 +167,7 @@ void VisitCompanionT<P>::stepRingside(double at, const Rect& visible, float unit
                        watch.nameOf(ArenaScript::Side::challenged) + "」那一场没等到结果");
         return;
     }
-    if (time >= script.totalDuration()) {
+    if (time >= script.playbackDuration()) {
         finishRingside(watch);
         return;
     }
@@ -210,9 +210,9 @@ ArenaMatch VisitCompanionT<P>::ringsideMatch(const RingsideWatch& watch) const {
     match.mySide = ArenaScript::Side::challenger;
     match.myName = watch.challenger.displayName();
     match.opponent = watch.challenged;
-    match.myPower = {beforeRed, CombatPower::applying(CombatPower::Bout::challenger, script.challengerWins, beforeRed,
+    match.myPower = {beforeRed, watch.challenger.accountCombat.value_or(false) ? beforeRed : CombatPower::applying(CombatPower::Bout::challenger, script.challengerWins, beforeRed,
                                                       watch.chance)};
-    match.theirPower = {beforeBlue, CombatPower::applying(CombatPower::Bout::challenged, !script.challengerWins,
+    match.theirPower = {beforeBlue, watch.challenged.accountCombat.value_or(false) ? beforeBlue : CombatPower::applying(CombatPower::Bout::challenged, !script.challengerWins,
                                                           beforeBlue, 1 - watch.chance)};
     match.leftCat = watch.challenger;
     match.prepCaption = "押注中：点下面的筹码押小鱼干";
@@ -252,7 +252,7 @@ RingsideBar VisitCompanionT<P>::ringsideBar(const RingsideWatch& watch, double t
                                std::to_string(Wager::maxStake) + " 条，只能押一边";
     } else if (!watch.revealed) {
         bar.status = "等裁判揭晓…";
-    } else if (script.phase(script.scriptTime(time)) >= ArenaScript::Phase::result) {
+    } else if (script.phase(script.playbackTime(time)) >= ArenaScript::Phase::result) {
         const std::string winner = watch.nameOf(script.winner());
         if (watch.stake > 0) {
             bar.status = watch.payout > 0 ? "🎰 「" + winner + "」赢了 · " + stake + " 条换回 " +

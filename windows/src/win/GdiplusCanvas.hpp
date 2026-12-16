@@ -14,6 +14,9 @@
 #include <string>
 #include <vector>
 #include "PaperIcons.hpp"
+#ifdef COOLCAT_WEBP
+#include "../core/WebPFrames.hpp"
+#endif
 #include "../core/Canvas.hpp"
 
 namespace coolcat {
@@ -35,6 +38,24 @@ public:
         g_->SetTransform(&base_);
     }
 
+#ifdef COOLCAT_WEBP
+    bool drawWebP(const unsigned char* data, size_t len, int w, int h, Rect dest) override {
+        auto pixels=animation::decode(data,len,w,h);
+        if(!pixels) return false;
+        Gdiplus::Bitmap image(w,h,4*w,PixelFormat32bppARGB,pixels);
+        const auto saved=g_->Save();
+        useTransform(ctm());
+        g_->SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBilinear);
+        const float opacity=std::clamp(globalAlpha(),0.f,1.f);
+        Gdiplus::ColorMatrix m={{{1,0,0,0,0},{0,1,0,0,0},{0,0,1,0,0},{0,0,0,opacity,0},{0,0,0,0,1}}};
+        Gdiplus::ImageAttributes attr;
+        attr.SetColorMatrix(&m);
+        const auto status=g_->DrawImage(&image,Gdiplus::RectF(dest.x,dest.y,dest.width,dest.height),
+            0.f,0.f,float(w),float(h),Gdiplus::UnitPixel,&attr);
+        g_->Restore(saved);
+        return status==Gdiplus::Ok;
+    }
+#endif
     Size measureText(const std::string& utf8, const Font& font) override {
         std::wstring text = widen(utf8);
         for (auto mark = paper::next(text); mark.image; mark = paper::next(text, mark.start+1))

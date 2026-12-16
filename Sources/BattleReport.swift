@@ -1,0 +1,109 @@
+import Foundation
+
+/// Only the authenticated server can supply a ranked report. It is never decoded from VisitMessage.
+struct BattleState: Decodable {
+    let power, xp, need, stamina, style, wins, losses, fish: Int
+    let atk200, def200, speed, crit, evade: Int
+    let now: Double
+    let last: String?
+    let matches: [BattleTicket]
+    // Missing on servers predating the public standings.
+    var fedToday: Int?
+    var effortAck: [String]?
+    var leaders: [Standing]?
+    var myRank: Int?
+    var championPeer: Int?
+    var bulletins: [Bulletin]?
+    struct Standing: Decodable {
+        let name: String
+        let wins, losses: Int
+        let mine: Bool
+    }
+    struct Bulletin: Decodable {
+        let key, winner, loser, champion: String
+        let crowned, ko: Bool
+        let at: Double
+    }
+}
+
+struct BattleResponse: Decodable {
+    let match: BattleTicket
+    let now: Double
+}
+
+struct BattleTicket: Decodable {
+    struct Award: Decodable { let power, stamina, xp: Int }
+    struct Fighter: Decodable {
+        let uid, power, stamina, winXP, loseXP, style: Int
+        let name, breed, coat, eye, petID, accessory: String
+        // Ignore an unrecognized cosmetic extension without losing the battle report.
+        struct Cosmetic: Decodable {
+            let spec: PetSpec?
+            init(from decoder: Decoder) throws { spec = try? PetSpec(from: decoder) }
+        }
+        var petSpec: Cosmetic?
+        var siameseSanta: Bool?
+        var injuries: [String]?
+        var card: CatProfile {
+            var p = CatProfile(name: name, breed: breed, coat: coat, eye: eye,
+                               petID: petID.isEmpty ? nil : petID, accessory: accessory, petSpec: petSpec?.spec,
+                               injuries: injuries, power: power, stamina: stamina)
+            p.siameseSanta = siameseSanta
+            return p
+        }
+    }
+    let id, phase: String
+    let rulesVersion, odds: Int
+    let deadline: Double
+    let playAt: Double?
+    let fighters: [Fighter]
+    let side: Int?
+    let stake, payout: Int
+    let report: BattleReport?
+    let awards: [Award]?
+    var supported: Bool { rulesVersion == 2 && fighters.count == 2 && (1..<10000).contains(odds) }
+}
+
+struct BattleReport: Decodable, Equatable {
+    struct Part: Decodable, Equatable { let ms, damage: Int }
+    struct Event: Decodable, Equatable {
+        let seq, round, actor, target, startMs, contactMs, damage: Int
+        let hp, rage: [Int]
+        let actionId: String
+        let miss, crit, parry: Bool
+        let parts: [Part]
+        var label: String {
+            if miss { return "闪避" }
+            if parry { return "格挡" }
+            let name = ["claws":"幻影连爪", "moon":"月牙突袭", "counter":"极限反击",
+                        "finale":"星夜狂舞", "decider":"抢先命中"][actionId] ?? ""
+            return (crit ? "暴击 " : "") + name + " −\(damage)"
+        }
+    }
+    let winner: Int
+    let endReason: String
+    let events: [Event]
+
+    var valid: Bool {
+        guard (0...1).contains(winner), (1...13).contains(events.count),
+              ["ko","points","decider"].contains(endReason) else { return false }
+        var hp = [100,100], last = 4399
+        for (i,e) in events.enumerated() {
+            guard e.seq == i, (0...1).contains(e.actor), e.target == 1-e.actor,
+                  (1...6).contains(e.round), e.startMs > last, (4400...20000).contains(e.contactMs),
+                  (1...3).contains(e.parts.count), e.parts.last?.ms == e.contactMs,
+                  e.rage.count == 2, e.rage.allSatisfy({ (0...100).contains($0) }),
+                  hp.min()! > 0, (0...hp[e.target]).contains(e.damage), e.miss == (e.damage == 0) else { return false }
+            last = e.startMs
+            var amount = 0
+            for part in e.parts {
+                guard part.ms > last, (0...100).contains(part.damage) else { return false }
+                amount += part.damage
+                last = part.ms
+            }
+            hp[e.target] -= amount
+            guard amount == e.damage, hp == e.hp else { return false }
+        }
+        return hp[winner] > hp[1-winner] && (endReason != "ko" || hp[1-winner] == 0)
+    }
+}

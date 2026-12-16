@@ -5,12 +5,12 @@ import Foundation
 
 /// 八角笼约架的剧本：只由种子和谁赢算出来，两边屏幕各演各的、演的是同一场。
 ///
-///     0.0  笼子从天而降          1.0  两只猫跳进笼子      2.2  亮相（名字、战斗力、VS）
+///     0.0  升台（剧本时间）          1.0  两只猫跳进笼子      2.2  亮相（名字、战斗力、VS）
 ///     3.4  对峙                  4.4  三个回合：第 1、3 回合一拳一拳对打，第 2 回合滚成一团烟尘
 ///     12.2 K.O.（输的被打飞）    13.8 结果（涨跌）        17.0 笼子升走          17.8 散场
 ///
 /// 准备时间（prep，两边都认得围观时 10 秒）：亮相演完先定格在亮相上，倒数 prep 秒给同事们押注，之后整条时间线往后挪 prep 秒。
-/// 剧本里的时间都按没有准备时间算：外面拿到的时间（rawTime）先用 scriptTime 换一下
+/// 剧本里的时间都按没有准备时间算：客户端先用 playbackTime 把开场时间换成剧本时间
 ///
 /// 坐标：x 是笼子地面上的位置（−1 左边笼壁 … 1 右边笼壁，发起方在左），lift 是离地多高（笼子地面宽的一半为 1）
 struct ArenaScript: Equatable {
@@ -85,7 +85,7 @@ struct ArenaScript: Equatable {
     let challengerWins: Bool
     /// 亮相后定格倒数多少秒（0 = 不停，旧版本对旧版本）
     let prep: Double
-    let strikes: [Strike]
+    private(set) var strikes: [Strike]
 
     var winner: Side { challengerWins ? .challenger : .challenged }
     var loser: Side { winner.other }
@@ -97,10 +97,50 @@ struct ArenaScript: Equatable {
         strikes = Self.makeStrikes(seed: seed, winner: challengerWins ? .challenger : .challenged)
     }
 
+    private(set) var report: BattleReport?
+    var fightEnd: Double { report?.events.last.map { Double($0.contactMs) / 1000 + 0.28 } ?? Self.roundsEnd }
+    var isKO: Bool { report == nil || report?.endReason == "ko" }
+    var verdictEnd: Double { fightEnd + (isKO ? 1.6 : 0) }
+    var awardEnd: Double { verdictEnd + 3.2 }
+
+    init?(report: BattleReport) {
+        guard report.valid else { return nil }
+        seed = 0
+        prep = 0
+        challengerWins = report.winner == 0
+        self.report = report
+        strikes = report.events.map {
+            Strike(time: Double($0.contactMs)/1000, attacker: $0.actor == 0 ? .challenger : .challenged,
+                   damage: $0.damage, heavy: $0.crit || $0.actionId == "finale", inCloud: false, label: $0.label)
+        }
+    }
+
+    func redistributingDamage(_ weights: [Int]) -> Self {
+        guard report == nil, weights.count == strikes.count, weights.allSatisfy({ (25...400).contains($0) }) else { return self }
+        var copy = self
+        for side in [Side.challenger, .challenged] {
+            let hits = strikes.indices.filter { strikes[$0].attacker == side }
+            guard hits.contains(where: { weights[$0] != 100 }) else { continue }
+            let budget = hits.reduce(0) { $0 + strikes[$1].damage }
+            let total = hits.reduce(0) { $0 + strikes[$1].damage * weights[$1] }
+            guard total > 0 else { continue }
+            var cumulative = 0, given = 0
+            for i in hits {
+                let hit = strikes[i]
+                cumulative += hit.damage * weights[i]
+                let amount = budget * cumulative / total - given
+                given += amount
+                copy.strikes[i] = Strike(time: hit.time, attacker: side, damage: amount,
+                                         heavy: hit.heavy, inCloud: hit.inCloud, label: hit.label)
+            }
+        }
+        return copy
+    }
+
     // MARK: Prep
 
     /// 整场多长（含准备时间）
-    var totalDuration: Double { Self.duration + prep }
+    var totalDuration: Double { awardEnd + 0.8 + prep }
     /// 押注截止（rawTime）：准备时间倒数完，开始对峙
     var betsClose: Double { Self.introEnd + prep }
 
@@ -120,6 +160,23 @@ struct ArenaScript: Equatable {
     /// 定格在亮相结束前这么一点（停在 intro 上：VS 还亮着、两只猫竖着毛对视）
     private static let prepHold = 0.001
 
+    // Preserve the LAN wager deadline and the original 4.4 s combat clock.
+    // If betting is still open at VS, loop just the lights and cheering crowd.
+    static let openingEnd = 11.5
+    private var hold: Double { max(0, betsClose - 7.7) }
+    var playbackDuration: Double { awardEnd + 0.8 + Self.openingEnd - Self.faceOffEnd + hold }
+    func openingTime(_ raw: Double) -> Double {
+        if raw < 7.7 || raw >= 7.7 + hold { return raw < 7.7 ? raw : raw - hold }
+        let u = (raw - 7.7) / hold
+        return 7.7 + 0.38 * sin(4 * .pi * u)
+    }
+    func playbackTime(_ raw: Double) -> Double {
+        let t = raw - (Self.openingEnd + hold)
+        if t >= 0 { return Self.faceOffEnd + t }
+        if raw <= 7.7 { return max(0, raw) * Self.introEnd / 7.7 }
+        return Self.introEnd + max(0, raw - 7.7 - hold) / (Self.openingEnd - 7.7) * (Self.faceOffEnd - Self.introEnd)
+    }
+
     // MARK: Timeline
 
     func phase(at time: Double) -> Phase {
@@ -127,10 +184,10 @@ struct ArenaScript: Equatable {
         if time < Self.entranceEnd { return .entrance }
         if time < Self.introEnd { return .intro }
         if time < Self.faceOffEnd { return .faceOff }
-        if time < Self.roundsEnd { return .rounds }
-        if time < Self.knockoutEnd { return .knockout }
-        if time < Self.resultEnd { return .result }
-        if time < Self.duration { return .lift }
+        if time < fightEnd { return .rounds }
+        if time < verdictEnd { return .knockout }
+        if time < awardEnd { return .result }
+        if time < awardEnd + 0.8 { return .lift }
         return .over
     }
 
@@ -139,12 +196,18 @@ struct ArenaScript: Equatable {
     /// 第几回合（0 起）、开打多久了
     func round(at time: Double) -> (index: Int, age: Double)? {
         guard phase(at: time) == .rounds else { return nil }
+        if let events = report?.events {
+            guard let event = events.last(where: { Double($0.startMs)/1000 <= time }),
+                  let first = events.first(where: { $0.round == event.round }) else { return nil }
+            return (event.round - 1, time - Double(first.startMs)/1000)
+        }
         let index = min(Self.roundCount - 1, Int((time - Self.faceOffEnd) / Self.roundLength))
         return (index, time - Self.roundStart(index))
     }
 
     /// 烟尘回合演到第几秒（不在烟尘里打 = nil）
     func cloudTime(at time: Double) -> Double? {
+        guard report == nil else { return nil }
         let start = Self.roundStart(Self.cloudRound) + Self.bannerTime
         let end = Self.roundStart(Self.cloudRound + 1)
         return time >= start && time < end ? time - start : nil
@@ -154,6 +217,18 @@ struct ArenaScript: Equatable {
 
     /// 血量 0…100：挨一拳 0.25 秒内掉下去
     func health(of side: Side, at time: Double) -> Double {
+        if let report {
+            let index = side == .challenger ? 0 : 1
+            var hp = 100
+            for event in report.events {
+                if Double(event.contactMs) / 1000 <= time { hp = event.hp[index]; continue }
+                if event.target == index {
+                    for part in event.parts where Double(part.ms) / 1000 <= time { hp -= part.damage }
+                }
+                break
+            }
+            return Double(hp)
+        }
         var health = 100.0
         for strike in strikes where strike.attacker != side && strike.time <= time {
             health -= Double(strike.damage) * min(1, (time - strike.time) / 0.25)
@@ -204,7 +279,7 @@ struct ArenaScript: Equatable {
             let won = side == winner
             fighter.pose = won ? .stand : .crouch
             fighter.crouch = won ? 0 : 0.6
-            fighter.x = won ? dir * Self.stance : dir * 0.78
+            fighter.x = won || !isKO ? dir * Self.stance : dir * 0.78
             fighter.effects = [won ? .victory : .tear]
         }
         return fighter
@@ -240,7 +315,10 @@ struct ArenaScript: Equatable {
                     fighter.pose = back < 0.5 ? .land : .stalk
                     fighter.x = dir * (Self.reach + (Self.stance - Self.reach) * back)
                 }
-            } else if delta >= 0 {
+            } else if strike.damage == 0 && delta > -0.14 && delta < 0.25 {
+                fighter.pose = .air
+                fighter.lift = 0.16 * sin(CGFloat((delta + 0.14) / 0.39) * .pi)
+            } else if delta >= 0 && strike.damage > 0 {
                 // 挨打：往后一滑、抖一下，重的冒金星
                 let hurt = CGFloat(min(1, delta / 0.3))
                 fighter.x = dir * (Self.stance + 0.1 * sin(hurt * .pi * 0.5))
@@ -257,7 +335,7 @@ struct ArenaScript: Equatable {
     private func knockoutFighter(_ side: Side, base: Fighter, at time: Double) -> Fighter {
         var fighter = base
         let dir: CGFloat = side == .challenger ? -1 : 1
-        let age = time - Self.roundsEnd
+        let age = time - fightEnd
         if side == winner {
             fighter.pose = .stand
             fighter.effects = [.anger(1)]
