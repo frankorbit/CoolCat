@@ -14,7 +14,7 @@ extension SiameseActionFrame {
         defer { g.restoreGState() }
         g.setLineCap(.round)
         g.setLineJoin(.round)
-        let art = SiameseActionArt(g: g, f: self)
+        let art = SiameseActionArt(g: g, f: self, skin: response.skin)
         g.saveGState()
         g.concatenate(transform)
         art.cat(showSign: false, response: response)
@@ -38,6 +38,7 @@ extension SiameseActionFrame {
 private struct SiameseActionArt: SiameseInk {
     let g: CGContext
     let f: SiameseActionFrame
+    var skin: VectorCatSkin = .siamese
 
     func draw() {
         if f.action == .climb {
@@ -166,7 +167,7 @@ private struct SiameseActionArt: SiameseInk {
         // A distance from the paw works even when it doubles back on the elbow.
         let ramp = CGGradient(
             colorsSpace: CGColorSpace(name: CGColorSpace.sRGB)!,
-            colors: [0x442125, 0x653027, 0x9b5238, 0xe4ac7c, 0xffddb0].map { color($0) } as CFArray,
+            colors: skin.ramp(.foldedLeg, [0x442125, 0x653027, 0x9b5238, 0xe4ac7c, 0xffddb0]).map { color($0) } as CFArray,
             locations: [0, 0.21, 0.43, 0.74, 1])!
         inside(shape) {
             g.drawRadialGradient(
@@ -211,13 +212,13 @@ private struct SiameseActionArt: SiameseInk {
         let w = f.waist
         let dx = 35 * cos(f.rotation) + 65 * sin(f.rotation)
         let dy = 65 * cos(f.rotation) - 35 * sin(f.rotation)
-        shade(body, [0xffedc5, 0xf4ba8c, 0xe9ad83, 0xb46f60], w.x - dx, w.y - dy, w.x + dx, w.y + dy)
+        shade(body, skin.ramp(.coat, [0xffedc5, 0xf4ba8c, 0xe9ad83, 0xb46f60]), w.x - dx, w.y - dy, w.x + dx, w.y + dy)
         inside(body) {
             stroke(body, 0xffe6a2, 7, 0.82)
             glow(h.x, h.y - 6, 106, 92, 0xffd5ae, 0.75)
             glow(s.x, s.y, 90, 94, 0xffe7c3, 0.9)
         }
-        shade(neck, [0xa95e4e, 0xffddae, 0xffefce], p.head.x, p.head.y, s.x, s.y + 43)
+        shade(neck, skin.ramp(.coat, [0xa95e4e, 0xffddae, 0xffefce]), p.head.x, p.head.y, s.x, s.y + 43)
         if f.action == .climb {
             coat(back, p.rear, fore: false, far: false)
             coat(front, p.front, fore: true, far: false)
@@ -265,8 +266,14 @@ private struct SiameseActionArt: SiameseInk {
         let thickness: CGFloat = 36 + 13 * f.curl
         let shape = line.copy(strokingWithWidth: thickness, lineCap: .round, lineJoin: .round, miterLimit: 2)
         stroke(line, 0x632b20, thickness + 2.8)
-        shade(shape, [0xa96043, 0x6a3326, 0x814532, 0x52271e], f.tip.x, f.tip.y - 42, h.x, h.y + 30)
+        shade(shape, skin.ramp(.tail, [0xa96043, 0x6a3326, 0x814532, 0x52271e]), f.tip.x, f.tip.y - 42, h.x, h.y + 30)
         inside(shape) {
+            if skin == .tiger {
+                let axis = CGMutablePath()
+                axis.move(to: h)
+                axis.addCurve(to: f.tip, control1: f.tail1, control2: f.tail2)
+                skin.tailRings(g, line: axis, radius: thickness * 0.55)
+            }
             let phase = 1.01 - f.rotation
             let radius = thickness / 2
             // Roll the underside into shadow and soften the rim on the lit side.
@@ -299,14 +306,14 @@ private struct SiameseActionArt: SiameseInk {
         defer { g.endTransparencyLayer() }
         let heel = oval(0, 4, 26, 23)
         let light = SiameseLight(g)
-        shade(heel, [0x9f533a, 0x66332a, 0x512425], -16, -13, 8, 25)
+        shade(heel, skin.ramp(.coat, [0x9f533a, 0x66332a, 0x512425]), -16, -13, 8, 25)
         inside(heel) { light.round(0, 3, 28, 24, 0.61) }
         for i in 0..<4 {
             let outer = i == 0 || i == 3
             let x = (CGFloat(i) - 1.5) * 13.4
             let y: CGFloat = outer ? -11 : -19
             let toe = oval(x, y, 9.9, outer ? 12 : 13)
-            shade(toe, [0x9a4f39, 0x69312a, 0x512521], x - 4, y - 13, x + 4, y + 10)
+            shade(toe, skin.ramp(skin.bib, [0x9a4f39, 0x69312a, 0x512521]), x - 4, y - 13, x + 4, y + 10)
             inside(toe) { light.round(x, y, 11, 14, 0.52) }
             if open > 0 {
                 let bean = oval(x, y + 1, 5.7 * open, 7.2 * open)
@@ -366,7 +373,7 @@ private struct SiameseActionArt: SiameseInk {
             for i in -1...1 {
                 let y = CGFloat(i) * 12
                 let toe = oval(side * (i == 0 ? 87 : 89), y, 15, 10)
-                shade(toe, [0xca8352, 0x693020], 90 * side, y - 9, 91 * side, y + 7)
+                shade(toe, skin.ramp(skin.bib, [0xca8352, 0x693020]), 90 * side, y - 9, 91 * side, y + 7)
                 stroke(toe, 0x63301f, 1.2)
             }
         }

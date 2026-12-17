@@ -5,10 +5,11 @@ import AppKit
 struct SiameseArenaArt {
     let g: CGContext
     let m: SiameseArena.Moment
-    let layout: ArenaArt.Layout
+    var layout: ArenaArt.Layout
     let facing: CGFloat
     var tabbyEyes: NSColor? = nil
     var dress: SiameseDress? = nil
+    var skin: VectorCatSkin = .siamese
     private var unit: CGFloat { layout.unit }
     private let ice = 0x52dcff
     private let gold = 0xffb54c
@@ -278,7 +279,7 @@ struct SiameseArenaArt {
         g.beginTransparencyLayer(auxiliaryInfo: nil)
         g.setShadow(offset: .zero, blur: 1 * unit, color: rgb(0xffffff, 1))
         g.beginTransparencyLayer(auxiliaryInfo: nil)
-        pose.rig.drawLive(in: g)
+        pose.rig.drawLive(in: g, response: .init(skin: skin, mirrored: facing > 0))
         g.setBlendMode(.sourceAtop)
         g.setFillColor(rgb(0x479fff, 0.5))
         g.fill(area)
@@ -298,7 +299,7 @@ struct SiameseArenaArt {
                 f.farFront = .init(-46, 397, -98, 433, -136, 451)
                 f.rear = .init(110, 358, 202, 407, 237, 455)
                 f.tail(1, .init(x: 220, y: 354), .init(x: 338, y: 253), .init(x: 296, y: 173))
-                echo(.init(rig: f, x: -100, y: 0, scale: 0.34), 0.63 * a)
+                echo(.init(rig: f, x: -100, y: 0, scale: 0.34), (skin == .tiger ? 0.44 : 0.63) * a)
                 let end = p.point(p.rig.hip)
                 ribbon(.init(x: -256, y: -4), .init(x: -280, y: -134), end.shifted(150, 67), end, 5, a)
                 ribbon(.init(x: -229, y: -18), .init(x: -276, y: -112), end.shifted(178, 32), end, 1.4, a)
@@ -336,11 +337,16 @@ struct SiameseArenaArt {
             arc * 0.66)
         for (i, phase) in [0.59, 0.34].enumerated() {
             var echoPose = SiameseArena.Moment(cue: m.cue, time: m.cue.hit - Double(m.wind) * phase).pose
-            echoPose.scale = 0.228
+            echoPose.scale = skin == .tiger ? 0.185 : 0.228
             echoPose.x += (i == 0 ? 8 : 69) + drift
-            echoPose.y -= (i == 0 ? 55 : 75) + drift
+            if skin == .tiger {
+                // Keep each afterimage below the score and clear of the title.
+                echoPose.y = max(-146, echoPose.y - (i == 0 ? 14 : 23) - drift)
+            } else {
+                echoPose.y -= (i == 0 ? 55 : 75) + drift
+            }
             let start = -CGFloat(phase)
-            echo(echoPose, 0.91 * m.bump(start, start + 0.2, 0.17, 0.5))
+            echo(echoPose, (skin == .tiger ? 0.57 : 0.91) * m.bump(start, start + 0.2, 0.17, 0.5))
         }
         guard m.age >= 0 else { return }
         let feet = p.point(p.rig.farFront.toe)
@@ -388,7 +394,7 @@ struct SiameseArenaArt {
             g.translateBy(x: 0, y: -470)
             g.setShadow(offset: .zero, blur: 3 * unit, color: rgb(0xffebc6, 0.84 * m.focus))
             g.beginTransparencyLayer(auxiliaryInfo: nil)
-            var response = SiameseResponse()
+            var response = SiameseResponse(skin: skin, mirrored: facing > 0)
             dress?.side(&response)
             p.rig.drawLive(in: g, response: response)
             g.endTransparencyLayer()
@@ -475,76 +481,6 @@ struct SiameseArenaArt {
                 a, tint: gold)
         }
         star(origin, 13, a, gold)
-    }
-
-    private func standardCaption(icon: CGImage? = nil) {
-        let ultimate = m.move == .finale
-        let title = (ultimate ? "终极技 · " : "") + (m.cue.clip?.title ?? m.move.rawValue)
-        let style = NSMutableParagraphStyle()
-        style.lineBreakMode = .byTruncatingTail
-        let font = NSFont.systemFont(ofSize: 16 * unit, weight: .heavy)
-        let text = NSAttributedString(
-            string: title,
-            attributes: [
-                .font: font, .foregroundColor: NSColor.white,
-                .paragraphStyle: style,
-            ])
-        let size = text.size()
-        let w = min(size.width, 184 * unit) + 35 * unit
-        let box = CGRect(x: layout.center.x - facing * 164 * unit - w / 2, y: 76 * unit, width: w, height: 30 * unit)
-        let pill = CGPath(roundedRect: box, cornerWidth: 15 * unit, cornerHeight: 15 * unit, transform: nil)
-        g.saveGState()
-        defer { g.restoreGState() }
-        g.setAlpha(m.visible)
-        g.setFillColor(rgb(0x0b1a38, 0.94))
-        g.addPath(pill)
-        g.fillPath()
-        stroke(pill, 1.1 * unit, ultimate ? gold : ice, 0.94)
-        if let icon {
-            g.saveGState()
-            g.translateBy(x: box.minX + 12 * unit, y: box.midY)
-            g.scaleBy(x: unit, y: -unit)
-            g.draw(icon, in: CGRect(x: -8, y: -8, width: 16, height: 16))
-            g.restoreGState()
-        } else {
-            star(CGPoint(x: box.minX + 12 * unit, y: box.midY), 5 * unit, 1, ultimate ? gold : ice)
-        }
-        text.draw(
-            in: CGRect(
-                x: box.minX + 20.5 * unit, y: box.midY - size.height / 2,
-                width: w - 34 * unit, height: size.height + unit))
-    }
-
-    func caption(icon: CGImage? = nil) {
-        guard m.cue.closeUp else {
-            standardCaption(icon: icon)
-            return
-        }
-        let title = (m.move == .finale ? "终极技 · " : "") + (m.cue.clip?.title ?? m.move.rawValue)
-        let font = NSFont.systemFont(ofSize: 25 * unit, weight: .heavy)
-        let text = NSAttributedString(
-            string: title, attributes: [.font: font, .foregroundColor: CatRenderer.rgb(0xfff8e6)])
-        let size = text.size()
-        let badge: CGFloat = icon == nil ? 0 : 30 * unit
-        let w = min(540 * unit, size.width + 42 * unit + badge)
-        let box = CGRect(x: layout.center.x - 287 * unit, y: 12 * unit, width: w, height: 49 * unit)
-        let pill = CGPath(roundedRect: box, cornerWidth: 21 * unit, cornerHeight: 21 * unit, transform: nil)
-        g.saveGState()
-        defer { g.restoreGState() }
-        g.setAlpha(m.visible)
-        fill(pill, 0x0c1432, 0.94)
-        stroke(pill, 1.4 * unit, 0xe4efff, 0.7)
-        if let icon {
-            g.saveGState()
-            g.translateBy(x: box.minX + 29 * unit, y: box.midY)
-            g.scaleBy(x: unit, y: -unit)
-            g.draw(icon, in: CGRect(x: -12, y: -12, width: 24, height: 24))
-            g.restoreGState()
-        }
-        text.draw(
-            in: CGRect(
-                x: box.minX + 21 * unit + badge, y: box.midY - size.height / 2, width: w - 41 * unit - badge,
-                height: size.height + unit))
     }
 }
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ArenaMatch.hpp"
+#include "../../../shared/Arcade/XiaoheiArena.h"
 #include "CloudVisitClient.hpp"
 
 namespace coolcat::ranked {
@@ -38,11 +39,12 @@ inline int participant(const Json& m,int64_t me) {
     return -1;
 }
 
-inline std::string label(const Json& e,int damage) {
+inline std::string label(const Json& e,int damage,bool xiaohei=false) {
     if (boolean(e,"miss")) return "闪避";
     if (boolean(e,"parry")) return "格挡";
     const auto key = text(e,"actionId");
-    const std::string name = key=="claws" ? "幻影连爪" : key=="moon" ? "月牙突袭" :
+    const int move=xiaohei?xhMove(key.c_str()):0;
+    const std::string name = move ? xhTitle(move) : key=="claws" ? "幻影连爪" : key=="moon" ? "月牙突袭" :
         key=="counter" ? "极限反击" : key=="finale" ? "星夜狂舞" : key=="decider" ? "抢先命中" : "";
     return (boolean(e,"crit") ? "暴击 " : "") + name + " −" + std::to_string(damage);
 }
@@ -102,7 +104,7 @@ inline std::optional<Playback> parse(const Json& m,int64_t me) {
         s.rageAfter.push_back(values);
         s.actions.push_back({start/1000.0,text(event,"actionId"),boolean(event,"miss")});
         s.strikes.push_back({contact/1000.0,actor==0 ? ArenaScript::Side::challenger : ArenaScript::Side::challenged,
-            damage,boolean(event,"crit") || text(event,"actionId")=="finale",false,label(event,damage)});
+            damage,boolean(event,"crit") || text(event,"actionId")=="finale",false,label(event,damage,xhPet(text(cards[actor],"petID").c_str())!=0)});
     }
     if (hp[winner]<=hp[1-winner] || (s.knockout && hp[1-winner]!=0)) return std::nullopt;
     const int mine = participant(m,me);

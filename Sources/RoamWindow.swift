@@ -41,7 +41,7 @@ final class RoamWindow: NSPanel {
         let canvas = CGRect(origin: origin, size: size)
         let petID = walkerView.visitor.map { $0.petSpec?.id ?? $0.petID } ?? CatSettings.shared.customPetID
         let frame: CGRect
-        if petID == XiaoheiVector.petID || petID == SiamesePet.id {
+        if petID == XiaoheiVector.petID || VectorCatSkin.supports(petID) {
             // A moving fractional rect otherwise alternates between two integral
             // widths. Keep a fixed panel and draw the fraction inside it.
             walkerView.preciseFrame = canvas
@@ -106,7 +106,7 @@ extension RoamWindow {
         window.walkerView.nameTag = signLines.isEmpty ? profile.displayName + decor.tagSuffix : nil
         window.walkerView.effects = look?.effects ?? []
         var pose = CatRenderer.WalkerPose(
-            pose: roam.pose, phase: roam.gaitPhase, facing: roam.facing, air: roam.airProgress, time: time,
+            pose: roam.pose, phase: roam.artPhase, facing: roam.facing, air: roam.airProgress, time: time,
             blink: time.truncatingRemainder(dividingBy: 3.7) < 0.13, peekEdge: roam.peekEdge,
             peekReveal: roam.peekReveal,
             sink: roam.sinkDepth, curl: roam.napCurl, asleep: roam.napAsleep, hunting: roam.isPlaying,
@@ -171,6 +171,8 @@ final class RoamView: NSView {
     var clip: (edge: RoamEdge, at: CGFloat)?
     /// 串门来的客人猫：照它的名片画（nil = 画你自己的猫）
     var visitor: CatProfile?
+    /// Optional arena-only painter. Visitor effects still surround the body.
+    var arenaPainter: ((CGContext, CatRenderer.WalkerPose) -> Void)?
     var visitPack: VisitPack? { didSet { needsDisplay = true } }
     /// 顶在头上的名字牌（客人猫）
     var nameTag: String?
@@ -216,6 +218,7 @@ final class RoamView: NSView {
         // 木桩在猫后面；金星、小鱼干在猫前面
         drawEffects(in: ctx, front: false)
         CatRenderer.drawing(as: visitor) {
+            if let arenaPainter { arenaPainter(ctx, pose); return }
             CatRenderer.refreshWalkerPet(coat:CatRenderer.walkerLook.coat)
             var rendered=pose
             rendered.poseAge = max(0, pose.time - poseStarted)

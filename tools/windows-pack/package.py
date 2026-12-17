@@ -11,12 +11,15 @@ out.mkdir(exist_ok=True,parents=True)
 data=exe.read_bytes()
 pe=struct.unpack_from('<I',data,60)[0]
 assert data[pe:pe+6]==b'PE\0\0\x64\x86' and struct.unpack_from('<H',data,pe+24+68)[0]==2
-assert version.encode('utf-16le') in data and b'siamese-v2' in data
+assert version.encode('utf-16le') in data and b'siamese-v2' in data and b'calico-v2' in data
 for key in (b'/static/arena-packs/v1/',b'/static/pet-packs/v1/'):
     assert key in data, 'Missing WebP pack support. Compile with COOLCAT_WEBP.'
-files={'CoolCat.exe':exe,'Resources/Siamese.ccpack':resources/'Windows/Siamese.ccpack'}
+files={'CoolCat.exe':exe}
 for name in ('Rise.ccr', 'Rise.wav'):
     files['Resources/'+name] = resources/name
+for i in range(10):
+    name=f'ArenaTitles/{i}.webp'
+    files['Resources/'+name]=resources/name
 for license_file in ['COPYING','PATENTS']:
     files['licenses/libwebp/'+license_file]=resources/'Windows'/license_file
 for folder in ['ArenaPacks','VisitPacks']:
@@ -32,8 +35,9 @@ dst=out/f'CoolCat-{version}-Windows-x64.zip'
 prefix='CoolCat-'+version+'/'
 with zipfile.ZipFile(dst,'w',compression=zipfile.ZIP_DEFLATED,compresslevel=6) as z:
     for name,path in files.items(): z.write(path,prefix+name)
-    z.writestr(prefix+'使用说明.txt',('\ufeffCoolCat '+version+' · Windows x64 本地测试版\r\n\r\n请先将整个文件夹解压到本地，再双击 CoolCat.exe。\r\n请将 Resources 文件夹与程序放在一起。更新前请先从托盘退出旧版。\r\n在设置的外观页面选择“新版暹罗猫”，经典暹罗仍然可用。\r\n此包没有 Windows 代码签名。联机功能取决于小聚服务器支持。\r\n').encode())
+    z.writestr(prefix+'使用说明.txt',('\ufeffCoolCat '+version+' · Windows x64 本地测试版\r\n\r\n请先将整个文件夹解压到本地，再双击 CoolCat.exe。\r\n请将 Resources 文件夹与程序放在一起。更新前请先从托盘退出旧版。\r\n在设置的外观页面选择“新版暹罗猫”或“新版三花猫”，两只猫均实时绘制。\r\n此包没有 Windows 代码签名。联机功能取决于小聚服务器支持。\r\n').encode())
 with zipfile.ZipFile(dst) as z:
     assert z.testzip() is None
+    assert not any(n.endswith(('/Siamese.ccpack','/Calico.ccpack')) for n in z.namelist())
     for name,path in files.items(): assert z.read(prefix+name)==path.read_bytes()
 print(dst,dst.stat().st_size,hashlib.sha256(dst.read_bytes()).hexdigest())

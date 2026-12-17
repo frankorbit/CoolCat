@@ -83,6 +83,9 @@ final class CatSettings {
     var showMailShortcut: Bool {
         didSet { UserDefaults.standard.set(showMailShortcut, forKey: "CoolCat.ShowMailShortcut") }
     }
+    var arenaGloveEffects: Bool {
+        didSet { UserDefaults.standard.set(arenaGloveEffects, forKey: "CoolCat.ArenaGloveEffects") }
+    }
     var showArenaShortcut: Bool {
         didSet { UserDefaults.standard.set(showArenaShortcut, forKey: "CoolCat.ShowArenaShortcut") }
     }
@@ -168,7 +171,7 @@ final class CatSettings {
     static let focusModeHint = "小猫守在键盘前：不自己出门溜达、串门、陪客人玩，agent 等你批准时在键盘前挥爪"
         + "（陪番茄钟时照常醒来去举牌）；你叫它做的事（番茄钟、踢文件、去串门）照常"
     var supportsRoamTricks: Bool {
-        customPetID == XiaoheiVector.petID || customPetID == SiamesePet.id
+        customPetID == XiaoheiVector.petID || VectorCatSkin.supports(customPetID)
     }
 
     /// 当前 PetSpec 的 id，经典毛色为 nil。
@@ -286,6 +289,7 @@ final class CatSettings {
         shortcutLift = min(240,max(-160,d.object(forKey: "CoolCat.ShortcutLift") as? Int ?? 0))
         showToolsShortcut = d.object(forKey: "CoolCat.ShowToolsShortcut") as? Bool ?? true
         showMailShortcut = d.object(forKey: "CoolCat.ShowMailShortcut") as? Bool ?? true
+        arenaGloveEffects = d.object(forKey: "CoolCat.ArenaGloveEffects") as? Bool ?? true
         showArenaShortcut = d.object(forKey: "CoolCat.ShowArenaShortcut") as? Bool ?? true
         showVisitShortcut = d.object(forKey: "CoolCat.ShowVisitShortcut") as? Bool ?? true
         showKeyLegends = d.object(forKey: "CoolCat.ShowKeyLegends") as? Bool ?? true
@@ -520,7 +524,7 @@ final class CatPhysics {
     // 跳舞 & 空闲小动作（姿态由导演给出，这里叠加到弹簧目标上）
     private var dance = DanceDirector()
     private var idle = IdleDirector()
-    private(set) var siamese = SiamesePet()
+    private(set) var siamese = VectorCatRig()
     /// 本帧的姿态叠加
     private(set) var overlay = PoseOverlay.none
     /// 0..1 跳舞程度（平滑进出）
@@ -599,6 +603,7 @@ final class CatPhysics {
 
     // 满屏漫游
     /// 小猫出门溜达了（座位空着，侧身小猫在漫游窗口里）
+    var desktopHomeActive = false
     var catAway = false {
         didSet { if catAway != oldValue { formChangeTime = time } }
     }
@@ -825,7 +830,7 @@ final class CatPhysics {
 
     func triggerKeyDown(_ key: PhysicalKey, at timestamp: CFTimeInterval? = nil) {
         let now = timestamp ?? CACurrentMediaTime()
-        if CatSettings.shared.customPetID == SiamesePet.id {
+        if VectorCatSkin.supports(CatSettings.shared.customPetID) {
             siamese.press(key, at: time)
         }
         let vk = key.visualKey
@@ -1005,8 +1010,11 @@ final class CatPhysics {
 
     /// 记一次互动；升级时撒花、提示、自动换上新解锁的装扮
     var onBondEvent: ((BondSource) -> Void)?
+    var onHomeCare: (() -> Void)?
     private func addBond(_ source: BondSource, bonus: Int = 0) {
         guard debugBond == nil else { return }
+        // Account meals bypass onBondEvent. Only these completed care actions count.
+        if source == .feed || source == .pet || source == .focus { onHomeCare?() }
         if source == .feed && AccountCombat.shared.fedToday != nil {
             AccountCombat.shared.recordMeal()
         } else {
@@ -1302,8 +1310,8 @@ final class CatPhysics {
 
     /// 嘴巴在画布上的位置（跟随头部的位移/转动），用于捂嘴、洗脸
     var mouthCanvasPoint: CGPoint {
-        if CatSettings.shared.customPetID == SiamesePet.id {
-            let center = SiamesePet.head(in: self)
+        if VectorCatSkin.supports(CatSettings.shared.customPetID) {
+            let center = VectorCatRig.head(in: self)
             return CGPoint(x: center.x - 2, y: center.y + 26)
         }
         if CatSettings.shared.customPetID == XiaoheiVector.petID {
@@ -1877,7 +1885,7 @@ final class CatPhysics {
         nuzzleHold = nuzzleOK ? nuzzleHold + dt : 0
         let nuzzleTarget: CGFloat = nuzzleHold > 0.8 ? 1 : 0
         nuzzle += (nuzzleTarget - nuzzle) * min(1, dt * (nuzzleTarget > nuzzle ? 3 : 5))
-        if CatSettings.shared.customPetID == SiamesePet.id {
+        if VectorCatSkin.supports(CatSettings.shared.customPetID) {
             siamese.update(at: time, idle: idle.action, age: idle.age, nuzzle: nuzzleTarget > 0,
                            stroke: now - lastPetTime < 0.12 ? petCursorCanvasPos : nil,
                            busy: !CatSettings.shared.idleAnimations || typingRecent || busyElsewhere
@@ -2132,7 +2140,7 @@ final class CatPhysics {
         hindFoot.step(dt: dt, stiffness: 320, damping: 22)
         hindFootActive.step(dt: dt, stiffness: 260, damping: 22)
 
-        if CatSettings.shared.customPetID == SiamesePet.id {
+        if VectorCatSkin.supports(CatSettings.shared.customPetID) {
             siamese.reach.step(self, dt: dt, key: footKey)
         }
 

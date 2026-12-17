@@ -7,6 +7,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var focusStatusText = ""
     /// 小猫的小本本（开过一次就留着，下次直接摊开）
     private var notebookWindow: NotebookWindow?
+    private var homeStore: HomeStore?
+    private var homeWindow: HomeWindow?
+    private var desktopHome: DesktopHomeController?
+    private let desktopPreview = Bundle.main.object(forInfoDictionaryKey: "CoolCatDesktopPreview") as? Bool == true
     private var overlayWindow: OverlayWindow!
     private lazy var arcadeDock = ArcadeDock(visits: visits, ranked: ranked) { [weak self] pane in
         guard let self else { return }
@@ -15,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     } enableVisits: { [weak self] in self?.enableVisitsFromMenu() }
     private var siamesePreview: NSPanel?
     private var renderTimer: Timer?
+    private var lastKeyboardPaint = -Double.infinity
     private var lastFrameTime: CFTimeInterval = CACurrentMediaTime()
     private var lastClaudeLinesUpdate: CFTimeInterval = 0
     private var lifeCompanion = LifeCompanion(lastCoffeeDay: UserDefaults.standard.string(forKey: "CoolCat.LastCoffeeDay"))
@@ -154,6 +159,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         catView.onRequestPermission = { [weak self] in
             self?.openInputMonitoringSettings()
         }
+        catView.physics.onHomeCare = { [weak self] in self?.recordHomeCare() }
         arcadeDock.makeMenu = { [weak self] in self?.buildMenu() ?? NSMenu() }
         catView.onRightClickMenu = { [weak self] _ in self?.arcadeDock.openTools() }
 
@@ -220,7 +226,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         // Claude Code hook 事件 -> 小猫状态；App 换了位置就顺手把 hook 路径修好
         ClaudeActivityTracker.shared.start()
-        for agent in CodingAgent.allCases { AgentHookInstaller.installer(for: agent).repairIfOutdated() }
+        if !desktopPreview {
+            for agent in CodingAgent.allCases { AgentHookInstaller.installer(for: agent).repairIfOutdated() }
+        }
         suggestAgentIntegrationIfNeeded()
 
         // 麦克风/摄像头占用 -> 耳麦、嘘、洗脸
@@ -231,12 +239,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         meeting.start()
 
         setupStatusItem()
-        if isAutoStartEnabled() {
+        if !desktopPreview && isAutoStartEnabled() {
             // Keep LaunchAgent path updated if user moved CoolCat.app into /Applications
             _ = setAutoStartEnabled(true)
         }
         // 改名前开过开机自启：旧启动项已在迁移时删掉，这里用新路径重建
-        if UserDefaults.standard.bool(forKey: LegacyMigration.autoStartPendingKey) {
+        if !desktopPreview && UserDefaults.standard.bool(forKey: LegacyMigration.autoStartPendingKey) {
             UserDefaults.standard.removeObject(forKey: LegacyMigration.autoStartPendingKey)
             _ = setAutoStartEnabled(true)
         }
@@ -258,7 +266,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         )
         publishStateSnapshot(now: CACurrentMediaTime(), force: true)
 
-        if Self.updateChecksEnabled {
+        if desktopPreview && desktopHomeAvailable { toggleDesktopHome() }
+        if Self.updateChecksEnabled && !desktopPreview {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
                 self?.checkForUpdates(manual: false)
             }
@@ -268,6 +277,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         // Quitting during launch because a newer copy is running: leave its stats alone.
         if isHandingOverToNewerCopy { return }
+        stopDesktopHome()
         DistributedNotificationCenter.default().removeObserver(self)
         statePublisher.markStopped(appearance: currentAppearanceSnapshot())
         renderTimer?.invalidate()
@@ -414,10 +424,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             view.physics.outputSilentHint = MusicMonitor.shared.isMomentarilySilent
             view.physics.updateAudio(AudioSpectrumAnalyzer.shared.snapshot())
             view.physics.step(dt: dt, windowFrameInScreen: self.overlayWindow.frame)
+            if let desktop = self.desktopHome {
+                if self.desktopHomeAvailable { desktop.tick(now) }
+                else { self.stopDesktopHome() }
+            }
             self.updateRoaming(dt: dt, now: now)
             self.arcadeDock.update(home: self.overlayWindow, now: now)
             view.updateHoverAndClickThrough()
-            view.needsDisplay = true
+            // Keep physics and click-through responsive. The empty keyboard only
+            // needs frequent repaints for input, effects and status animations.
+            let input = InputEngine.shared
+            let active = self.desktopHome == nil || now - input.lastKeyActivityTime < 0.65
+                || now - input.lastMouseClickTime < 0.45 || view.physics.formChangeProgress != nil
+                || view.physics.spectrumVisibility.value > 0.01 || view.physics.petHeadIntensity > 0.01
+                || view.physics.petBodyIntensity > 0.01
+            let interval = view.physics.catAway ? 0.2 : 1.0 / 15
+            if active || now - self.lastKeyboardPaint >= interval {
+                self.lastKeyboardPaint = now
+                view.needsDisplay = true
+            }
             self.publishStateSnapshot(now: now)
         }
         RunLoop.main.add(timer, forMode: .common)
@@ -475,6 +500,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let visItem = NSMenuItem(title: isPetVisible ? "隐藏小猫" : "显示小猫", action: #selector(toggleVisibility), keyEquivalent: "")
         visItem.target = self
         menu.addItem(visItem)
+
+        let desktopItem = NSMenuItem(title: desktopHome == nil ? "桌面小家" : "收起小家",
+                                     action: #selector(toggleDesktopHome), keyEquivalent: "")
+        desktopItem.target = self
+        desktopItem.isEnabled = desktopHome != nil || desktopHomeAvailable
+        menu.addItem(desktopItem)
+        if let desktopHome {
+            let controls = NSMenuItem(title: "家具与玩法", action: nil, keyEquivalent: "")
+            desktopHome.menuNeedsUpdate(desktopHome.menu)
+            controls.submenu = desktopHome.menu.copy() as? NSMenu
+            menu.addItem(controls)
+        }
+        let homeItem = NSMenuItem(title: "窗口小家", action: #selector(openHome), keyEquivalent: "")
+        homeItem.target = self
+        homeItem.isEnabled = homeAvailable
+        if !homeAvailable { homeItem.toolTip = "小猫正在忙，稍后再来" }
+        menu.addItem(homeItem)
 
         let fed = physics.mealsToday
         let feedTitle = !visits.activeVisitors.isEmpty
@@ -548,7 +590,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let quitItem = NSMenuItem(title: "退出 CoolCat", action: #selector(quitApp), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
-        for (i, item) in [feedItem,focusModeItem,timerItem,visitItem,settingsItem,resetPosItem,visItem].enumerated() {
+        for (i, item) in [feedItem,focusModeItem,timerItem,visitItem,settingsItem,desktopItem,visItem].enumerated() {
             item.identifier = NSUserInterfaceItemIdentifier("shortcut.\(i)")
         }
         PaperArt.decorate(menu)
@@ -626,6 +668,77 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         panel.orderFrontRegardless()
     }
 
+    private var homeAvailable: Bool {
+        let physics = overlayWindow.catView.physics
+        return isPetVisible && !physics.isInMeeting && !physics.agentNeedsYou && !fileKick.isBusy
+            && !CatSettings.shared.focusMode && focus.timer.phase != .focusing && !visits.isOut
+            && !visits.isInArena && visits.clawGrab == nil && visits.fight == nil
+    }
+
+    private var desktopHomeAvailable: Bool {
+        homeAvailable && visits.activeVisitors.isEmpty && visits.knockRequest == nil && !roam.isAwayVisiting
+    }
+
+    private func stopDesktopHome() {
+        desktopHome?.close()
+        desktopHome = nil
+    }
+
+    @objc private func toggleDesktopHome() {
+        if desktopHome != nil { stopDesktopHome(); return }
+        guard desktopHomeAvailable else { return }
+        do {
+            let store = try localHome()
+            homeWindow?.close()
+            if !roam.isHome {
+                roam = RoamDirector()
+                roamWindow?.orderOut(nil)
+                awayScreen = nil
+                overlayWindow.catView.physics.landBackInSeat()
+            }
+            let session = DesktopHomeController()
+            try session.open(store: store, keyboard: overlayWindow) { [weak self] in self?.stopDesktopHome() }
+            desktopHome = session
+            overlayWindow.catView.physics.showNotice("点击家具互动 · 右键布置小家")
+        } catch {
+            overlayWindow.catView.physics.showNotice("暂时无法打开桌面小家，原存档已保留")
+        }
+    }
+
+    private func localHome() throws -> HomeStore {
+        if let homeStore { return homeStore }
+        let trial = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
+            .first?.appendingPathComponent("CoolCatDesktopPond")
+        let store = try HomeStore.sharedHome(directory: PetLibrary.dataDirectoryURL.appendingPathComponent("Home"),
+                                             trial: ProcessInfo.processInfo.environment["COOLCAT_DATA_DIR"] == nil ? trial : nil)
+        homeStore = store
+        return store
+    }
+
+    private func recordHomeCare() {
+        do {
+            let store = try localHome()
+            try store.apply(.care, revision: store.profile.revision)
+            homeWindow?.refreshBalance()
+            desktopHome?.panel.pond.onProfileChange?()
+        } catch {
+            NSLog("CoolCat: could not record local home care: %@", error.localizedDescription)
+        }
+    }
+
+    @objc private func openHome() {
+        guard homeAvailable else { return }
+        do {
+            stopDesktopHome()
+            let window = try homeWindow ?? HomeWindow(store: localHome())
+            homeWindow = window
+            window.canPlay = { [weak self] in self?.homeAvailable == true }
+            try window.present()
+        } catch {
+            overlayWindow.catView.physics.showNotice("小家存档暂时不可用，原文件已保留")
+        }
+    }
+
     @objc private func openStandings() { arcadeDock.openStandings() }
 
     @objc private func toggleVisibility() {
@@ -633,6 +746,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if isPetVisible {
             overlayWindow.orderFrontRegardless()
         } else {
+            stopDesktopHome()
+            homeWindow?.close()
             arcadeDock.hide()
             overlayWindow.orderOut(nil)
             roamWindow?.orderOut(nil)
@@ -892,9 +1007,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // 陪你专注时也一样：只有开会叫得回去（听歌时照样陪你，不回座位摇摆）
             // 踢文件是你刚叫它去的：开会、跳舞都拦不住
             // 串门时什么时候回来由串门那边决定（上面已经按开会、agent 等你叫回来了）
-            mustStayHome: holdKick || (kickTarget != nil || visits.exitEdge != nil || playmate != nil ? false
+            mustStayHome: desktopHome != nil || holdKick || (kickTarget != nil || visits.exitEdge != nil || playmate != nil ? false
                 : (signTarget != nil || focusSpot != nil ? physics.isInMeeting : physics.prefersStayingHome)),
-            wanderAllowed: settings.roaming && !settings.focusMode && !physics.agentNeedsYou && focus.timer.phase != .focusing,
+            wanderAllowed: desktopHome == nil && settings.roaming && !settings.focusMode && !physics.agentNeedsYou && focus.timer.phase != .focusing,
             needsAttention: physics.agentNeedsYou,
             // 走路速度、跳跃距离跟着侧身小猫的体型放大
             scale: k * CatRenderer.walkerArtScale,
@@ -933,7 +1048,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // 自家猫正在和客人猫打架：漫游停下，原地打完
         let hostFight = visits.hostFightLook(now: now)
         roam.allowsTricks = settings.supportsRoamTricks
-        for event in hostFight == nil ? roam.update(dt: dt, world: world) : [] {
+        for event in hostFight == nil && desktopHome == nil ? roam.update(dt: dt, world: world) : [] {
             switch event {
             case .leftSeat:
                 physics.catAway = true

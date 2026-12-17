@@ -1,7 +1,7 @@
 #pragma once
 #include <functional>
 #include <array>
-#include "../../../shared/Arcade/ArenaRise.h"
+#include "../../../shared/Arcade/XiaoheiArena.h"
 #include "ArenaMatch.hpp"
 #include "CatRenderer.hpp"
 #include "ArenaArt.hpp"
@@ -18,33 +18,48 @@ class ArenaRise {
                           riseWidth,riseHeight,Rect{0,0,1280,720});
     }
 
-    static void fighter(Canvas& c, const std::optional<CatProfile>& profile, std::string name, int side, double t) {
+public:
+    static bool isXiaohei(const std::optional<CatProfile>& card) {
+        return card && xhPet((card->petSpec ? card->petSpec->id : card->petID.value_or("")).c_str());
+    }
+    static void stance(Canvas& c,double t,double facing,double air,double crouch,double shake,double tap) {
+        Paint ink{c};
+        c.saveGState();
+        c.translateBy(CatRenderer::walkerFeet.x,CatRenderer::walkerFeet.y);
+        xhStance(ink.brush(),t,facing,air,crouch,shake,tap);
+        c.restoreGState();
+    }
+private:
+    static void fighter(Canvas& c, const std::optional<CatProfile>& profile, std::string name, int side, double t, bool hideBody) {
         const auto p = riseActor(t,side);
         if (p.age < -0.76) return;
-        CatRenderer::WalkerPose pose;
-        pose.pose = p.age<0 ? RoamPose::air : p.land<1 ? RoamPose::land :
-                    p.tap>0 && p.tap<1 ? RoamPose::knockTap : RoamPose::stand;
-        pose.poseAge = float(std::max(0.,p.age));
-        pose.facing = float(-side);
-        pose.time = float(t);
-        pose.phase = float(t*8);
-        pose.air = float(p.air);
-        pose.tap = float(p.tap);
-        pose.landProgress = float(p.land);
-        if (profile) {
-            if (profile->injuries) for (const auto& name : *profile->injuries)
-                if (auto injury=FightInjuryFromRaw(name)) pose.injuries.insert(*injury);
-            pose.santaHat = profile->siameseSanta.value_or(false);
+        if(!hideBody) {
+            CatRenderer::WalkerPose pose;
+            pose.pose = p.age<0 ? RoamPose::air : p.land<1 ? RoamPose::land :
+                        p.tap>0 && p.tap<1 ? RoamPose::knockTap : RoamPose::stand;
+            pose.poseAge = float(std::max(0.,p.age));
+            pose.facing = float(-side);
+            pose.time = float(t);
+            pose.phase = float(t*8);
+            pose.air = float(p.air);
+            pose.tap = float(p.tap);
+            pose.landProgress = float(p.land);
+            if (profile) {
+                if (profile->injuries) for (const auto& name : *profile->injuries)
+                    if (auto injury=FightInjuryFromRaw(name)) pose.injuries.insert(*injury);
+                pose.santaHat = profile->siameseSanta.value_or(false);
+            }
+            const float scale = float(riseScale(t,profile && (profile->petID=="siamese-v2" || profile->petID=="calico-v2" || profile->petID=="tiger-v2")));
+            c.saveGState();
+            c.setFillColor(Color::hex(0x090622,0.56f*float(riseEase((p.age+.41)/.41))));
+            c.fillEllipse(Rect{float(p.x-124),465,248,44});
+            c.translateBy(float(p.x),float(p.y));
+            c.scaleBy(scale,scale);
+            c.translateBy(-CatRenderer::walkerFeet.x,-CatRenderer::walkerFeet.y);
+            if(isXiaohei(profile)) stance(c,t,-side,p.age<0,0,0,p.tap);
+            else CatRenderer::drawing(profile,[&]{ CatRenderer::drawWalker(c,pose); });
+            c.restoreGState();
         }
-        const float scale = float(riseScale(t,profile && profile->petID=="siamese-v2"));
-        c.saveGState();
-        c.setFillColor(Color::hex(0x090622,0.56f*float(riseEase((p.age+.41)/.41))));
-        c.fillEllipse(Rect{float(p.x-124),465,248,44});
-        c.translateBy(float(p.x),float(p.y));
-        c.scaleBy(scale,scale);
-        c.translateBy(-CatRenderer::walkerFeet.x,-CatRenderer::walkerFeet.y);
-        CatRenderer::drawing(profile,[&]{ CatRenderer::drawWalker(c,pose); });
-        c.restoreGState();
 
         if (p.age >= 0.04) {
             Font font{30,0.56f};
@@ -71,7 +86,8 @@ public:
         }
         return !bytes.empty();
     }
-    static bool draw(Canvas& c,const ArenaMatch& m,double t) {
+    static bool draw(Canvas& c,const ArenaMatch& m,double t,int dodge=0,
+                     const std::function<void(double)>& nativeDodge={}) {
         if (!available()) return false;
         const auto camera=riseCamera(t);
         c.saveGState();
@@ -88,8 +104,21 @@ public:
         c.translateBy(-640,-360);
         bool ok=layer(c,camera.frame);
         if (ok) {
-            fighter(c,m.homeCard(),m.myName,-1,t);
-            fighter(c,m.opponent,m.opponent.displayName(),1,t);
+            const bool step=dodge && t>=9.92 && t<10.94;
+            fighter(c,m.homeCard(),m.myName,-1,t,step && dodge>0);
+            fighter(c,m.opponent,m.opponent.displayName(),1,t,step && dodge<0);
+            if(step && nativeDodge) {
+                nativeDodge((t-10.43)/.51);
+            } else if(step) {
+                Paint paint{c};
+                const double u=(t-10.43)/.51;
+                c.saveGState();
+                c.translateBy(640,486);
+                c.scaleBy(dodge*2.2f,2.2f);
+                c.translateBy(float(-39*u*u),0);
+                for(int layer=0;layer<2;++layer) xhDraw(paint.brush(),XHStep,u,t-10.43,1,layer);
+                c.restoreGState();
+            }
             if (camera.frame>=riseFront) layer(c,camera.frame+riseFrames-riseFront);
         }
         if (camera.opacity<1) c.endTransparencyLayer();
@@ -128,6 +157,29 @@ public:
             }};
         }
     };
+
+    static inline std::array<std::vector<uint8_t>,riseTitleCount> titles;
+    static void drawTitle(Canvas& c,const std::string& name,double age,double remaining,bool left,bool tigerFinale=false) {
+        if(age<=0 || remaining<=0) return;
+        const auto title=riseTitle(name.c_str(),age,remaining,available(),left);
+        const auto p=tigerFinale && available()?riseTigerFinaleTitle(title):title;
+        c.saveGState();
+        c.setAlpha(float(p.alpha));
+        const Rect bounds{float(p.x-p.width/2),float(p.y-p.height/2),float(p.width),float(p.height)};
+        bool drawn=false;
+        if(p.index>=0) {
+            const auto& data=titles[p.index];
+            drawn=!data.empty() && c.drawWebP(data.data(),data.size(),riseTitleWidth,riseTitleHeight,bounds);
+        }
+        if(!drawn) {
+            Paint paint{c};
+            paint.labels[0]=name;
+            auto b=paint.brush();
+            b.label(b.ctx,0,p.x,p.y+2,p.width,35,0x200d03,1);
+            b.label(b.ctx,0,p.x,p.y,p.width,35,0xffda61,1);
+        }
+        c.restoreGState();
+    }
 
     static void live(Canvas& c,const ArenaMatch& m,double t,const std::string& skill,
                      const std::pair<ArenaArt::Plate,ArenaArt::Plate>* plates=nullptr) {

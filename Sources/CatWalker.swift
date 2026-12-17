@@ -10,7 +10,7 @@ extension CatRenderer {
     static let walkerArtScale: CGFloat = 1.25
 
     static func desktopMagnification(for petID: String?) -> CGFloat {
-        petID == SiamesePet.id ? SiamesePet.desktopMagnification : 1
+        VectorCatSkin.supports(petID) ? VectorCatRig.desktopMagnification : 1
     }
 
     // The keyboard can be parked partly beyond the display. Constrain just
@@ -23,6 +23,25 @@ extension CatRenderer {
     struct WalkerPose {
         var pose: RoamPose
         var poseAge: CGFloat = 0
+        var desktopActor = false
+        // A contact tells the renderer how to interpret the existing motion
+        // channels, including at zero extension between two strokes.
+        enum Contact { case none, eating, drinking, scratching, burying, squatting, fishing }
+        var contact: Contact = .none
+        /// Target in forward-facing walker coordinates, relative to the planted feet.
+        var muzzleTarget: CGPoint?
+        // Contact and release have different timing. Never derive the jaw,
+        // throat and weight shift from a single head angle.
+        struct ContactBeat {
+            var lean: CGFloat = 0
+            var dip: CGFloat = 0
+            var chew: CGFloat = 0
+            var morsel: CGFloat = 0
+            var swallow: CGFloat = 0
+            var blink: CGFloat = 0
+            var rest: CGFloat = 0
+        }
+        var beat = ContactBeat()
         /// 步态相位（弧度）
         var phase: CGFloat
         /// 1 = 朝右，-1 = 朝左
@@ -52,6 +71,14 @@ extension CatRenderer {
         var pawSnow: CGFloat = 0
         /// 拨爪（把东西拨下桌）的进度 0...1
         var tap: CGFloat = 0
+        /// Extension of the front paws during a targeted airborne pounce.
+        var pounceReach: CGFloat = 0
+        /// 在抓板上伸展的幅度。phase 表示左右前爪交替的一整轮。
+        var scratchStretch: CGFloat = 0
+        /// 踩稳前爪，后腿收拢，身体向后坐低。
+        var squat: CGFloat = 0
+        /// 喝水时舌尖伸出的进度。
+        var lap: CGFloat = 0
         /// 嘴里叼着的东西
         var trinket: Trinket?
         /// 平滑跑动融合 0...1、移动融合 0...1、蹲跳进度 0...1、落地/急刹进度 0...1、急刹滑行、转身缩放 (-1...1)
@@ -229,7 +256,7 @@ extension CatRenderer {
         refreshWalkerPet(coat: coat)
         let pal = walkerPalette(coat: coat, eyeTheme: look.eye)
         if let visitorLook, let visitPack, (visitorLook.petSpec?.id ?? visitorLook.petID) == visitPack.id,
-           !(pet?.id == SiamesePet.id && (SiamesePet.needsLivePose(pose) || look.accessory != .none)),
+           !(VectorCatSkin.supports(pet?.id) && (VectorCatRig.needsLivePose(pose) || look.accessory != .none)),
            visitPack.drawVisitor(in: ctx, pose: pose) {
             drawWalkerOverlays(in: ctx, pose: pose, pal: pal)
             return
@@ -238,8 +265,8 @@ extension CatRenderer {
             drawXiaoheiContinuousWalker(in:ctx,pose:pose,pal:pal)
             return
         }
-        if pet?.id == SiamesePet.id {
-            let mouth = SiamesePet.drawWalker(in: ctx, pose: pose)
+        if let skin = VectorCatSkin(petID: pet?.id) {
+            let mouth = VectorCatRig.drawWalker(in: ctx, pose: pose, skin: skin, holdingBoard: !pose.signLines.isEmpty)
             drawWalkerOverlays(in: ctx, pose: pose, pal: pal, mouth: mouth)
             return
         }
@@ -365,7 +392,9 @@ extension CatRenderer {
     }
 
     private static func drawXiaoheiContinuousWalker(in ctx:CGContext,pose:WalkerPose,pal:WalkerPalette) {
-        if (walkerLook.accessory == .none || walkerLook.accessory == .bow) && pose.injuries.isEmpty && !pose.santaHat && !pose.headphones &&
+        let accessory = walkerLook.accessory
+        let painted = accessory == .none || accessory == .bow || (pose.desktopActor && accessory == .shades)
+        if painted && pose.injuries.isEmpty && !pose.santaHat && !pose.headphones &&
             pose.trinket == nil && pose.feedAge == nil && pose.petting == 0 && pose.sink == 0 {
             let rig = XiaoheiRig.state(pose)
             if XiaoheiStudio.draw(pose,state:rig,in:ctx) {
@@ -577,6 +606,19 @@ extension CatRenderer {
             scaleX = 1 + 0.11 * e
             scaleY = 1 - 0.15 * e
             tilt = 0.06 * e
+            if pose.squat > 0 {
+                let k = pose.squat
+                tilt -= 0.30 * k
+                scaleX -= 0.22 * k
+                scaleY += 0.14 * k
+                arch = (9 + 1.5 * sin(t * 3)) * k
+            }
+            if pose.scratchStretch > 0 {
+                let bow = pose.scratchStretch
+                lift += (5 + 1.5 * cos(2 * p)) * bow
+                tilt += (0.18 + 0.035 * sin(2 * p)) * bow
+                scaleX += 0.13 * bow
+            }
         case .air:
             tilt = (pose.air - 0.45) * 0.62
             scaleX = 1.12
@@ -764,7 +806,25 @@ extension CatRenderer {
             switch pose.pose {
             case .air:
                 let dx: CGFloat = front ? (near ? 14 : 10) : (near ? -14 : -10)
-                return (CGPoint(x: joint.x + dx, y: groundY - 6), 0.15)
+                let reach = front ? pose.pounceReach : 0
+                let x = joint.x + dx + (near ? 21 : 17) * reach
+                let y = groundY - 6 - (near ? 23 : 15) * reach
+                return (CGPoint(x: x, y: y), 0.15)
+            case .crouch where pose.squat > 0:
+                let k = pose.squat
+                let x = joint.x + k * (front ? 4 : 7)
+                let y = groundY - x * tan(tilt * pTurn) - (near ? 0 : 3 * k)
+                return (CGPoint(x: x, y: y), front ? 0.1 : 0.98 * k)
+            case .crouch where pose.scratchStretch > 0:
+                // 抬爪前伸，落下时往回勾，后腿补偿躯干的倾斜保持着地。
+                let bow = pose.scratchStretch
+                let cycle = p + (near ? 0 : .pi)
+                let reach = front ? 32 + 16 * cos(cycle) : -3
+                let liftOff = front ? max(0, -sin(cycle)) * 9 : 0
+                let x = joint.x + bow * reach
+                let depth: CGFloat = near ? 1 : -5
+                let y = groundY - x * tan(tilt * pTurn) + bow * (depth - liftOff)
+                return (CGPoint(x: x, y: y), liftOff / 16)
             case .land where pose.skidding:
                 let dx: CGFloat = front ? (near ? 15 : 11) : (near ? 7 : 4)
                 return (CGPoint(x: joint.x + dx, y: groundY), front ? 0 : 0.2)
@@ -872,7 +932,11 @@ extension CatRenderer {
         func lerpPt(_ a: CGPoint, _ b: CGPoint, _ k: CGFloat) -> CGPoint {
             CGPoint(x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k)
         }
-        let tailTip = lerpPt(standTip, runTip, rBlend)
+        var tailTip = lerpPt(standTip, runTip, rBlend)
+        if pose.squat > 0 {
+            tailTip.x -= 19 * pose.squat
+            tailTip.y += (18 + sin(t * 4) * 3) * pose.squat
+        }
         let tailC1 = lerpPt(standC1, runC1, rBlend), tailC2 = lerpPt(standC2, runC2, rBlend)
         let tail = CGMutablePath()
         tail.move(to: tailRoot)
@@ -1518,6 +1582,14 @@ extension CatRenderer {
             ctx.addQuadCurve(to: CGPoint(x: nose.x, y: r * 0.29), control: CGPoint(x: nose.x - mouthL * 0.5, y: r * 0.42))
             ctx.addQuadCurve(to: CGPoint(x: nose.x + mouthR, y: r * 0.36), control: CGPoint(x: nose.x + mouthR * 0.5, y: r * 0.42))
             ctx.strokePath()
+            if pose.lap > 0.05 {
+                let tip = CGPoint(x: nose.x + 10 * pose.lap, y: r * 0.36 + 9 * pose.lap)
+                ctx.move(to: CGPoint(x: nose.x, y: r * 0.36))
+                ctx.addQuadCurve(to: tip, control: CGPoint(x: nose.x + pose.lap, y: tip.y))
+                ctx.setStrokeColor(rgb(0xFC8097).cgColor)
+                ctx.setLineWidth(6.5 * min(1, pose.lap * 3))
+                ctx.strokePath()
+            }
             if chewOpen > 0.12 {
                 let mw = r * (0.14 + 0.06 * chewOpen)
                 let mh = r * (0.07 + 0.10 * chewOpen)
@@ -1986,7 +2058,7 @@ extension CatRenderer {
             end: CGPoint(x: feet.x + 15.5 * wk, y: feet.y - 1.5),
             w0: 11.5, w1: 7.4, pw: 11.5, ph: 7.0
         )
-        let hasNearLeg = pose.pose != .sign
+        let hasNearLeg = pose.pose != .sign && pose.contact != .fishing
         let nearTop = CGPoint(x: feet.x + 0.5 * wk, y: feet.y - 44 + breathe)
         let nearLeg = sitFrontLeg(
             top: nearTop,
@@ -2063,11 +2135,13 @@ extension CatRenderer {
             ctx.strokePath()
         }
 
-        fillSitLimb(farLeg.limb, from: farTop, to: farEnd, shade: 0.12, blendShoulder: false)
-        fillSitPaw(farLeg.paw, shade: 0.12)
-        strokeOuterOutline(in: ctx, [farLeg.limb, farLeg.paw], color: pal.outline, width: 1.4,
-                           alsoOutside: nearLegPaths + [bodyPath])
-        drawToeLines(for: farLeg.paw)
+        if pose.contact != .fishing {
+            fillSitLimb(farLeg.limb, from: farTop, to: farEnd, shade: 0.12, blendShoulder: false)
+            fillSitPaw(farLeg.paw, shade: 0.12)
+            strokeOuterOutline(in: ctx, [farLeg.limb, farLeg.paw], color: pal.outline, width: 1.4,
+                               alsoOutside: nearLegPaths + [bodyPath])
+            drawToeLines(for: farLeg.paw)
+        }
 
         // 3. 身体主轮廓 + 花纹 + 收拢的大腿柔弧
         ctx.setFillColor(pal.body.cgColor)
@@ -2519,7 +2593,40 @@ extension CatRenderer {
         ctx.restoreGState()
     }
 
-    /// 牌子：米色小木牌 + 两行字，轻轻晃着引人注意。宽度按字算，不出画布
+    private static func drawCubGrip(in ctx: CGContext, x: CGFloat, y: CGFloat, side: CGFloat) {
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        ctx.translateBy(x: x, y: y)
+        ctx.scaleBy(x: side, y: 1)
+        ctx.setLineCap(.round)
+        let paw = CGMutablePath()
+        paw.move(to: CGPoint(x: -8, y: 1))
+        paw.addCurve(to: CGPoint(x: 8, y: 1), control1: CGPoint(x: -8, y: -8.4), control2: CGPoint(x: 7, y: -8))
+        paw.addCurve(to: CGPoint(x: 3, y: 4.3), control1: CGPoint(x: 8, y: 4.3), control2: CGPoint(x: 5.6, y: 6.2))
+        paw.addQuadCurve(to: CGPoint(x: -2.8, y: 4.5), control: CGPoint(x: 0, y: 7))
+        paw.addCurve(to: CGPoint(x: -8, y: 1), control1: CGPoint(x: -6, y: 6), control2: CGPoint(x: -8, y: 4))
+        paw.closeSubpath()
+        ctx.setFillColor(rgb(0x52222A).withAlphaComponent(0.24).cgColor)
+        ctx.fillEllipse(in: CGRect(x: -8, y: 1, width: 17, height: 5.5))
+        ctx.saveGState()
+        ctx.addPath(paw)
+        ctx.clip()
+        let colors = [0xFFA54F, 0xFFF2D6, 0xFFFBEC, 0xE6B398].map { rgb($0).cgColor } as CFArray
+        if let ramp = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: nil) {
+            ctx.drawLinearGradient(ramp, start: CGPoint(x: 0, y: -6), end: CGPoint(x: 0, y: 5.6),
+                                   options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+        }
+        ctx.restoreGState()
+        ctx.setStrokeColor(rgb(0x5B302C).cgColor)
+        ctx.setLineWidth(0.72)
+        ctx.addPath(paw)
+        for x: CGFloat in [-2.8, 3] {
+            ctx.move(to: CGPoint(x: x, y: 4.4))
+            ctx.addQuadCurve(to: CGPoint(x: x - 0.4, y: 0.2), control: CGPoint(x: x + 0.4, y: 2))
+        }
+        ctx.strokePath()
+    }
+
     private static func drawSignBoard(in ctx: CGContext, pose: WalkerPose) {
         guard !pose.signLines.isEmpty else { return }
         // 第一行粗体，后面的小字（送信时信的内容占两行）
@@ -2529,15 +2636,15 @@ extension CatRenderer {
         let lines = pose.signLines.prefix(3).enumerated().map { i, text in
             PaperArt.attributed(string: text, attributes: [.font: fonts[i], .foregroundColor: colors[i]])
         }
-        let siamese = pet?.id == SiamesePet.id
-        let held = pet?.id == XiaoheiVector.petID || siamese
+        let skin = VectorCatSkin(petID: pet?.id)
+        let held = pet?.id == XiaoheiVector.petID || skin != nil
         let inset: CGFloat = held ? 25 : 8
         let width = min(walkerCanvas.width - (held ? 22 : 8),max(held ? 76 : 0,(lines.map { $0.size().width }.max() ?? 0) + inset*2))
         let height = lines.reduce(8) { $0 + $1.size().height }
         let stickX = held ? walkerFeet.x : (pose.facing < 0 ? walkerCanvas.width - signStickX : signStickX)
         let centerX = min(max(stickX, width / 2 + 4), walkerCanvas.width - width / 2 - 4)
         let top = held ? min(138,walkerFeet.y-height+1) : max(2, signBoardBottom - height)
-        let signY = siamese ? min(walkerFeet.y - height, 141 - height * 0.47) : top
+        let signY = skin != nil ? min(walkerFeet.y - height, 141 - height * 0.47) : top
         let board = CGRect(x:centerX-width/2,y:signY,width:width,height:height)
         ctx.saveGState()
         // 以木棍顶端为轴轻轻晃
@@ -2552,14 +2659,21 @@ extension CatRenderer {
         ctx.addPath(path)
         ctx.fillPath()
         ctx.setShadow(offset: .zero, blur: 0, color: nil)
-        let grip = siamese ? rgb(0x573038).cgColor : XiaoheiArtwork.coat
+        let grip = skin != nil ? rgb(skin == .calico ? 0xEDD4C3 : 0x573038).cgColor : XiaoheiArtwork.coat
         ctx.setStrokeColor(held ? grip : rgb(0x8B5A2B).cgColor)
         ctx.setLineWidth(1.6)
         ctx.addPath(path)
         ctx.strokePath()
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
-        if held {
+        if skin == .tiger {
+            // Curl the paws around the top rail within the text insets. Both
+            // follow the board's rotation, including the mirrored pose.
+            for side: CGFloat in [-1, 1] {
+                let offset = min(25, board.width / 2 - 11)
+                drawCubGrip(in: ctx, x: board.midX + side * offset, y: board.minY - 1.5, side: side)
+            }
+        } else if held {
             ctx.setFillColor(grip)
             for x in [board.minX,board.maxX] {
                 ctx.fillEllipse(in:CGRect(x:x-8,y:board.minY+1,width:16,height:18))

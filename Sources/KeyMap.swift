@@ -395,8 +395,8 @@ enum KeyboardLayout {
             // Row 4: 15.0u total (Spacebar row -> lands on TOP row closest to the cat!)
             [
                 (.leftControl, 1.25, false), (.leftOption, 1.25, false), (.leftCommand, 1.25, false),
-                (.space, 6.25, false),
-                (.rightCommand, 1.0, false), (.rightOption, 1.0, false),
+                (.space, 5.25, false),
+                (.rightCommand, 1.0, false), (.rightOption, 1.0, false), (.fn, 1.0, false),
                 (.arrowLeft, 1.0, false), (.arrowDown, 1.0, false), (.arrowRight, 1.0, false)
             ]
         ]

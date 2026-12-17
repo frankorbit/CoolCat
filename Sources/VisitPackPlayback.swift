@@ -59,7 +59,7 @@ extension VisitPackStore {
     private static let resources = Bundle.main.resourceURL?.appendingPathComponent("VisitPacks")
     static let shared = VisitPackStore(
         remote: CloudVisitClient.website.appendingPathComponent("static/pet-packs/v1"),
-        bundled: resources, directory: cacheURL)
+        bundled: resources, directory: cacheURL, provider: NativePackArt.frame)
     /// The preview never contacts a public site or joins a remote session.
-    static let localPreview = VisitPackStore(remote: nil, bundled: resources, directory: cacheURL)
+    static let localPreview = VisitPackStore(remote: nil, bundled: resources, directory: cacheURL, provider: NativePackArt.frame)
 }

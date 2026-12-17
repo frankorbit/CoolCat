@@ -158,7 +158,7 @@ final class ArenaView: NSView {
 
     private var skillTitle: String? {
         guard let skill else { return nil }
-        return skill.cue.clip?.title ?? skill.move.rawValue
+        return skill.cue.title
     }
 
     private var closeStage: Bool {
@@ -187,7 +187,8 @@ final class ArenaView: NSView {
         var mat = layout
         mat.unit *= actionScale
         return SiameseArenaArt(g:g, m:skill, layout:mat, facing:facing, tabbyEyes:tabbyEyes,
-                                dress:SiameseDress(card, time:time))
+                                dress:SiameseDress(card, time:time),
+                                skin: VectorCatSkin(petID: ArenaLibrary.pet(card)) ?? .siamese)
     }
 
     private func fighter(_ side: ArenaScript.Side, in match: ArenaMatch, time: Double) -> ArenaScript.Fighter {
@@ -226,6 +227,10 @@ final class ArenaView: NSView {
             fighters = (CatRenderer.fighterColors(for: match.leftCat ?? match.localCard), CatRenderer.fighterColors(for: match.opponent))
             myCat.visitor = match.leftCat ?? match.localCard
             theirCat.visitor = match.opponent
+            for view in [myCat, theirCat] {
+                let id = ArenaLibrary.pet(view.visitor) ?? ""
+                view.arenaPainter = xhPet(id) != 0 ? RisePaint.drawXiaohei : nil
+            }
         }
         self.match = match
         rawTime = time
@@ -334,7 +339,14 @@ final class ArenaView: NSView {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         guard let match else { return }
         if let opening {
-            _ = ArenaRise.shared?.draw(match, time: opening, width: bounds.width, in: ctx)
+            let first = skills?.cues.first
+            let dodge = first?.move == .dodge && match.script.report == nil ? first : nil
+            _ = ArenaRise.shared?.draw(match, time: opening, width: bounds.width,
+                                       dodge: dodge, in: ctx)
+            if let first, first.move == .dodge, match.script.report == nil {
+                ArenaRise.drawTitle(first.title, age: opening - 10.13, remaining: 10.94 - opening,
+                                    left: first.side == match.mySide, unit: unit, in: ctx)
+            }
             if let left = match.script.prepRemaining(at: rawTime) {
                 ctx.saveGState()
                 ctx.translateBy(x: 0, y: -62*unit)
@@ -369,7 +381,17 @@ final class ArenaView: NSView {
     }
 
     private func drawSkill(_ art: SiameseArenaArt, back: Bool) {
-        if art.m.cue.clip != nil, let match, let pack = match.playback?.pack(for: art.m.cue.side, match: match) {
+        if art.m.cue.xiaohei {
+            let g = art.g
+            g.saveGState()
+            g.translateBy(x: layout.center.x, y: layout.center.y)
+            g.scaleBy(x: art.facing * unit, y: unit)
+            let ink = RisePaint(g)
+            withExtendedLifetime(ink) {
+                xhDraw(ink.brush, art.m.move.xiaoheiID, art.m.u, art.m.age, Int32(art.m.cue.parts), back ? 0 : 1)
+            }
+            g.restoreGState()
+        } else if art.m.cue.clip != nil, let match, let pack = match.playback?.pack(for: art.m.cue.side, match: match) {
             if !back { art.defender() }
             art.m.drawLayer(pack, back: back, art: art)
         } else if back {
@@ -403,10 +425,6 @@ final class ArenaView: NSView {
         var frontLayout = layout
         if skills?.cues.isEmpty == false { frontLayout.fenceUnits = 20 }
         if live == nil && !closeStage { ArenaArt.drawFront(frontLayout, in: ctx) }
-        if let art, live == nil {
-            let pack = match.playback?.pack(for: art.m.cue.side, match: match)
-            art.caption(icon: art.m.cue.clip.flatMap { pack?.icons[$0.id] })
-        }
         let mine = match.mySide, them = match.mySide.other
         if live == nil && phase >= .intro && phase < .lift {
             let plateAlpha = CGFloat(min(1, (time - ArenaScript.entranceEnd) / 0.3))
@@ -462,6 +480,11 @@ final class ArenaView: NSView {
                           plate(them, name: match.opponent.displayName, power: match.theirPower.before, red: them == .challenger))
             live.live(match, time: time, width: bounds.width, skill: skillTitle, plates: plates, in: ctx)
         }
+        if let cue = skill?.cue, phase == .rounds || phase == .faceOff {
+            ArenaRise.drawTitle(cue.title, age: time - cue.start, remaining: min(cue.end, script.fightEnd) - time,
+                                left: cue.side == mine, unit: unit,
+                                tigerFinale: art?.skin == .tiger && cue.move == .finale, in: ctx)
+        }
         ctx.restoreGState()
     }
 
@@ -475,7 +498,7 @@ final class ArenaView: NSView {
     /// 回合里：回合牌、看得见的每一拳、连击数；烟尘回合整团滚来滚去
     private func drawRounds(_ match: ArenaMatch, layout: ArenaArt.Layout, in ctx: CGContext) {
         let script = match.script
-        if ArenaRise.shared == nil, let round = script.round(at: time) {
+        if skill == nil, ArenaRise.shared == nil, let round = script.round(at: time) {
             let titles = ["第 1 回合", "第 2 回合", "决胜回合"]
             ArenaArt.drawRoundBanner(script.report == nil ? titles[min(round.index, titles.count - 1)] : (round.index == 5 ? "加赛" : "第 \(round.index + 1) 回合"), age: round.age, layout: layout,
                                      in: ctx)
@@ -496,11 +519,18 @@ final class ArenaView: NSView {
         for impact in script.impacts(at: time) {
             if script.report == nil && skills?.cues.contains(where: { $0.hit == impact.strike.time }) == true { continue }
             let target = head(of: impact.strike.attacker.other, in: match)
+            // A new counter can begin while the previous impact is fading.
+            // Resolve the label by original contact, never by the current frame.
+            var label = impact.strike.label
+            if let event = script.report?.events.first(where: { Double($0.contactMs)/1000 == impact.strike.time }),
+               skills?.cues.contains(where: { $0.hit == impact.strike.time }) == true {
+                if !event.miss && !event.parry { label = (event.crit ? "暴击 " : "") + "−\(event.damage)" }
+            }
             FightFlourish.drawImpact(at: CGPoint(x: target.x, y: target.y + 14 * unit), age: CGFloat(impact.age),
-                                     size: 56 * unit, heavy: impact.strike.heavy, label: impact.strike.label, in: ctx)
+                                     size: 56 * unit, heavy: impact.strike.heavy, label: label, in: ctx)
         }
         let count = script.strikeCount(at: time)
-        if ArenaRise.shared == nil, count >= 3, let last = script.strikes.last(where: { $0.time <= time }) {
+        if skill == nil, ArenaRise.shared == nil, count >= 3, let last = script.strikes.last(where: { $0.time <= time }) {
             FightFlourish.drawCombo(count, age: CGFloat(time - last.time),
                                     at: CGPoint(x: layout.center.x, y: 92 * unit), size: 24 * unit, in: ctx)
         }

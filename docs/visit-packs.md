@@ -16,7 +16,13 @@ python3 tests/visit-pack/check.py "$PWD/dist/player-frames"
 tests/siamese-pet/run.sh "$PWD/dist/visitor-integration"
 ```
 
-导出器用 SiamesePet 的原始绘制代码产生带透明通道的 380 × 380 帧。动作命名和播放相位见 Sources/VisitPackPlayback.swift。步态参数对应每步的画布位移。工具默认按朝右导出，左侧动作由接收端镜像。姓名、互动、举牌文字和信件单独绘制。新角色可按 tools/visit-pack/main.swift 的约定提供各动作的 PNG 序列，交给 encode.py 打包，沿用现有动作集合。新动作类型、桌面渲染逻辑和协议变更需要另行适配客户端。
+第三个参数选择皮肤，省略时沿用新版暹罗。新版三花首发用下面的命令。更新时先把线上现有的 index.json 放到目标目录，再递增三花的版本号。保留其他角色和旧文件，先上传并校验 .ccpack，最后发布合并后的索引。
+
+```sh
+scripts/export-siamese-pack.sh "$PWD/dist/static/pet-packs/v1" 1 calico-v2
+```
+
+导出器用 VectorCatRig 的绘制代码产生带透明通道的 380 × 380 帧。动作命名和播放相位见 Sources/VisitPackPlayback.swift。步态参数对应每步的画布位移。工具默认按朝右导出，左侧动作由接收端镜像。姓名、互动、举牌文字和信件单独绘制。新角色可按 tools/visit-pack/main.swift 的约定提供各动作的 PNG 序列，交给 encode.py 打包，沿用现有动作集合。新动作类型、桌面渲染逻辑和协议变更需要另行适配客户端。
 
 独立接收端测试只编译 VisitPack.swift、VisitPackStore.swift 和测试入口，在 127.0.0.1 运行临时 PHP 服务。它使用 Resources/VisitPacks 自带的 v1 测试样本，测试并发、缓存、升级、损坏和降级，测试中生成的后续版本只改变版本号。集成测试使用实际访客窗口、名片协议和本机绘制路径。两项测试均不需要正式站账号。
 

@@ -1,10 +1,12 @@
 import CoreGraphics
 import Foundation
 
-/// A separate built-in PetSpec. The original .siamese coat and other colorpoints
-/// continue to use the classic renderer, including on an older visitor client.
-struct SiamesePet {
-    static let id = "siamese-v2"
+/// Shared motion rig for the second-generation vector cats. The original
+/// name and default skin remain valid for existing tools and preview scripts.
+typealias SiamesePet = VectorCatRig
+
+struct VectorCatRig {
+    static let id = VectorCatSkin.siamese.rawValue
     static let desk = CGRect(x: 42, y: 23, width: 276, height: 276)
     var reach = ReachState()
     private var typing = SiameseTyping()
@@ -15,8 +17,34 @@ struct SiamesePet {
     private var nuzzling = false
     private var lastBusy: CGFloat = 0
 
+    // The cub rises almost a full head height. Keep the interrupted gesture's
+    // original clock and wind down its joints over the incoming strike.
+    private struct CubRelease {
+        let action: IdleAction?
+        let phase: CGFloat
+        let start: CGFloat
+        let nuzzlePhase: CGFloat?
+
+        // Only defer a strike while the near paw is away from the keys.
+        var returnTime: CGFloat {
+            if let nuzzlePhase, SiameseNuzzle().pose(at: nuzzlePhase).lift > 0 { return 0.27 }
+            switch action {
+            case .lickPaw: return SiameseLickPaw().pose(at: phase).lift > 0 ? 0.28 : 0
+            case .patMouse:
+                let paw = SiameseIdleMotion(.patMouse).pose(at: phase)
+                return paw.reach > 0 || paw.lift > 0 ? 0.35 : 0
+            default: return 0
+            }
+        }
+    }
+    private var cubRelease: CubRelease?
+
     mutating func press(_ key: PhysicalKey, at time: CGFloat) {
         lastBusy = time
+        if idle != nil || nuzzleStart != nil {
+            cubRelease = CubRelease(action: idle, phase: actionTime, start: time,
+                                    nuzzlePhase: nuzzleStart.map { time - $0 })
+        }
         typing.press(key, at: time)
         idle = nil
         nuzzleStart = nil
@@ -32,6 +60,9 @@ struct SiamesePet {
         nuzzling = nuzzle
         if let start = nuzzleStart, time - start >= 6.28 { nuzzleStart = nil }
         self.idle = nuzzleStart == nil && point == nil ? idle : nil
+        if let release = cubRelease, time - release.start > 0.72 || self.idle != nil || nuzzleStart != nil || point != nil {
+            cubRelease = nil
+        }
         if idle != nil || point != nil || nuzzleStart != nil || busy { lastBusy = time }
         if let idle { actionTime = age / idle.duration * 7.6 }
     }
@@ -50,7 +81,13 @@ struct SiamesePet {
         return r
     }
 
-    static func head(in physics: CatPhysics) -> CGPoint {
+    static func head(in physics: CatPhysics, skin: VectorCatSkin?, context: CGContext?) -> CGPoint {
+        // The cub can move nearly a full head height while rising. Evaluate
+        // the rendering transform without painting or mutating the rig.
+        if skin == .tiger, let context,
+           let center = physics.siamese.draw(in: context, physics: physics, skin: .tiger, measureHead: true) {
+            return center
+        }
         var look = SiameseLookAround.Pose()
         let reaction = physics.siamese.expression(physics, dress: SiameseDress(physics), look: &look)
         return CGPoint(x: 152 + 6 * physics.siamese.petting.current.lean + reaction.shift * pointsPerUnit,
@@ -60,20 +97,55 @@ struct SiamesePet {
     static func hitTest(_ point: CGPoint, physics: CatPhysics) -> CatHitZone {
         let center = head(in: physics)
         if hypot((point.x - center.x) / 64, (point.y - center.y) / 56) <= 1 { return .head }
+        if CatSettings.shared.customPetID == VectorCatSkin.tiger.rawValue,
+           hypot((point.x - 223) / 69, (point.y - 173) / 75) <= 1 { return .body }
         if hypot((point.x - 177) / 65, (point.y - 194) / 63) <= 1 ||
             CGRect(x: 35, y: 238, width: 256, height: 48).contains(point) { return .body }
         return .none
     }
 
-    func draw(in ctx: CGContext, physics: CatPhysics) {
-        let t = actionTime
+    // Hit tests have no canvas. A one-pixel context supplies the same
+    // affine transform stack as the desktop pass, with no paint operations.
+    static func head(in physics: CatPhysics) -> CGPoint {
+        let tiger = CatSettings.shared.customPetID == VectorCatSkin.tiger.rawValue
+        let probe = tiger ? CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0) : nil
+        return head(in: physics, skin: tiger ? .tiger : nil, context: probe)
+    }
+
+    @discardableResult
+    func draw(in ctx: CGContext, physics: CatPhysics, skin: VectorCatSkin = .siamese,
+              paintWristWrap: Bool = true, measureHead: Bool = false) -> CGPoint? {
         let now = physics.time
+        let release = skin == .tiger ? cubRelease : nil
+        let age = release.map { max(0, now - $0.start) } ?? 0
+        let handoff = release?.action == .patMouse || release?.action == .lickPaw
+        let elapsed = age * (handoff ? 1.6 : 1.08)
+        let t = release.map { $0.phase + elapsed } ?? actionTime
+        let gesture = release?.action ?? self.idle
+        var glance = SiameseLookAround()
+        var yawn = SiameseYawn()
+        var stretching = SiameseStretch()
+        var kneading = SiameseKnead()
+        var licking = SiameseLickPaw()
+        var rubbing = SiameseNuzzle()
+        if let release {
+            glance.interrupt(at: release.phase)
+            yawn.interrupt(at: release.phase)
+            stretching.interrupt(at: release.phase)
+            kneading.interrupt(at: release.phase)
+            licking.interrupt(at: release.phase)
+            if let phase = release.nuzzlePhase { rubbing.interrupt(at: phase) }
+        }
         let dress = SiameseDress(physics)
-        var look = self.idle == .lookAround ? SiameseLookAround().pose(at: t) : .init()
+        var look = gesture == .lookAround ? glance.pose(at: t) : .init()
         var reaction = expression(physics, dress: dress, look: &look)
         dress.desk(&reaction)
+        // A non-nil cuff callback also selects the protected forearm geometry.
+        // The diagnostic pass can suppress the pigment without moving the arm.
+        if !paintWristWrap, reaction.wristGear != nil { reaction.wristGear = { _,_,_ in } }
         let occupied = reaction.catchFish != nil || reaction.drink || reaction.left > 0.01 || reaction.right > 0.01
-        let idle = occupied ? nil : self.idle
+        let idle = occupied ? nil : gesture
         let motion: SiameseIdleMotion.Action?
         switch idle {
         case .lookAtTail: motion = .lookAtTail
@@ -103,44 +175,60 @@ struct SiamesePet {
             }
         }
         var typingPose = typing.pose(at: now)
-        var stretch = idle == .stretch ? SiameseStretch().pose(at: t) : .init()
-        var knead = idle == .knead ? SiameseKnead().pose(at: t) : .init()
-        if occupied && self.idle != nil { look = .init() }
+        // A paw already touching the muzzle or mouse must reach the desk
+        // before it can strike. Keep key glow, eyes and the free paw live.
+        if let release, handoff || release.nuzzlePhase != nil {
+            let delay = release.returnTime
+            if delay > 0 {
+                typingPose.left = typing.returningPaw(at: now, available: release.start + delay)
+            }
+        }
+        var stretch = idle == .stretch ? stretching.pose(at: t) : .init()
+        var knead = idle == .knead ? kneading.pose(at: t) : .init()
+        if occupied && gesture != nil { look = .init() }
         dress.protect(typing: &typingPose, stretch: &stretch, knead: &knead)
         // A live mouse gesture uses the same articulated leg as the idle mouse pat.
         // Keep the hand occupied for idle arbitration, but draw it only once.
-        var pose = motion.map { SiameseIdleMotion($0).pose(at: t) } ?? .init()
+        var pose = motion.map { kind in
+            var movement = SiameseIdleMotion(kind)
+            if let release { movement.interrupt(at: release.phase) }
+            return movement.pose(at: t)
+        } ?? SiameseIdleMotion.Pose()
         if reaction.mouseContact != nil {
             pose.reach = reaction.left
             pose.press = reaction.press * pose.reach
             reaction.left = 0
         }
-        SiameseIdle.draw(in: ctx, bounds: Self.desk, time: now,
+        let rubTime = release?.nuzzlePhase.map { $0 + elapsed } ?? nuzzleStart.map { now - $0 }
+        return SiameseIdle.draw(in: ctx, bounds: Self.desk, time: now, skin: skin,
                          typing: typingPose, pet: pet,
-                         nuzzle: occupied ? .init() : nuzzleStart.map { SiameseNuzzle().pose(at: now - $0) } ?? .init(),
-                         yawn: idle == .yawn ? SiameseYawn().pose(at: t) : .init(),
+                         nuzzle: occupied ? .init() : rubTime.map { rubbing.pose(at: $0) } ?? .init(),
+                         yawn: idle == .yawn ? yawn.pose(at: t) : .init(),
                          stretch: stretch,
                          lookAround: look,
                          knead: knead,
-                         lick: idle == .lickPaw ? SiameseLickPaw().pose(at: t) : .init(),
+                         lick: idle == .lickPaw ? licking.pose(at: t) : .init(),
                          motion: pose,
-                         reaction: reaction, keyboard: CatSettings.shared.keyboardTheme, showLegends: CatSettings.shared.showKeyLegends,
+                         measureHead: measureHead, reaction: reaction, keyboard: CatSettings.shared.keyboardTheme, showLegends: CatSettings.shared.showKeyLegends,
                          keyGlow: physics.keyGlow)
     }
 }
 
-extension SiamesePet {
+extension VectorCatRig {
     typealias Walker = CatRenderer.WalkerPose
     static let walkerScale: CGFloat = 0.78
     // The side rig is ~104 units tall vs ~216 pt at the keyboard. Enlarge the
-    // local panel, not the fixed 190-unit artwork shared by visiting cats.
+    // local and visitor panels equally. Keep the 190-unit artwork unchanged.
     static let desktopMagnification: CGFloat = 1.65
 
     /// Reuse the route's existing displacement and floor. Only the joints are
     /// animated here, never the preview's independent trajectory or scenery.
     @discardableResult
-    static func drawWalker(in ctx: CGContext, pose p: Walker) -> CGPoint? {
-        var reaction = response(p)
+    static func drawWalker(in ctx: CGContext, pose p: Walker, skin: VectorCatSkin = .siamese, holdingBoard: Bool = false) -> CGPoint? {
+        let tigerStride = skin == .tiger && p.trick == nil &&
+            (p.pose == .stand || p.pose == .walk || p.pose == .run)
+        var reaction = response(p, tigerStride: tigerStride)
+        reaction.skin = skin
         var lip: CGPoint?
         if p.feedAge != nil || p.trinket != nil {
             let detail = reaction.headDetail
@@ -151,8 +239,7 @@ extension SiamesePet {
             }
         }
         let feet = CatRenderer.walkerFeet
-        // Allow extra room for the airborne tail and outstretched toes.
-        let scale: CGFloat = p.trick != nil ? 0.73 : walkerScale
+        let scale = walkerScale
         let unit = scale / SiameseRun.units
         let direction: CGFloat = p.facing < 0 ? 1 : -1
         let cycles = p.phase / (2 * .pi)
@@ -171,7 +258,7 @@ extension SiamesePet {
             ctx.setLineCap(.round)
             ctx.setLineJoin(.round)
             let dress = SiameseDress(p)
-            var art = SiamesePeekArt(g: ctx, p: peek)
+            var art = SiamesePeekArt(g: ctx, p: peek, skin: skin)
             dress.preparePeek(&art)
             art.draw(
                 headDetail: { dress.peek($0, turn: peek.turn) },
@@ -182,16 +269,35 @@ extension SiamesePet {
         if p.pose == .climb {
             let wall = CatRenderer.climbAnchor(wallOnRight: p.facing > 0)
             ctx.translateBy(x: wall.x, y: wall.y)
-            ctx.scaleBy(x: direction * 0.32, y: 0.32)
-            ctx.translateBy(x: 90, y: -320)
             var frame = SiameseAction.climb.frame(at: 1.15 + cycles.truncatingRemainder(dividingBy: 1) * 1.72)
+            // Undo the preview stage fit once. Keep the wall contact as pivot.
+            let wallUnit = unit / frame.size
+            ctx.scaleBy(x: direction * wallUnit, y: wallUnit)
+            // The far pad is at -136 in the unscaled rig. Both pads
+            // straddle the wall, with room for the toes inside the panel.
+            ctx.translateBy(x: 130 * frame.size, y: -320)
             frame.height = 0
             protect(&frame, pose: p)
+            reaction.mirrored = direction < 0
             frame.drawLive(in: ctx, response: reaction)
             return nil
         }
         var mouth = CGPoint(x: feet.x - direction * 48, y: feet.y - 54)
-        if var frame = actionFrame(p) {
+        let transfer = p.trick.map { min($0.time, $0.kind.duration - $0.time) }
+        let landing = p.pose == .land ? (p.landProgress ?? 0.5) : 0
+        if (transfer ?? 1) < 0.05 || landing >= 0.95 {
+            // Start and finish on the same support polygon as the first step.
+            let rest = SiameseWalk.stride(phase: 0, limp: p.injuries.contains(.limp), amount: 0)
+            SiameseWalkArt.draw(in: ctx, feet: feet, scale: scale, facing: p.facing,
+                                time: p.time, pose: rest, response: reaction)
+        } else if var frame = actionFrame(p) {
+            if let transfer { frame.gather(at: transfer) }
+            if skin == .tiger && p.pose == .sign && holdingBoard {
+                // The foreground grip is painted with the board. Fold both
+                // wrists behind it so no second pair hangs below the sign.
+                frame.front = SiameseChain(0, 289, 44, 292, 68, 288)
+                frame.farFront = SiameseChain(-110, 285, -106, 293, -80, 289)
+            }
             protect(&frame, pose: p)
             ctx.saveGState()
             ctx.translateBy(x: feet.x, y: feet.y)
@@ -199,6 +305,7 @@ extension SiamesePet {
             let strike: CGFloat = p.pose == .kick ? -direction : direction
             ctx.scaleBy(x: strike * unit, y: unit)
             ctx.translateBy(x: 0, y: -470)
+            reaction.mirrored = strike < 0
             frame.drawLive(in: ctx, response: reaction)
             ctx.restoreGState()
             let head = frame.head.applying(frame.transform)
@@ -206,8 +313,15 @@ extension SiamesePet {
         } else if p.pose == .land && p.skidding {
             let braking = skid(p.landProgress ?? 0.5, limp: p.injuries.contains(.limp))
             SiameseRunArt.draw(in: ctx, feet: feet, scale: scale, facing: p.facing,
-                               time: p.time, pose: braking, response: reaction)
-        } else if transitioning(p) {
+                               time: p.time, pose: settle(braking, progress: landing, pose: p), response: reaction)
+        } else if tigerStride {
+            // One set of bones spans rest, acceleration, full gallop and reversal.
+            let step = transition(p, cycles: cycles, scale: scale, tiger: true)
+            SiameseRunArt.draw(in: ctx, feet: feet, scale: scale, facing: -1,
+                                time: p.time, pose: step, response: reaction)
+            mouth = CGPoint(x: feet.x + (step.head.x - 46 + 32.5 * reaction.frontal) * unit,
+                            y: feet.y + (step.head.y - 492) * unit)
+        } else if transitioning(p) && (p.runBlend ?? (p.pose == .run ? 1 : 0)) > 0.125 {
             let step = transition(p, cycles: cycles, scale: scale)
             let facing: CGFloat = (p.turnScale ?? p.facing) < 0 ? -1 : 1
             SiameseRunArt.draw(in: ctx, feet: feet, scale: scale, facing: facing,
@@ -231,8 +345,9 @@ extension SiamesePet {
                 }
                 let jump = SiameseJump(at: t, limp: p.injuries.contains(.limp))
                 SiameseRunArt.draw(in: ctx, feet: feet, scale: scale, facing: p.facing,
-                                    time: p.time, pose: jump.pose, jump: jump.detail, response: reaction)
-            case .run:
+                                    time: p.time, pose: settle(jump.pose, progress: landing, pose: p),
+                                    jump: jump.detail, response: reaction)
+            case .run where (p.runBlend ?? 1) > 0.125:
                 let phase = (cycles * RoamDirector.runStride / (scale * SiameseRun.strideLength)).truncatingRemainder(dividingBy: 1)
                 let t = SiameseRun.launch + (1 + phase) * SiameseRun.period
                 let step = SiameseRun(cycles: 4).pose(at: t, limp: p.injuries.contains(.limp))
@@ -241,10 +356,13 @@ extension SiamesePet {
             default:
                 let phase = (cycles * RoamDirector.walkStride / (scale * SiameseWalk.strideLength)).truncatingRemainder(dividingBy: 1)
                 let limp = p.injuries.contains(.limp)
-                let step = p.pose == .walk
+                let step = p.pose == .walk || p.pose == .run
                     ? SiameseWalk.stride(phase: phase, limp: limp, amount: p.moveBlend ?? 1)
                     : SiameseWalk(cycles: 0).pose(at: p.poseAge + 2, limp: limp)
-                SiameseWalkArt.draw(in: ctx, feet: feet, scale: scale, facing: p.facing, time: p.time, pose: step, response: reaction)
+                // A walk keeps its own skeleton throughout the turn. The target
+                // heading can flip several ticks before the shoulders cross.
+                let heading = p.turnScale ?? p.facing
+                SiameseWalkArt.draw(in: ctx, feet: feet, scale: scale, facing: heading, time: p.time, pose: step, response: reaction)
             }
         }
         if let lip { mouth = ctx.convertToUserSpace(lip) }
@@ -287,7 +405,15 @@ extension SiamesePet {
             case .arch: action = .arch
             case .butterfly: action = .butterfly
             }
-            return action.frame(at: trick.time / trick.kind.duration * action.duration)
+            var frame = action.frame(at: trick.time / trick.kind.duration * action.duration)
+            if action == .butterfly {
+                // Keep the reach and paw-to-butterfly distance. Shorten only
+                // the horizontal travel of the preview inside the live panel.
+                let dx = -frame.offset * 0.52
+                frame.offset += dx
+                frame.prop.x += dx
+            }
+            return frame
         }
         switch p.pose {
         case .stalk:
@@ -324,7 +450,7 @@ extension SiamesePet {
 
 // Bridge from the shared animation timelines to the 1254-unit portrait rig.
 // No second feeding counter, timer, beat detector or keyboard map.
-extension SiamesePet {
+extension VectorCatRig {
     static let pointsPerUnit = desk.width / 1254
     static func local(_ p: CGPoint) -> CGPoint {
         CGPoint(x: (p.x - desk.minX) / pointsPerUnit, y: (p.y - desk.minY) / pointsPerUnit)

@@ -54,18 +54,18 @@ struct SiameseWalk {
     static func stride(phase: CGFloat, limp: Bool, amount: CGFloat = 1) -> Pose {
         let t = 0.52 + (2 + phase) * period
         let pose = SiameseWalk(cycles: 4).pose(at: t, limp: limp)
-        guard limp && amount < 1 else { return pose }
+        guard amount < 1 else { return pose }
         let progress = min(1, max(0, amount))
         func blend(_ foot: Foot, sore: Bool = false) -> Foot {
             let rest = 1 - progress
             // Set down the wrapped paw before asking the other one to swing.
             let tuck = sore ? rest * max(0, 1 - 2 * progress) : 0
             return Foot(offset: foot.offset * progress + (sore ? 4 * rest : 0),
-                        lift: foot.lift * (sore ? progress : max(0, 2 * progress - 1)) + 11 * tuck,
+                        lift: foot.lift * (limp && !sore ? max(0, 2 * progress - 1) : progress) + 11 * tuck,
                         flex: foot.flex * progress + 0.56 * tuck)
         }
         return Pose(distance: pose.distance, weight: pose.weight * progress, phase: pose.phase,
-                    front: blend(pose.front, sore: true), rear: blend(pose.rear),
+                    front: blend(pose.front, sore: limp), rear: blend(pose.rear),
                     farFront: blend(pose.farFront), farRear: blend(pose.farRear),
                     glance: pose.glance, turn: pose.turn, blink: pose.blink, unload: pose.unload * progress, limp: limp)
     }

@@ -88,12 +88,26 @@ struct Pack {
             auto order=field(h,"order").asArray();
             if(!order || order->size()!=total) return {};
             std::map<std::string,size_t> index;
+            // Only bundled desktop packs can reference a previously verified raster.
+            const auto* reuse=field(h,"reuse").asArray();
+            if(h.find("reuse") && (!reuse || reuse->size()!=total || p->revision<2)) return {};
+            std::vector<const Frame*> previous;
+            previous.reserve(total);
             for(const auto& name:*order) {
                 auto s=name.asString();
                 if(!s || !p->clips.count(*s)) return {};
                 auto& frames=p->clips.at(*s);
                 auto i=index[*s]++;
-                if(i>=frames.size() || !take(frames[i])) return {};
+                if(i>=frames.size()) return {};
+                auto& frame=frames[i];
+                int ref=reuse ? (*reuse)[previous.size()].asInt().value_or(-1) : 0;
+                if(ref<0 || size_t(ref)>previous.size()) return {};
+                if(ref) {
+                    const auto& source=*previous[ref-1];
+                    if(source.length!=frame.length) return {};
+                    frame.offset=source.offset;
+                } else if(!take(frame)) return {};
+                previous.push_back(&frame);
             }
             if(auto marks=field(h,"marks").asObject()) for(const auto& entry:*marks) {
                 auto rows=entry.second.asArray();

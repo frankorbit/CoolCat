@@ -24,6 +24,19 @@ inline const std::vector<std::pair<std::string, std::string>>& builtInPetJSON() 
   "style": "solid"
 }
 )PETJSON"},
+        {"calico-v2", R"PETJSON({
+  "id": "calico-v2",
+  "name": "新版三花猫",
+  "style": "bicolor",
+  "tricolor": true,
+  "main": "#E98838",
+  "secondary": "#FFF9ED",
+  "accent": "#393344",
+  "innerEar": "#ED998C",
+  "eye": "#F4AF36",
+  "nose": "#DD7974"
+}
+)PETJSON"},
         {"calico", R"PETJSON({
   "accent": "#2E2A28",
   "eye": "#D9A43B",
@@ -143,6 +156,20 @@ inline const std::vector<std::pair<std::string, std::string>>& builtInPetJSON() 
   "innerEar": "#ED998C",
   "eye": "#61BEEB",
   "nose": "#422126"
+}
+)PETJSON"},
+        {"tiger-v2", R"PETJSON({
+  "id": "tiger-v2",
+  "name": "小老虎",
+  "style": "tabby",
+  "main": "#FFA45B",
+  "secondary": "#FFFAE9",
+  "accent": "#48242C",
+  "innerEar": "#F38D72",
+  "eye": "#51B8ED",
+  "nose": "#C26154",
+  "whiteLegs": true,
+  "shape": { "earSize": 0.78, "headWidth": 1.08, "tailWidth": 1.12 }
 }
 )PETJSON"},
         {"tuxedo", R"PETJSON({

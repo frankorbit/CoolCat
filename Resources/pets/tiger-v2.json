@@ -1,0 +1,13 @@
+{
+  "id": "tiger-v2",
+  "name": "小老虎",
+  "style": "tabby",
+  "main": "#FFA45B",
+  "secondary": "#FFFAE9",
+  "accent": "#48242C",
+  "innerEar": "#F38D72",
+  "eye": "#51B8ED",
+  "nose": "#C26154",
+  "whiteLegs": true,
+  "shape": { "earSize": 0.78, "headWidth": 1.08, "tailWidth": 1.12 }
+}

@@ -21,6 +21,9 @@ def patch(name,old,new):
 patch('SiameseIdle','        pose.drawDesk(keyboard, showLegends: showLegends, keyGlow: keyGlow)\n        pose.drawBackFoot()', '        Capture.split(context)\n        pose.drawBackFoot()')
 patch('SiameseIdle','        pose.drawBody()', '        if !Capture.pawOnly { pose.drawBody() }')
 patch('SiameseIdle','        let (touched, lip) = pose.drawHead(devicePoint)', '        let (touched, lip): (Bool,CGPoint?) = Capture.pawOnly ? (false,nil) : pose.drawHead(devicePoint)')
+patch('SiameseIdle','guard reaction.right <= 0.001 else','guard Capture.typingLeft != true, reaction.right <= 0.001 else')
+patch('SiameseIdle','if reaction.left <= 0.001 {','if Capture.typingLeft != false && reaction.left <= 0.001 {')
+patch('SiameseDress','        guard !injuries.isEmpty, age > 0', '        let injuries = self.injuries.union(Capture.reflex)\n        guard !injuries.isEmpty, age > 0')
 patch('SiameseDress','private struct SiameseGear','struct SiameseGear')
 patch('SiameseDress','        accessory != .none || !injuries.isEmpty || cap > 0.02 || crown > 0.02 || headphones > 0.01','        true')
 patch('SiameseDress','        if injuries.contains(.bodyWound) || injuries.contains(.limp) {','        do {')
@@ -29,8 +32,8 @@ for signature,key in [('let hurt = look.injuries\n        let brow','head'),('fu
     patch('SiameseDress',signature,new)
 PY
 sed -i '' 's/private(set) //g' "$work/CatPhysics.swift"
-swiftc -j 5 -swift-version 5 -suppress-warnings "$work"/*.swift -o "$work/frames" -L"$webp/lib" -lwebp \
+swiftc -I shared/Arcade -module-cache-path "$work/cache" -j 5 -swift-version 5 -suppress-warnings "$work"/*.swift -o "$work/frames" -L"$webp/lib" -lwebp \
     -framework AppKit -framework CoreGraphics -framework QuartzCore -framework IOKit \
     -framework CoreAudio -framework CoreMediaIO -framework Accelerate -framework ApplicationServices \
     -framework SwiftUI -framework QuickLookThumbnailing -framework Security
-COOLCAT_BUILTIN_PETS_DIR="$PWD/Resources/pets" "$work/frames" "$out"
+COOLCAT_DATA_DIR="$work/data" COOLCAT_BUILTIN_PETS_DIR="$PWD/Resources/pets" "$work/frames" "$out"

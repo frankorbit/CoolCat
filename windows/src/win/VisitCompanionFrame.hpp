@@ -231,6 +231,9 @@ std::vector<RoamEvent> VisitCompanionT<P>::stepVisitor(size_t index, float dt, c
                                                        const VisitHostCat& home, float time,
                                                        const VisitCoopContext& coop) {
     Visitor current = visitors[index];
+    const auto& card = current.profile;
+    current.roam.artMagnification = CatRenderer::desktopMagnification(card.petSpec ? card.petSpec->id : card.petID.value_or(""));
+    const float artUnit = host.scale * current.roam.artMagnification;
     const Pt before = current.roam.pos;
     const float unit = host.scale;
     const RoamSurface& floor = host.floor;
@@ -332,8 +335,8 @@ std::vector<RoamEvent> VisitCompanionT<P>::stepVisitor(size_t index, float dt, c
         current.bubbleRevealed = true;
     }
     const float anchorX =
-        look ? (current.leash ? current.leash->stake.x : current.roam.pos.x) + look->offset.x * unit : current.roam.pos.x;
-    const float edgeAlpha = edgeFadeAlpha(anchorX, host.floor.minX, host.floor.maxX, unit);
+        look ? (current.leash ? current.leash->stake.x : current.roam.pos.x) + look->offset.x * artUnit : current.roam.pos.x;
+    const float edgeAlpha = edgeFadeAlpha(anchorX, host.floor.minX, host.floor.maxX, artUnit);
     if (!current.bubbleRevealed && current.letter && !current.bubbleDismissed && !current.overlayClosed) {
         if (edgeAlpha >= 0.6f) {
             current.onScreenAge += static_cast<double>(dt);
@@ -386,7 +389,7 @@ std::vector<RoamEvent> VisitCompanionT<P>::stepVisitor(size_t index, float dt, c
     decor.musicNotes = coop.musicNotes;
     decor.headphones = coop.headphones;
     decor.injuries = current.injuries;
-    current.window->show(current.roam, current.profile, petScale_, time, decor);
+    current.window->show(current.roam, current.profile, petScale_ * current.roam.artMagnification, time, decor);
     updateVisitorBubble(current, dt, host, look, edgeAlpha, coop.screenBounds);
     updateVisitorOverlay(current, dt);
     visitors[index] = current;
@@ -404,7 +407,7 @@ void VisitCompanionT<P>::updateVisitorPetting(Visitor& current, float dt, bool e
     }
     // 移动量按「点」判断（和 Mac 一样的手感）：像素 ÷ 屏幕缩放
     const float pt = screenScale();
-    const float unit = petScale_ * CatRenderer::walkerArtScale;
+    const float unit = petScale_ * CatRenderer::walkerArtScale * current.roam.artMagnification;
     const float canvasHeadX = CatRenderer::walkerFeet.x + current.roam.facing * 16;
     float canvasHeadY = 108;
     switch (current.roam.pose()) {
@@ -449,7 +452,7 @@ void VisitCompanionT<P>::updateVisitorBubble(Visitor& current, float dt, const R
         bubble->setOpenProgress(0);
         return;
     }
-    const float unit = petScale_ * CatRenderer::walkerArtScale;
+    const float unit = petScale_ * CatRenderer::walkerArtScale * current.roam.artMagnification;
     if (!current.reply &&
         (current.bubbleAge < bubbleRevealTotal || (!bubble->isHovered() && replyingToVisitorID != current.id))) {
         current.bubbleAge += static_cast<double>(dt);

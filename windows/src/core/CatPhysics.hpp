@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 // 从 Sources/CatPhysics.swift 翻译：主题枚举、CatSettings 偏好、弹簧、粒子、气泡提示，以及 CatPhysics（小猫的物理和程序动画状态）。
 // macOS 专有的部分换成可注入的接口：
 // - InputEngine（Swift 的 InputEngine.shared：CGEventTap / IOHID）→ 下面的 InputEngine 抽象类，Windows 实现用 InputEngine::install 装上
@@ -364,6 +365,11 @@ public:
         showMailShortcut = on;
         Defaults::standard().setBool("CoolCat.ShowMailShortcut", on);
     }
+    bool arenaGloveEffects = true;
+    void setArenaGloveEffects(bool on) {
+        arenaGloveEffects = on;
+        Defaults::standard().setBool("CoolCat.ArenaGloveEffects", on);
+    }
     bool showArenaShortcut = true;
     void setShowArenaShortcut(bool on) {
         showArenaShortcut = on;
@@ -660,6 +666,7 @@ private:
         shortcutLift = static_cast<int>(std::clamp(d.number("CoolCat.ShortcutLift").value_or(0),-160.0,240.0));
         showToolsShortcut = d.boolean("CoolCat.ShowToolsShortcut").value_or(true);
         showMailShortcut = d.boolean("CoolCat.ShowMailShortcut").value_or(true);
+        arenaGloveEffects = d.boolean("CoolCat.ArenaGloveEffects").value_or(true);
         showArenaShortcut = d.boolean("CoolCat.ShowArenaShortcut").value_or(true);
         showVisitShortcut = d.boolean("CoolCat.ShowVisitShortcut").value_or(true);
         showKeyLegends = d.boolean("CoolCat.ShowKeyLegends").value_or(true);
@@ -1009,8 +1016,23 @@ public:
     std::optional<DanceMove> currentDanceMove;
     std::optional<IdleAction> currentIdleAction;
     float idleProgress() const { return currentIdleAction ? idle.age / duration(*currentIdleAction) : 0; }
-    double lastDeskTap = -10, nuzzleStart = -10;
-    PhysicalKey deskKey = PhysicalKey::j;
+    struct DeskTap {
+        PhysicalKey key;
+        double started = -10;
+        void press(PhysicalKey next, double t) {
+            if (t < started || t-started >= 0.095) { key=next; started=t; }
+        }
+    };
+    DeskTap leftTap{PhysicalKey::j}, rightTap{PhysicalKey::f};
+    std::optional<PhysicalKey> vectorFootKey;
+    bool vectorStroke = false;
+    mutable std::shared_ptr<void> vectorState;
+    mutable Pt vectorHead{152,123};
+    Pt vectorCursor() const { return petCursorCanvasPos; }
+    bool vectorNuzzle() const { return nuzzleHold > 0.8f; }
+    bool vectorSwatLeft() const { return play.swat && play.swat->side == PawSide::left; }
+    double nuzzleStart = -10;
+    double siameseLastBusy = 0;
     bool wasNuzzling = false;
     /// 预览/调试：允许在没有真实空闲时长的情况下做空闲动作
     bool debugAllowIdle = false;
@@ -1383,10 +1405,7 @@ public:
         const double now = timestamp ? *timestamp : mediaTime();
         const PhysicalKey vk = visualKey(key);
         keyGlow[vk] = 1.0f;
-        if (time-lastDeskTap >= 0.095 || prefersLeftPaw(key)!=prefersLeftPaw(deskKey)) {
-            lastDeskTap=time;
-            deskKey=key;
-        }
+        (prefersLeftPaw(key) ? leftTap : rightTap).press(key,time);
         nuzzleStart=-10;
 
         const Pt pt = KeyboardLayout::canvasPoint(vk);
@@ -2446,8 +2465,15 @@ public:
         const auto idleResult = idle.update(dt, idleAllowed, CatPhysics::seatAnchor.x + bodyShiftX.value,
                                             (debugNight ? *debugNight : isNightTime) && CatSettings::shared().lifeNight);
         currentIdleAction = idle.action;
+        vectorStroke = now-lastPetTime < 0.12;
         if (!wasNuzzling && nuzzle > 0.05f) nuzzleStart=time;
         wasNuzzling=nuzzle > 0.05f;
+        if (currentIdleAction || time-nuzzleStart < 6.28 || now-lastPetTime < 0.12 ||
+            !CatSettings::shared().idleAnimations || !activeKeys.empty() || now-curLastKeyTime < 1.0 ||
+            busyElsewhere || feedAge || feedRefuseAge || heldProp || leftPawOnMouse ||
+            danceAmount > 0.01f || sleepiness > 0.2f || hunt > 0.1f || micActive) {
+            siameseLastBusy = time;
+        }
         if (idle.action) frameOverlay = idleResult.overlay;
         if (idleResult.started == IdleAction::slowBlink) spawnHeart();
         overlay = frameOverlay;
@@ -2826,6 +2852,7 @@ public:
         }
 
         // Hind foot target (3rd simultaneous key!)
+        vectorFootKey = footKey;
         if (footKey) {
             hindFoot.setTarget(KeyboardLayout::canvasPoint(*footKey));
             hindFootActive.target = 1.0f;
@@ -3170,8 +3197,9 @@ inline CatHitZone catHitTest(Pt p, const CatPhysics& physics, bool showPermissio
     }
     // 小猫不在座位上：没有可摸、可拖的地方
     if (physics.catAway) return CatHitZone::none;
-    if (CatSettings::shared().customPetID=="siamese-v2") {
-        if (std::hypot((p.x-152)/64,(p.y-123)/56)<=1) return CatHitZone::head;
+    const auto& petID=CatSettings::shared().customPetID;
+    if (petID=="siamese-v2" || petID=="calico-v2" || petID=="tiger-v2") {
+        if (std::hypot((p.x-physics.vectorHead.x)/64,(p.y-physics.vectorHead.y)/56)<=1) return CatHitZone::head;
         if (std::hypot((p.x-177)/65,(p.y-194)/63)<=1 || Rect{35,238,256,48}.contains(p)) return CatHitZone::body;
         return CatHitZone::none;
     }

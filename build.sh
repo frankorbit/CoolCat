@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 APP_NAME="CoolCat"
-APP_BUNDLE="$ROOT/${APP_NAME}.app"
+APP_BUNDLE="${COOLCAT_OUTPUT_DIR:-$ROOT}/${APP_NAME}.app"
 CONTENTS="$APP_BUNDLE/Contents"
 MACOS_DIR="$CONTENTS/MacOS"
 RES_DIR="$CONTENTS/Resources"
@@ -12,6 +12,7 @@ echo "==> Building ${APP_NAME}.app..."
 mkdir -p "$MACOS_DIR" "$RES_DIR"
 
 cp "$ROOT/Resources/Rise.ccr" "$ROOT/Resources/Rise.wav" "$RES_DIR/"
+cp -R "$ROOT/Resources/ArenaTitles" "$RES_DIR/"
 cp "$ROOT/Resources/Info.plist" "$CONTENTS/Info.plist"
 
 mkdir -p "$RES_DIR/characters"
@@ -19,26 +20,8 @@ cp "$ROOT/Resources/characters/xiaohei-human-v2.png" "$ROOT/Resources/characters
 
 # Remove stale content-addressed blobs on incremental builds.
 rm -rf "$RES_DIR/VisitPacks"
-if [ -f "$ROOT/Resources/VisitPacks/index.json" ]; then
-    mkdir "$RES_DIR/VisitPacks"
-    cp "$ROOT/Resources/VisitPacks/index.json" "$ROOT/Resources/VisitPacks/"*.ccpack "$RES_DIR/VisitPacks/"
-fi
 rm -rf "$RES_DIR/ArenaPacks"
-if [ -f "$ROOT/Resources/ArenaPacks/index.json" ]; then
-    mkdir "$RES_DIR/ArenaPacks"
-    # Keep archived revisions out of the app bundle.
-    python3 - "$ROOT/Resources/ArenaPacks" "$RES_DIR/ArenaPacks" <<'PACKS'
-import hashlib, json, pathlib, shutil, sys
-source, target = map(pathlib.Path, sys.argv[1:])
-index = source / "index.json"
-for entry in json.loads(index.read_bytes()).values():
-    blob = source / (entry["sha256"] + ".ccpack")
-    if blob.stat().st_size != entry["bytes"] or hashlib.sha256(blob.read_bytes()).hexdigest() != entry["sha256"]:
-        raise ValueError("Invalid arena pack")
-    shutil.copyfile(blob, target / blob.name)
-shutil.copyfile(index, target / index.name)
-PACKS
-fi
+python3 "$ROOT/tools/bundle-mac-packs.py" "$ROOT/Resources" "$RES_DIR"
 
 if [ -d "$ROOT/Resources/pets" ]; then
     rm -rf "$RES_DIR/pets"
@@ -118,6 +101,9 @@ shutil.rmtree(iconset)
 PYEOF
 fi
 
+mkdir -p "$RES_DIR/Home"
+cp "$ROOT/Resources/Home/"*.png "$RES_DIR/Home/"
+
 mkdir -p "$RES_DIR/PaperKit"
 cp "$ROOT/Resources/PaperKit/"*.png "$RES_DIR/PaperKit/"
 
@@ -183,6 +169,7 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/PetSpec.swift"
     "$ROOT/Sources/AgentControl.swift"
     "$ROOT/Sources/CatRoam.swift"
+    "$ROOT/Sources/NativePackArt.swift"
     "$ROOT/Sources/VisitPack.swift"
     "$ROOT/Sources/VisitPackStore.swift"
     "$ROOT/Sources/VisitPackPlayback.swift"
@@ -233,6 +220,7 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/FightPreview.swift"
     "$ROOT/Sources/CatRenderer.swift"
     "$ROOT/Sources/CoatPatterns.swift"
+    "$ROOT/Sources/VectorCatSkin.swift"
     "$ROOT/Sources/SiameseLight.swift"
     "$ROOT/Sources/SiameseIdleMotion.swift"
     "$ROOT/Sources/SiameseLickPaw.swift"
@@ -260,6 +248,45 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/SiameseActionArt.swift"
     "$ROOT/Sources/OverlayWindow.swift"
     "$ROOT/Sources/ArcadeDock.swift"
+    "$ROOT/Sources/HomeRules.swift"
+    "$ROOT/Sources/HomeStore.swift"
+    "$ROOT/Sources/HomeSky.swift"
+    "$ROOT/Sources/HomeScene.swift"
+    "$ROOT/Sources/HomeWindow.swift"
+    "$ROOT/Sources/DesktopMotion.swift"
+    "$ROOT/Sources/DesktopHome.swift"
+    "$ROOT/Sources/CatRoutine.swift"
+    "$ROOT/Sources/DesktopBed.swift"
+    "$ROOT/Sources/DesktopDish.swift"
+    "$ROOT/Sources/DesktopDragView.swift"
+    "$ROOT/Sources/DesktopFountain.swift"
+    "$ROOT/Sources/DesktopGarden.swift"
+    "$ROOT/Sources/DesktopLitter.swift"
+    "$ROOT/Sources/DesktopMouse.swift"
+    "$ROOT/Sources/DesktopScratch.swift"
+    "$ROOT/Sources/DesktopStation.swift"
+    "$ROOT/Sources/DesktopTree.swift"
+    "$ROOT/Sources/DesktopTunnel.swift"
+    "$ROOT/Sources/DesktopWand.swift"
+    "$ROOT/Sources/DesktopYarn.swift"
+    "$ROOT/Sources/DishArt.swift"
+    "$ROOT/Sources/FountainArt.swift"
+    "$ROOT/Sources/FountainPlay.swift"
+    "$ROOT/Sources/FurnitureLayout.swift"
+    "$ROOT/Sources/GardenArt.swift"
+    "$ROOT/Sources/GardenPlay.swift"
+    "$ROOT/Sources/LitterArt.swift"
+    "$ROOT/Sources/LitterPlay.swift"
+    "$ROOT/Sources/PlacementBar.swift"
+    "$ROOT/Sources/ScratchArt.swift"
+    "$ROOT/Sources/ScratchPlay.swift"
+    "$ROOT/Sources/TreeArt.swift"
+    "$ROOT/Sources/TreePlay.swift"
+    "$ROOT/Sources/TunnelArt.swift"
+    "$ROOT/Sources/TunnelPlay.swift"
+    "$ROOT/Sources/WandArt.swift"
+    "$ROOT/Sources/WandPlay.swift"
+    "$ROOT/Sources/YarnPlay.swift"
     "$ROOT/Sources/AppDelegate.swift"
     "$ROOT/Sources/main.swift"
 )
@@ -284,6 +311,11 @@ COMMON_FLAGS=(
 TMP_BIN_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_BIN_DIR"' EXIT
 
+if [[ "${COOLCAT_DESKTOP_PREVIEW:-0}" == 1 ]]; then
+    /usr/libexec/PlistBuddy -c "Add :CoolCatDesktopPreview bool true" "$CONTENTS/Info.plist"
+    echo "==> Compiling native desktop preview..."
+    swiftc "${COMMON_FLAGS[@]}" -j 6 "${SWIFT_SOURCES[@]}" -o "$MACOS_DIR/$APP_NAME"
+else
 echo "==> Compiling arm64 slice (macOS 11.0+)..."
 swiftc "${COMMON_FLAGS[@]}" -target arm64-apple-macos11.0 "${SWIFT_SOURCES[@]}" -o "$TMP_BIN_DIR/${APP_NAME}_arm64"
 
@@ -292,6 +324,7 @@ swiftc "${COMMON_FLAGS[@]}" -target x86_64-apple-macos11.0 "${SWIFT_SOURCES[@]}"
 
 echo "==> Creating Universal binary (arm64 + x86_64)..."
 lipo -create "$TMP_BIN_DIR/${APP_NAME}_arm64" "$TMP_BIN_DIR/${APP_NAME}_x86_64" -output "$MACOS_DIR/$APP_NAME"
+fi
 lipo -info "$MACOS_DIR/$APP_NAME"
 
 # Keep a consistent signing identity across builds so macOS can match privacy grants.

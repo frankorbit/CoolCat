@@ -13,10 +13,63 @@ static void box(void* ctx,int x,int y,int w,int h,uint32_t) {
         fflush(stdout);assert(false);
     }
 }
+static void gloveTests() {
+    CCGloveCue a{}, b{}, observer{};
+    int open=0;
+    ccGloveObserve(&a,1,"match","invite",0,30,10);
+    ccGloveObserve(&b,2,"match","invite",1,29,11);
+    ccGloveObserve(&observer,3,"match","sealed",-1,10,13);
+    assert(a.kind==CCGloveSend && b.kind==CCGloveReceive && !observer.active);
+    ccGloveObserve(&b,2,"match","invite",1,28,11.5);
+    assert(ccGloveStep(&b,11.6,2,"match",1,&open)>0 && !open);
+    assert(ccGloveStep(&b,11.65,2,"match",1,&open)<0 && open);
+    assert(ccGloveStep(&b,11.8,2,"match",1,&open)<0 && !open);
+    assert(ccInviteHit(252,110)==1 && ccInviteHit(388,111)==0);
+    assert(ccInviteHit(308,65)<0 && ccInviteHit(322,113)<0);
+    assert(ccInviteHit(CCInviteRedX,CCInviteRedY)<0);
+    // Command response, repeated polls and eventual settlement give one bump.
+    for (auto* cue:{&a,&b}) {
+        ccGloveObserve(cue,cue->owner,"match","sealed",0,10,13);
+        assert(ccGloveStep(cue,13.04,cue->owner,"match",1,&open)<0 && !open);
+        assert(ccGloveStep(cue,13.09,cue->owner,"",1,&open)>0 && !open);
+        ccGloveObserve(cue,cue->owner,"match","sealed",0,9,14);
+        ccGloveObserve(cue,cue->owner,"match","done",0,1.5,23);
+        assert(cue->kind==CCGloveBump && cue->start==13.08);
+        assert(ccGloveStep(cue,23,cue->owner,"",1,&open)<0);
+    }
+    // No spectators: the snapshot skips sealed. Never cover the start of play.
+    ccGloveObserve(&a,1,"next","done",0,.48,30);
+    assert(a.kind==CCGloveBump && fabs(a.start+a.duration-30.48)<1e-6);
+    assert(ccGloveStep(&a,30.5,1,"",1,&open)<0);
+    ccGloveObserve(&a,1,"old","done",0,-1,31);
+    assert(!a.active);
+    for (int reason=0;reason<3;reason++) {
+        CCGloveCue c{};
+        ccGloveObserve(&c,2,"cancel","invite",1,10,4);
+        assert(ccGloveStep(&c,4.6,reason==0?3:2,reason==1?"":"cancel",reason!=2,&open)<0 && !open);
+        ccGloveObserve(&c,2,"cancel","invite",1,9,5);
+        assert(!c.active);
+    }
+    for (double x:{80.,1000.}) {
+        auto send=ccGloveFrame(CCGloveSend,1,1280,720,x,600);
+        auto receive=ccGloveFrame(CCGloveReceive,0,1280,720,x,600);
+        assert(send.left+send.x>1280 && receive.left+receive.x<0);
+        auto parked=ccGloveFrame(CCGloveReceive,1,1280,720,x,600);
+        assert(fabs(parked.left+parked.x-(640-CCInviteWidth/2+CCInviteRedX))<.01);
+        assert(fabs(parked.top+parked.y-360)<.01);
+    }
+    puts("PASS: glove flights, invitation, cancellation and one bump per bout");
+}
+
 int main(int argc,char**) {
+    gloveTests();
     auto& prefs=Defaults::standard();
     if(argc>1) {prefs.setNumber("CoolCat.ShortcutSize",180);prefs.setNumber("CoolCat.ShortcutLift",-50);prefs.setBool("CoolCat.ShowToolsShortcut",false);}
+    if(argc>1) prefs.setBool("CoolCat.ArenaGloveEffects",false);
     auto& s=CatSettings::shared();
+    assert(s.arenaGloveEffects==(argc==1));
+    s.setArenaGloveEffects(false);
+    assert(prefs.boolean("CoolCat.ArenaGloveEffects")==false);
     assert(s.showToolsShortcut==(argc==1) && s.shortcutTheme==0 && s.shortcutSize==(argc>1?150:100) && s.shortcutLift==(argc>1?-50:0));
     s.setShortcutTheme(2); s.setShortcutSide(2); s.setShortcutGap(16); s.setShortcutLift(-10); s.setShowToolsShortcut(true);
     assert(prefs.number("CoolCat.ShortcutTheme")==2 && prefs.number("CoolCat.ShortcutGap")==16 && prefs.number("CoolCat.ShortcutLift")==-10 && prefs.number("CoolCat.ShortcutSide")==2 && prefs.boolean("CoolCat.ShowToolsShortcut")==true);

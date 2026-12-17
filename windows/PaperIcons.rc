@@ -110,3 +110,5 @@ PAPER110001 RCDATA "../Resources/PaperKit/closed.png"
 PAPER110002 RCDATA "../Resources/PaperKit/open.png"
 PAPER110003 RCDATA "../Resources/PaperKit/flap.png"
 PAPER110004 RCDATA "../Resources/PaperKit/insert.png"
+
+PAPER110005 RCDATA "../Resources/PaperKit/arena-gloves.png"

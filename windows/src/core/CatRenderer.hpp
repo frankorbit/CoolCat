@@ -34,7 +34,7 @@
 #include "Trinkets.hpp"
 #include "VisitFight.hpp"
 #include "VisitInteraction.hpp"
-#include "SiamesePlayback.hpp"
+#include "VectorCat.hpp"
 
 namespace coolcat {
 
@@ -373,9 +373,9 @@ public:
         }
 
         // 1. 迷你白鼠标（键盘左边）
-        const bool isNew = pet && pet->id=="siamese-v2" && animation::library.get(3);
-        const bool packed = isNew && (!physics.catAway || animation::desk(ctx,physics,settings));
-        if (!packed) {
+        const bool isNew = pet && animation::vectorPet(pet->id);
+        const bool live = isNew && (!physics.catAway || animation::desk(ctx,physics,settings));
+        if (!live) {
         drawMouse(ctx, physics, settings.keyboardTheme);
 
         // 2. 斜放的迷你 65% 机械键盘 + 按键发光
@@ -406,7 +406,8 @@ public:
 
         // 3. 尾巴（在身体后面）
         Pt headCenter{152,123};
-        if (packed && animation::desk(ctx,physics,settings)) {
+        if (live && animation::desk(ctx,physics,settings)) {
+            headCenter=physics.vectorHead;
             drawGift(ctx,physics);
         } else {
         drawTail(ctx, seatX, seatY, physics, coat);

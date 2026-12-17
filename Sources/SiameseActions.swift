@@ -147,6 +147,42 @@ struct SiameseActionFrame {
         tip = tip.mix(end, amount)
     }
 
+    // Transform the walk contacts from the 6.6-unit study into the
+    // 3.3-unit action rig. Toe anchors sit 15 units above the sole.
+    static var walkSupport: Self {
+        var f = Self(action: .flip, time: 0)
+        func chain(_ joint: CGPoint, _ contact: CGPoint) -> SiameseChain {
+            let x = (contact.x - 752) / 2, y = 455 + (contact.y - 905) / 2
+            return SiameseChain(joint.x, joint.y, x + 19, y - 13, x, y)
+        }
+        f.head = CGPoint(x: -177.5, y: 204.5)
+        f.shoulder = CGPoint(x: -104, y: 260)
+        f.hip = CGPoint(x: 89, y: 260)
+        f.front = chain(CGPoint(x: -90, y: 342), SiameseWalk.Contact.front)
+        f.farFront = chain(CGPoint(x: -122, y: 340), SiameseWalk.Contact.farFront)
+        f.rear = chain(CGPoint(x: 71, y: 323), SiameseWalk.Contact.rear)
+        f.farRear = chain(CGPoint(x: 97, y: 320), SiameseWalk.Contact.farRear)
+        f.tail1 = CGPoint(x: 207, y: 280)
+        f.tail2 = CGPoint(x: 171, y: -66)
+        f.tip = CGPoint(x: 295, y: 94)
+        return f
+    }
+
+    mutating func gather(at distanceToCut: CGFloat) {
+        let u = max(0, min(1, (0.29 - distanceToCut) / 0.24))
+        guard u > 0 else { return }
+        let t = u * u * (3 - 2 * u)
+        let f = Self.walkSupport
+        spine(t, f.head, f.shoulder, f.waist, f.hip, 0)
+        tail(t, f.tail1, f.tail2, f.tip)
+        front.toward(f.front,t)
+        farFront.toward(f.farFront,t)
+        rear.toward(f.rear,t)
+        farRear.toward(f.farRear,t)
+        offset *= 1 - t
+        height *= 1 - t
+    }
+
     mutating func creep() {
         let down = ease(0.45, 1.43)
         let step = ease(0.78, 3.68)

@@ -1,8 +1,9 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-out="${1:?usage: scripts/export-arena-pack.sh destination-directory revision}"
+out="${1:?usage: scripts/export-arena-pack.sh destination-directory revision [siamese-v2|calico-v2]}"
 revision="${2:?provide a positive integer revision}"
+pet="${3:-siamese-v2}"
 command -v cwebp >/dev/null || { echo "Install the webp command-line tools for export." >&2; exit 1; }
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -15,5 +16,5 @@ swiftc -I shared/Arcade -j 6 -swift-version 5 -suppress-warnings -module-cache-p
     -framework AppKit -framework CoreGraphics -framework QuartzCore -framework IOKit \
     -framework CoreAudio -framework CoreMediaIO -framework Accelerate -framework ApplicationServices \
     -framework SwiftUI -framework QuickLookThumbnailing -framework Security
-"$work/export" "$work/frames"
-python3 tools/visit-pack/encode.py "$work/frames" "$out" siamese-v2 "$revision" --arena
+COOLCAT_DATA_DIR="$work/data" "$work/export" "$work/frames" "$pet"
+python3 tools/visit-pack/encode.py "$work/frames" "$out" "$pet" "$revision" --arena

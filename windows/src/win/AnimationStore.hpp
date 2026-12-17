@@ -87,8 +87,13 @@ class Store {
         auto j=Json::parse(std::string_view(reinterpret_cast<const char*>(index.data()),index.size()));
         if(!j) return;
         // Fetch only built-in, supported identities. Never construct URLs from a visitor card.
-        const std::string id="siamese-v2";
-        auto& entry=field(*j,id);
+        for(const auto* id:{"siamese-v2","calico-v2"}) {
+            if(stop) return;
+            loadEntry(kind,dir,online,remote,index,id,field(*j,id));
+        }
+    }
+    void loadEntry(int kind,const fs::path& dir,bool online,const std::string& remote,
+                   const Bytes& index,const std::string& id,const Json& entry) {
         auto sha=str(entry,"sha256");
         int length=num(entry,"bytes"), revision=num(entry,"revision");
         if(length<12||length>16*1024*1024||revision<1||sha.size()!=64||
@@ -112,10 +117,11 @@ public:
         auto n=GetModuleFileNameW(nullptr,path,32768);
         if(!n||n>=32768) return;
         root=fs::path(path).parent_path()/"Resources";
+        for(size_t i=0;i<ArenaRise::titles.size();++i)
+            ArenaRise::titles[i]=readFile(root/"ArenaTitles"/(std::to_string(i)+".webp"),512u<<10);
         ArenaRise::load=[file=root/"Rise.ccr"] { return readFile(file,40u<<20); };
         n=GetEnvironmentVariableW(L"LOCALAPPDATA",path,32768);
         if(n && n<32768) cache=fs::path(path)/"CoolCat"/"AnimationCache"/"v1";
-        library.install(Pack::parse(readFile(root/"Siamese.ccpack",160u<<20),3,"siamese-v2",verify));
         for(int k:{1,2}) load(k,root/(k==1?"VisitPacks":"ArenaPacks"),false);
         start(false);
     }

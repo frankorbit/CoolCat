@@ -1,1 +1,1 @@
-module ArcadeArt { header "ArcadeArt.h" header "ArenaRise.h" export * }
+module ArcadeArt { header "ArcadeArt.h" header "ArenaRise.h" header "XiaoheiArena.h" export * }

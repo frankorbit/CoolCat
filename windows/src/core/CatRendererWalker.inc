@@ -11,6 +11,9 @@ static constexpr Size walkerCanvas{190, 190};
 static constexpr Pt walkerFeet{95, 180};
 /// 侧身小猫在屏幕上放大多少倍：让它和坐在键盘前的大头小猫一样大（画布坐标照旧）
 static constexpr float walkerArtScale = 1.25f;
+static float desktopMagnification(const std::string& petID) {
+    return animation::vectorPet(petID) ? 1.65f : 1.f;
+}
 
 struct WalkerPose {
     RoamPose pose = RoamPose::stand;
@@ -218,7 +221,7 @@ static void drawSignBoard(Canvas& ctx, const WalkerPose& pose);
 // MARK: Visitor Co-op Overlays
 
 static void drawSideHeadphones(Canvas& ctx, float r, const Color& accent, float yaw = 1);
-static void drawVisitorFishOverlay(Canvas& ctx, const WalkerPose& pose, float age);
+static void drawVisitorFishOverlay(Canvas& ctx, const WalkerPose& pose, float age, std::optional<Pt> contact = {});
 static void drawVisitorPetHearts(Canvas& ctx, const WalkerPose& pose);
 static void drawVisitorMusicNotes(Canvas& ctx, const WalkerPose& pose, const Color& color);
 static void drawSmallHeart(Canvas& ctx, Pt center, float size, float alpha);

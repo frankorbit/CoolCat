@@ -7,9 +7,28 @@ let dataURL = out.appendingPathComponent("frames.bin")
 FileManager.default.createFile(atPath: dataURL.path, contents: nil)
 let stream = try FileHandle(forWritingTo:dataURL)
 enum Capture {
+    // Trigger only the motion. Pigment and accessories are composited at playback.
+    static var reflex = Set<FightInjury>()
+    // Share only byte-identical WebP frames across all clips, including keys and roaming.
+    // Each logical frame still keeps its own slot, duration and rig marks.
+    // Zero consumes new bytes, otherwise the index is one-based in order.
+    static var reuse = [Int]()
+    static var first = [Data:Int]()
+    static func store(_ bytes:Data, _ file:FileHandle) {
+        if let index = first[bytes] {
+            reuse.append(index)
+        } else {
+            first[bytes] = reuse.count + 1
+            reuse.append(0)
+            file.write(bytes)
+        }
+    }
     static var anchors = [String:[CGFloat]]()
     static var base = CGAffineTransform.identity
     static var name = ""
+    // Each tap contains one complete moving arm, from shoulder to toes.
+    static var typingLeft: Bool?
+    static var bodyOnly = false
     static var pawOnly = false
     static var clips = [String:[Int]]()
     static var marks = [String:[[String:[CGFloat]]]]()
@@ -29,7 +48,7 @@ enum Capture {
         var p:UnsafeMutablePointer<UInt8>?
         let n=encode(px,w,h,stride,88,&p)
         precondition(n>0)
-        stream.write(Data(bytes:p!,count:n))
+        store(Data(bytes:p!,count:n),stream)
         release(p!)
         clips[key,default:[]].append(n)
         order.append(key)
@@ -54,7 +73,7 @@ func frame(_ name:String,_ draw:(CGContext)->Void) {
         Capture.name=name
         Capture.anchors=[:]
         draw(g)
-        Capture.write(g,name)
+        if !Capture.bodyOnly { Capture.write(g,name) }
         NSGraphicsContext.restoreGraphicsState()
     }
 }
@@ -104,11 +123,14 @@ func step(_ model:CatPhysics,_ i:Int,_ mouse:Bool=false) {
         lastMouseMoveTime:mouse ? t:0,lastMouseClickTime:mouse ? t:0,lastKeyActivityTime:90)
     model.step(dt:1/60,windowFrameInScreen:.zero,scripted:input)
 }
-for hurt in [false,true] {
+// Ear geometry changes behind the face, so it belongs in the body pass.
+// The keyboard, forearms and all other accessories remain independent.
+for (hurt, ear) in [(false,false),(true,false),(false,true),(true,true)] {
     MyInjuries.shared.state=InjuryState()
     if hurt { MyInjuries.shared.state.add([.limp],at:Date()) }
-    let pre=hurt ? "hurt-" : ""
-    let model=CatPhysics()
+    if ear { MyInjuries.shared.state.add([.tornEar],at:Date()) }
+    Capture.bodyOnly=ear
+    let pre=(ear ? "ear-" : "") + (hurt ? "hurt-" : "")
     func desk(_ name:String,_ count:Int,loop:Bool=false,_ setup:(CGFloat,CatPhysics)->Void) {
         let m=CatPhysics()
         sample(pre+name,count,loop) { g,u in
@@ -118,6 +140,15 @@ for hurt in [false,true] {
         }
     }
     desk("rest",64,loop:true){_,_ in}
+    let reflexes: [(FightInjury, String, CGFloat, CGFloat, Int)] = [
+        (.bump,"touch",1.7,2.55,40), (.blackEye,"rub",5.1,2.1,32),
+        (.bodyWound,"lick",8.1,3.8,63), (.headBandage,"dizzy",12.8,2.3,37)
+    ]
+    for (wound, name, start, duration, count) in reflexes {
+        Capture.reflex = [wound]
+        desk("react-"+name,count) { u,m in m.time = start + u*duration }
+    }
+    Capture.reflex = []
     desk("pet",18){u,m in m.petHeadIntensity=u}
     desk("sleep",16,loop:true){u,m in m.sleepiness=1}
     desk("nuzzle",56){u,m in
@@ -149,7 +180,8 @@ for hurt in [false,true] {
             if i%8==0 {frame(pre+"drink-\(prop)"){m.siamese.draw(in:$0,physics:m)}}
         }
     }
-    for key in PhysicalKey.allCases {
+    for key in PhysicalKey.allCases where !ear || key == .j {
+        Capture.typingLeft=key.prefersLeftPaw
         let m=CatPhysics()
         m.siamese.press(key,at:0)
         Capture.pawOnly = key != .j
@@ -158,17 +190,55 @@ for hurt in [false,true] {
             m.siamese.draw(in:g,physics:m)
         }
     }
+    Capture.typingLeft=nil
     Capture.pawOnly=false
+    Capture.bodyOnly=false
     typealias Pose=CatRenderer.WalkerPose
     func walker(_ name:String,_ count:Int,_ pose:RoamPose,_ loop:Bool=false,
         _ configure:(inout Pose,CGFloat)->Void={_,_ in}) {
         sample(pre+"roam-"+name,count,loop){g,u in
             var p=Pose(pose:pose,phase:0,facing:1,air:0,time:u*3.7,blink:false)
             p.poseAge=p.time
-            if hurt {p.injuries=[.limp]}
+            if hurt {p.injuries.insert(.limp)}
+            if ear {p.injuries.insert(.tornEar)}
             configure(&p,u)
             SiamesePet.drawWalker(in:g,pose:p)
         }
+    }
+    for trick in RoamDirector.Trick.allCases {
+        walker(String(describing:trick),42,.stand) { p,u in
+            p.trick=(trick, u*trick.duration)
+            p.time=u*trick.duration
+        }
+    }
+    // Separate the heading from gait phase. Reversing direction mirrors the
+    // same half-turn, while the plant phase continues to follow travel.
+    for slice in 1...12 {
+        walker("turn-\(slice)",12,.walk,true) { p,u in
+            p.turnScale=1-CGFloat(slice)/12
+            p.phase=u*2 * .pi*59.28/44
+            p.time=u*1.08
+        }
+    }
+    for slice in 0...4 {
+        walker("start-\(slice)",16,.walk,true) { p,u in
+            p.moveBlend=CGFloat(slice)/5
+            p.phase=u*2 * .pi*59.28/44
+            p.time=u*1.08
+        }
+    }
+    for slice in 1...5 {
+        walker("blend-\(slice)",18,.walk,true) { p,u in
+            p.runBlend=CGFloat(slice)/6
+            p.phase=u*2 * .pi*(slice <= 2 ? 59.28/44 : 163.8/88)
+        }
+    }
+    walker("skid",19,.land) { p,u in p.skidding=true; p.landProgress=u }
+    walker("hunt",24,.stand,true) { p,_ in p.hunting=true }
+    walker("snow",40,.walk,true) { p,u in p.phase=u*2 * .pi*59.28/44;p.time=u*1.08;p.pawSnow=1 }
+    for (key,kind) in [("sit",RoamPose.sit),("stand",RoamPose.stand)] {
+        walker(key+"-beat",32,kind,true) { p,u in p.poseAge=3.7;p.musicBeat=u*4 * .pi }
+        walker(key+"-pet",12,kind) { p,u in p.poseAge=3.7;p.petting=u }
     }
     walker("walk",40,.walk,true){p,u in p.phase=u*2 * .pi*59.28/44;p.time=u*1.08}
     walker("run",36,.run,true){p,u in p.phase=u*2 * .pi*163.8/88;p.time=u*0.64}
@@ -187,12 +257,16 @@ for hurt in [false,true] {
     walker("pawShake",20,.pawShake){$0.shake=$1}
     walker("bodyShake",20,.bodyShake){$0.shake=$1}
     walker("tap",16,.knockTap){$0.tap=$1}
-    walker("kick",24,.kick){$0.kickTime=$1*RoamDirector.Kick.total}
+    for (key,angle) in [("kick",0.0),("kick-mid",0.55),("kick-high",0.9)] {
+        walker(key,24,.kick) { p,u in p.kickTime=u*RoamDirector.Kick.total;p.kickAngle=CGFloat(angle) }
+    }
     walker("feed",48,.sit){$0.feedAge=$1*4.1}
 }
 try stream.close()
-let header:[String:Any]=["format":3,"id":"siamese-v2","revision":1,"clips":Capture.clips,
-    "order":Capture.order,"marks":Capture.marks,"size":540,"height":480]
+// Keep the renderer budget identical to AnimationPack.hpp.
+precondition(Capture.order.count <= 12000 && Capture.clips.count <= 1024)
+let header:[String:Any]=["format":3,"id":"siamese-v2","revision":3,"clips":Capture.clips,
+    "order":Capture.order,"reuse":Capture.reuse,"marks":Capture.marks,"size":540,"height":480]
 let metadata=try JSONSerialization.data(withJSONObject:header,options:[.sortedKeys])
 var length=UInt32(metadata.count).bigEndian
 var pack=Data(bytes:&length,count:4)

@@ -78,16 +78,37 @@ final class VisitPack {
     let size, height: Int
     let skills: [Skill]
     let icons: [String: CGImage]
+    typealias FrameProvider = (VisitPack, String, Int) -> CGImage?
+    private let provider: FrameProvider?
     private let data: Data
     private let clips: [String: [Range<Int>]]
     private let cache = NSCache<NSNumber, CGImage>()
     var names: [String] { clips.keys.sorted() }
     func count(_ clip: String) -> Int { clips[clip]?.count ?? 0 }
 
-    init?(id: String, entry: Entry, data: Data, kind: Kind = .visitor) {
+    // Only the signed application bundle may supply a header without WebP data.
+    // Downloaded files and the writable cache always use the full initializer.
+    static func bundled(in folder: URL, id: String, entry: Entry, kind: Kind, provider: @escaping FrameProvider) -> VisitPack? {
+        guard entry.valid else { return nil }
+        let native = folder.appendingPathComponent(entry.sha256 + ".native")
+        if let header = try? Data(contentsOf: native) {
+            return VisitPack(id: id, entry: entry, bytes: header, kind: kind, provider: provider)
+        }
+        let blob = folder.appendingPathComponent(entry.sha256 + ".ccpack")
+        guard (try? blob.resourceValues(forKeys: [.fileSizeKey]).fileSize) == entry.bytes,
+              let bytes = try? Data(contentsOf: blob) else { return nil }
+        return VisitPack(id: id, entry: entry, data: bytes, kind: kind)
+    }
+
+    convenience init?(id: String, entry: Entry, data: Data, kind: Kind = .visitor) {
         guard Self.validID(id), entry.valid, data.count == entry.bytes, Self.hash(data) == entry.sha256 else { return nil }
+        self.init(id: id, entry: entry, bytes: data, kind: kind, provider: nil)
+    }
+
+    private init?(id: String, entry: Entry, bytes data: Data, kind: Kind, provider: FrameProvider?) {
+        let native = provider != nil
         let length = data.prefix(4).reduce(0) { $0 * 256 + Int($1) }
-        guard (1...65536).contains(length), 4 + length < data.count,
+        guard (1...65536).contains(length), (native ? 4 + length == data.count : 4 + length < data.count),
               let h = try? JSONDecoder().decode(Header.self, from: data.subdata(in: 4..<(4+length))),
               h.id == id, h.revision == entry.revision, h.clips.count <= 40 else { return nil }
         switch kind {
@@ -110,18 +131,19 @@ final class VisitPack {
             total += lengths.count
             guard total <= (kind == .arena ? 600 : 1000) else { return nil }
             for bytes in lengths {
-                guard (16...512*1024).contains(bytes), bytes <= data.count - start else { return nil }
+                guard (16...512*1024).contains(bytes), bytes <= entry.bytes - start else { return nil }
                 let range = start..<(start + bytes)
                 // Validate every frame on the loader queue before replacing a working revision.
-                guard autoreleasepool(invoking: { Self.decode(data.subdata(in: range), size: h.size, height: height) != nil }) else { return nil }
+                guard native || autoreleasepool(invoking: { Self.decode(data.subdata(in: range), size: h.size, height: height) != nil }) else { return nil }
                 lookup[name, default: []].append(range)
                 start += bytes
             }
         }
-        guard start == data.count else { return nil }
+        guard start == entry.bytes else { return nil }
         self.id = id
         self.entry = entry
         self.data = data
+        self.provider = provider
         self.size = h.size
         self.height = height
         self.skills = h.skills ?? []
@@ -159,7 +181,13 @@ final class VisitPack {
         let range = ranges[index]
         let key = NSNumber(value: range.lowerBound)
         if let hit = cache.object(forKey: key) { return hit }
-        guard let image = Self.decode(data.subdata(in: range), size: size, height: height) else { return nil }
+        let frame: CGImage?
+        if let provider {
+            frame = provider(self, name, index)
+        } else {
+            frame = Self.decode(data.subdata(in: range), size: size, height: height)
+        }
+        guard let image = frame else { return nil }
         cache.setObject(image, forKey: key, cost: image.bytesPerRow * image.height)
         return image
     }

@@ -915,8 +915,8 @@ public:
             }
         }
         if (pos.y < f.y - 0.5f) return ClipEdge{RoamEdge::bottom, f.y};
-        if (pos.x < f.minX + 140 * lastScale) return ClipEdge{RoamEdge::left, f.minX};
-        if (pos.x > f.maxX - 140 * lastScale) return ClipEdge{RoamEdge::right, f.maxX};
+        if (pos.x < f.minX + 140 * lastScale * artMagnification) return ClipEdge{RoamEdge::left, f.minX};
+        if (pos.x > f.maxX - 140 * lastScale * artMagnification) return ClipEdge{RoamEdge::right, f.maxX};
         return std::nullopt;
     }
 
@@ -1552,7 +1552,13 @@ private:
                         if (surfaceID) {
                             if (const std::optional<RoamSurface> here = world.surface(*surfaceID)) {
                                 const float nextX = pos.x + currentSpeed * k * dt * facing;
-                                pos.x = std::min(std::max(nextX, here->minX + 20 * k), here->maxX - 20 * k);
+                                const float inset = screenClearance(world.floor,k);
+                                float lo = here->minX + 20*k, hi = here->maxX - 20*k;
+                                if (inset > 0) {
+                                    lo = std::max(lo, std::min(pos.x, world.floor.minX + inset));
+                                    hi = std::min(hi, std::max(pos.x, world.floor.maxX - inset));
+                                }
+                                pos.x = std::min(std::max(nextX, lo), hi);
                             }
                         }
                     } else {
@@ -1709,6 +1715,10 @@ private:
             (isMovingPose && currentSpeed > 2) ? std::min(1.0f, currentSpeed / (walkSpeed * 0.6f)) : 0.0f;
         runBlend += (targetRun - runBlend) * std::min(1.0f, 1 - std::exp(-11 * dt));
         moveBlend += (targetMove - moveBlend) * std::min(1.0f, 1 - std::exp(-12 * dt));
+        if (artMagnification > 1 && is(Activity::Kind::walk) && !activity->run) {
+            const float u = std::min(1.f, std::fabs(activity->toX - pos.x) / std::max(1.f, 6*lastScale));
+            moveBlend = std::min(moveBlend, u * u * (3 - 2 * u));
+        }
         const float turnStep = (runBlend > 0.35f ? 14.0f : 9.5f) * dt;
         if (turnScale < facing) {
             turnScale = std::min(facing, turnScale + turnStep);
@@ -2877,6 +2887,7 @@ private:
         const float k = world.scale;
         // 旁边有够得着的窗口：一半的时候直接从座位跳上去（像从这张桌子跳到那张桌子）
         const Pt seat = world.seat;
+        const float clearance = screenClearance(world.floor,k);
         struct Landing {
             int id;
             Pt at;
@@ -2886,7 +2897,7 @@ private:
             if (!(top.width() > 90 * k && top.y - seat.y <= maxJumpUp * k * 0.8f)) continue;
             const float landX = std::min(std::max(seat.x, top.minX + 40 * k), top.maxX - 40 * k);
             // 落点在键盘窗口后面（被挡住）的不算；几乎原地不动的也不算
-            if (!(std::fabs(landX - seat.x) <= maxJumpDX * k * 0.7f &&
+            if (!((clearance == 0 || world.floor.contains(landX,clearance)) && std::fabs(landX - seat.x) <= maxJumpDX * k * 0.7f &&
                   (std::fabs(landX - seat.x) > 50 * k || std::fabs(top.y - seat.y) > 60 * k) &&
                   !world.homeRect.contains(Pt{landX, top.y + 20 * k}))) {
                 continue;
@@ -2915,7 +2926,9 @@ private:
         // 从座位跳到主窗口旁边的地上（左边地方够就往左，否则往右）
         const float leftX = world.homeRect.minX() - 40 * k;
         const float rightX = world.homeRect.maxX() + 40 * k;
-        const float x = floor.contains(leftX, 20 * k) ? leftX : (floor.contains(rightX, 20 * k) ? rightX : world.seat.x);
+        const float margin = std::max(20 * k, clearance);
+        const float x = floor.contains(leftX, margin) ? leftX : (floor.contains(rightX, margin) ? rightX :
+                        std::min(floor.maxX - clearance, std::max(floor.minX + clearance, world.seat.x)));
         const Pt to{x, floor.y};
         const Jump jump = makeJump(world.seat, to, floor.id, k);
         facing = jump.to.x >= jump.from.x ? 1.0f : -1.0f;
@@ -3041,10 +3054,18 @@ private:
     }
 
     /// 溜达的目的地：离当前位置至少桌面宽度的三成，空间大的那一侧更容易被选中（往没去过的地方走）
+    float screenClearance(const RoamSurface& floor, float k) const {
+        return artMagnification > 1 ? std::min(floor.width()/2, 90*k*artMagnification) : 0;
+    }
+
     float exploreTarget(const RoamSurface& here, float k) const {
         const float margin = 30 * k;
-        const float lo = here.minX + margin;
-        const float hi = here.maxX - margin;
+        float lo = here.minX + margin, hi = here.maxX - margin;
+        if (artMagnification > 1 && lastFloor) {
+            const float inset = screenClearance(*lastFloor,k);
+            lo = std::max(lo, lastFloor->minX + inset);
+            hi = std::min(hi, lastFloor->maxX - inset);
+        }
         if (!(hi > lo)) return pos.x;
         const float minDist = (hi - lo) * 0.3f;
         const float leftRoom = std::max(0.0f, pos.x - minDist - lo);

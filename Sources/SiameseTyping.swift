@@ -96,6 +96,14 @@ struct SiameseTyping {
             eyes: eyes * (1 - Self.ease(age, 0.38, 0.92)))
     }
 
+    // Preserve the contact phase of the most recent tap when a cub has
+    // to put its paw down first. Taps after the return use normal timing.
+    func returningPaw(at time: CGFloat, available: CGFloat) -> Paw {
+        guard let left, time >= available else { return Paw() }
+        if left.time >= available { return left.sample(time) }
+        return left.sample(left.time + (time - available) * 1.35)
+    }
+
     // Synthetic input for the preview only. No events are sent to the OS or counters.
     private static let rhythm: [(CGFloat, PhysicalKey)] = [
         (0.46, .j), (0.83, .f), (1.12, .k), (1.34, .d), (1.52, .l), (1.69, .s), (1.94, .space),

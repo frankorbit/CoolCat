@@ -17,6 +17,37 @@ final class ArenaRise {
         data = bytes
     }
 
+    static let titles: [CGImage?] = (0..<Int(riseTitleCount)).map { i in
+        guard let url = Bundle.main.url(forResource: "\(i)", withExtension: "webp", subdirectory: "ArenaTitles"),
+              let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(src, 0, nil),
+              image.width == riseTitleWidth, image.height == riseTitleHeight else { return nil }
+        return image
+    }
+
+    static func drawTitle(_ name: String, age: Double, remaining: Double, left: Bool, unit: CGFloat, tigerFinale: Bool = false, in g: CGContext) {
+        guard age > 0, remaining > 0 else { return }
+        let title = riseTitle(name, age, remaining, shared == nil ? 0 : 1, left ? 1 : 0)
+        let p = tigerFinale && shared != nil ? riseTigerFinaleTitle(title) : title
+        g.saveGState()
+        defer { g.restoreGState() }
+        g.scaleBy(x: unit, y: unit)
+        g.translateBy(x: p.x, y: p.y)
+        g.setAlpha(p.alpha)
+        if p.index >= 0, let image = titles[Int(p.index)] {
+            g.scaleBy(x: 1, y: -1)
+            g.interpolationQuality = .high
+            g.draw(image, in: CGRect(x: -p.width/2, y: -p.height/2, width: p.width, height: p.height))
+        } else {
+            let ink = RisePaint(g)
+            withExtendedLifetime(ink) {
+                ink.labels = [name]
+                ink.brush.label(ink.brush.ctx, 0, 0, 2, p.width, 35, 0x200d03, 1)
+                ink.brush.label(ink.brush.ctx, 0, 0, 0, p.width, 35, 0xffda61, 1)
+            }
+        }
+    }
+
     private func image(_ i: Int) -> CGImage? {
         if let hit = cache[i] { return hit }
         guard i >= 0, i < riseCount else { return nil }
@@ -32,7 +63,7 @@ final class ArenaRise {
         return frame
     }
 
-    func draw(_ match: ArenaMatch, time t: Double, width: CGFloat, in g: CGContext) -> Bool {
+    func draw(_ match: ArenaMatch, time t: Double, width: CGFloat, dodge: SiameseArena.Cue? = nil, in g: CGContext) -> Bool {
         let camera = riseCamera(t)
         guard let back = image(Int(camera.frame)) else { return false }
         let frame = CGRect(x: 0, y: 0, width: 1280, height: 720)
@@ -57,8 +88,41 @@ final class ArenaRise {
         g.scaleBy(x: camera.zoom, y: camera.zoom)
         g.translateBy(x: -640, y: -360)
         layer(back)
-        fighter(match.leftCat ?? match.localCard, name: match.myName, side: -1, time: t, in: g)
-        fighter(match.opponent, name: match.opponent.displayName, side: 1, time: t, in: g)
+        // The cinematic owns the entire face-off. Use its jab instead of
+        // playing the dodge invisibly underneath, including on late seeks.
+        let home = match.leftCat ?? match.localCard
+        let actor = dodge?.side == match.mySide ? home : match.opponent
+        let tiger = ArenaLibrary.pet(actor) == VectorCatSkin.tiger.rawValue
+        let step = dodge != nil && (tiger || dodge?.xiaohei == true) && t >= 9.92 && t < 10.94
+        let left = step && dodge?.side == match.mySide
+        fighter(match.leftCat ?? match.localCard, name: match.myName, side: -1, time: t, hideBody: left, in: g)
+        fighter(match.opponent, name: match.opponent.displayName, side: 1, time: t, hideBody: step && !left, in: g)
+        if step, tiger, let cue = dodge {
+            // The regular combat layer is hidden during the opening shot.
+            // Evaluate the actual dodge at the cinematic clock, including seeks.
+            let u = (t - 10.43) / 0.51
+            let at = cue.hit + u * (u < 0 ? cue.hit - cue.start : cue.end - cue.hit)
+            let cameraPose = riseTigerDodge(t, u, left ? 1 : -1)
+            var mat = ArenaArt.Layout(unit: cameraPose.scale, size: frame.size)
+            mat.center = CGPoint(x: cameraPose.x, y: 486)
+            var art = SiameseArenaArt(g: g, m: .init(cue: cue, time: at), layout: mat,
+                                       facing: left ? 1 : -1, dress: SiameseDress(actor, time: at), skin: .tiger)
+            art.behind()
+            art.layout.center.y += cameraPose.lift
+            art.fighter()
+        } else if step {
+            let ink = RisePaint(g)
+            withExtendedLifetime(ink) {
+                g.saveGState()
+                g.translateBy(x: 640, y: 486)
+                g.scaleBy(x: left ? 2.2 : -2.2, y: 2.2)
+                let u = (t-10.43)/0.51
+                g.translateBy(x: -39 * u * u, y: 0)
+                xhDraw(ink.brush, Int32(XHStep), u, t-10.43, 1, 0)
+                xhDraw(ink.brush, Int32(XHStep), u, t-10.43, 1, 1)
+                g.restoreGState()
+            }
+        }
         if camera.frame >= riseFront, let overlay = image(Int(camera.frame) + riseFrames - riseFront) {
             layer(overlay)
         }
@@ -66,26 +130,32 @@ final class ArenaRise {
         return true
     }
 
-    private func fighter(_ card: CatProfile?, name: String, side: Int32, time t: Double, in g: CGContext) {
+    private func fighter(_ card: CatProfile?, name: String, side: Int32, time t: Double, hideBody: Bool, in g: CGContext) {
         let p = riseActor(t, side)
         guard p.age >= -0.76 else { return }
-        let action: RoamPose = p.age < 0 ? .air : p.land < 1 ? .land :
-            (p.tap > 0 && p.tap < 1 ? .knockTap : .stand)
-        var pose = CatRenderer.WalkerPose(pose: action, poseAge: max(0, p.age), phase: t*8,
-                                          facing: -CGFloat(side), air: p.air, time: t, blink: false)
-        pose.tap = p.tap
-        pose.landProgress = p.land
-        pose.injuries = Set((card?.injuries ?? []).compactMap(FightInjury.init(rawValue:)))
-        pose.santaHat = card?.siameseSanta == true
-        g.saveGState()
-        g.setFillColor(CatRenderer.rgb(0x090622, 0.56 * riseEase((p.age+0.41)/0.41)).cgColor)
-        g.fillEllipse(in: CGRect(x: p.x-124, y: 465, width: 248, height: 44))
-        g.translateBy(x: p.x, y: p.y)
-        let scale = riseScale(t,card?.petID == SiamesePet.id ? 1 : 0)
-        g.scaleBy(x: scale, y: scale)
-        g.translateBy(x: -CatRenderer.walkerFeet.x, y: -CatRenderer.walkerFeet.y)
-        CatRenderer.drawing(as: card) { CatRenderer.drawWalker(in: g, pose: pose) }
-        g.restoreGState()
+        if !hideBody {
+            let action: RoamPose = p.age < 0 ? .air : p.land < 1 ? .land :
+                (p.tap > 0 && p.tap < 1 ? .knockTap : .stand)
+            var pose = CatRenderer.WalkerPose(pose: action, poseAge: max(0, p.age), phase: t*8,
+                                              facing: -CGFloat(side), air: p.air, time: t, blink: false)
+            pose.tap = p.tap
+            pose.landProgress = p.land
+            pose.injuries = Set((card?.injuries ?? []).compactMap(FightInjury.init(rawValue:)))
+            pose.santaHat = card?.siameseSanta == true
+            g.saveGState()
+            g.setFillColor(CatRenderer.rgb(0x090622, 0.56 * riseEase((p.age+0.41)/0.41)).cgColor)
+            g.fillEllipse(in: CGRect(x: p.x-124, y: 465, width: 248, height: 44))
+            g.translateBy(x: p.x, y: p.y)
+            let scale = riseScale(t,VectorCatSkin.supports(ArenaLibrary.pet(card)) ? 1 : 0)
+            g.scaleBy(x: scale, y: scale)
+            g.translateBy(x: -CatRenderer.walkerFeet.x, y: -CatRenderer.walkerFeet.y)
+            if xhPet(ArenaLibrary.pet(card) ?? "") != 0 {
+                RisePaint.drawXiaohei(g, pose)
+            } else {
+                CatRenderer.drawing(as: card) { CatRenderer.drawWalker(in: g, pose: pose) }
+            }
+            g.restoreGState()
+        }
 
         if p.age >= 0.04 {
             let style = NSMutableParagraphStyle()
@@ -100,10 +170,21 @@ final class ArenaRise {
 }
 
 // The shared painter runs synchronously and never retains platform contexts.
-private final class RisePaint {
+final class RisePaint {
     let g: CGContext
     var labels: [String] = []
     init(_ context: CGContext) { g = context }
+
+    static func drawXiaohei(_ g: CGContext, _ pose: CatRenderer.WalkerPose) {
+        let ink = RisePaint(g)
+        g.saveGState()
+        g.translateBy(x: CatRenderer.walkerFeet.x, y: CatRenderer.walkerFeet.y)
+        withExtendedLifetime(ink) {
+            xhStance(ink.brush, pose.time, pose.facing, pose.pose == .air ? 1 : 0,
+                     pose.crouchProgress ?? 0, pose.shake, pose.tap)
+        }
+        g.restoreGState()
+    }
 
     var brush: RiseBrush {
         RiseBrush(ctx: Unmanaged.passUnretained(self).toOpaque(), polygon: { raw, pts, n, rgb, alpha in

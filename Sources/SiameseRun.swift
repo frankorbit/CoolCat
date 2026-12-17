@@ -24,6 +24,10 @@ struct SiameseRun {
         let tailBend, tailTip: CGPoint
         let front, farFront, rear, farRear: Leg
         var limp = false
+        // How much of the walking tail curl remains after push-off.
+        var walkCurl: CGFloat = 0
+        // Signed world-space projection used only by the tiger locomotion rig.
+        var tigerAxis: CGFloat? = nil
     }
 
     private static func ease(_ t: CGFloat) -> CGFloat {

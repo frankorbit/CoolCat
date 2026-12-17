@@ -175,14 +175,18 @@ enum CatRenderer {
             return .permissionPill
         }
         // 小猫不在座位上：没有可摸、可拖的地方
+        if physics.desktopHomeActive {
+            if CGRect(x: 99, y: 235, width: 191, height: 63).contains(p)
+                || NSBezierPath(ovalIn: CGRect(x: 53, y: 233, width: 39, height: 48)).contains(p) { return .body }
+        }
         if physics.catAway { return .none }
 
         let cx = CatPhysics.seatAnchor.x + physics.bodyShiftX.value
         let breath = sin(physics.time * 2.1) * 1.6
         let siameseLift: CGFloat = (CatSettings.shared.coatTheme == .siamese) ? -3.0 : 0.0
         let active = PetLibrary.shared.active
-        if active?.id == SiamesePet.id {
-            return SiamesePet.hitTest(p, physics: physics)
+        if VectorCatSkin.supports(active?.id) {
+            return VectorCatRig.hitTest(p, physics: physics)
         }
         let vector = active?.id == XiaoheiVector.petID
         let headCenter = vector
@@ -232,10 +236,11 @@ enum CatRenderer {
         }
 
         // 1. Mini White Mouse (left of keyboard)
-        let newSiamese = pet?.id == SiamesePet.id
-        if newSiamese {
+        let skin = VectorCatSkin(petID: pet?.id)
+        let vectorDesk = skin != nil
+        if vectorDesk {
             if physics.catAway {
-                SiameseIdle.draw(in: ctx, bounds: SiamesePet.desk, time: physics.time, deskOnly: true,
+                SiameseIdle.draw(in: ctx, bounds: VectorCatRig.desk, time: physics.time, deskOnly: true,
                                  keyboard: settings.keyboardTheme, showLegends: settings.showKeyLegends,
                                  keyGlow: physics.keyGlow)
             }
@@ -247,15 +252,15 @@ enum CatRenderer {
 
         // 2. Mini Angled 65% Mechanical Keyboard + Dynamic Keycap Glow
         let human = pet?.seatedForm == .xiaoheiHuman && XiaoheiSprites.available
-        if !newSiamese && (physics.catAway || !(human || pet?.id == XiaoheiVector.petID)) {
+        if !vectorDesk && (physics.catAway || !(human || pet?.id == XiaoheiVector.petID)) {
             ctx.saveGState()
             drawKeyboard(in: ctx, physics: physics, theme: settings.keyboardTheme, eyeTheme: settings.eyeTheme, showLegends: settings.showKeyLegends)
             ctx.restoreGState()
         }
 
-        // 小猫出门溜达了：座位空着，只画键盘、鼠标、按键气泡和授权提示
+        // 只有离座才交给桌面猫。开启桌面玩法本身不改变键盘前的小黑人形。
         if physics.catAway {
-            drawFormChange(in: ctx, physics: physics, seatX: seatX)
+            drawFormChange(in: ctx, physics: physics)
             if !physics.floatingKeycaps.isEmpty { drawFloatingKeycaps(in: ctx, physics: physics) }
             // Claude / Codex 的状态气泡留在空座位上方，出门时也看得到进度
             // 雪在状态气泡底下，别盖住 Claude 的进度
@@ -279,14 +284,14 @@ enum CatRenderer {
         // 4. 3D-Projected Ears (behind crown silhouette so Siamese seal-point ears emerge cleanly from cream skull!)
         let siameseLift: CGFloat = (coat == .siamese) ? -3.0 : 0.0
         let portrait = pet?.id == XiaoheiVector.petID ? XiaoheiDeskMotion(physics) : nil
-        let headCenter = newSiamese ? SiamesePet.head(in: physics) : portrait?.headCenter ?? CGPoint(
+        let headCenter = vectorDesk ? VectorCatRig.head(in: physics, skin: skin, context: ctx) : portrait?.headCenter ?? CGPoint(
             x: seatX + physics.bodyTilt.value * 36 + physics.headYaw.value * 7.5,
             y: 126 + siameseLift + physics.headOffsetY.value + physics.headPitch.value * 4.8 + breath * 1.1
                 - (1 - headSize) * 40
         )
         let headphones = max(0, physics.headphonesOn.value)
-        if newSiamese {
-            physics.siamese.draw(in: ctx, physics: physics)
+        if let skin {
+            physics.siamese.draw(in: ctx, physics: physics, skin: skin)
         } else if let portrait {
             if headphones > 0.01 {
                 drawHeadphones(in: ctx, center: headCenter, physics: physics, coat: coat, eyeTheme: settings.eyeTheme, layer: .back)
@@ -343,7 +348,7 @@ enum CatRenderer {
             drawHeadFeatures(in: ctx, center: headCenter, physics: physics, eyeTheme: settings.eyeTheme, coat: coat)
         } // seated cat / human
 
-        if !newSiamese {
+        if !vectorDesk {
             // 7b. 头梁 + 近侧耳机罩盖在头上
             if headphones > 0.01 {
                 drawHeadphones(in: ctx, center: headCenter, physics: physics, coat: coat, eyeTheme: settings.eyeTheme, layer: .front)
@@ -376,12 +381,12 @@ enum CatRenderer {
         drawGift(in: ctx, physics: physics)
 
         // 8. Front Arms / Paws (over torso & keyboard/mouse with crisp separation outlines / Siamese chocolate socks!)
-        if portrait == nil && !human && !newSiamese {
+        if portrait == nil && !human && !vectorDesk {
             drawFrontPaws(in: ctx, seatX: seatX, seatY: seatY, breath: breath, physics: physics, coat: coat)
         }
 
         // 8a. 爪子捧着的咖啡 / 奶瓶 / 水杯，电量小图标
-        if !newSiamese {
+        if !vectorDesk {
             drawHeldProp(in: ctx, physics: physics)
             drawFishTreat(in: ctx, physics: physics)
         }
@@ -444,7 +449,7 @@ enum CatRenderer {
         if let age = physics.saveStampAge {
             drawSaveStamp(in: ctx, age: age)
         }
-        if physics.peaceTimer > 0 && !newSiamese {
+        if physics.peaceTimer > 0 && !vectorDesk {
             drawPeaceSign(in: ctx, physics: physics)
         }
         if physics.cameraFlash > 0.01 {
@@ -452,7 +457,7 @@ enum CatRenderer {
                            color: NSColor(calibratedWhite: 1, alpha: physics.cameraFlash * 0.8))
         }
 
-        drawFormChange(in: ctx, physics: physics, seatX: seatX)
+        drawFormChange(in: ctx, physics: physics)
 
         // 10. Optional non-intrusive Permission Pill if global monitoring not yet granted
         // 战斗力小条也在键盘下面：授权提示在的时候让它
@@ -480,7 +485,8 @@ enum CatRenderer {
     }
 
     /// Brief green spirit wisps bridge the existing seat/walker handoff in both directions.
-    private static func drawFormChange(in ctx: CGContext, physics: CatPhysics, seatX: CGFloat) {
+    static func drawFormChange(in ctx: CGContext, physics: CatPhysics) {
+        let seatX = CatPhysics.seatAnchor.x + physics.bodyShiftX.value
         guard pet?.seatedForm == .xiaoheiHuman || pet?.id == XiaoheiVector.petID, let p = physics.formChangeProgress else { return }
         ctx.saveGState()
         for i in 0..<9 {
@@ -577,7 +583,48 @@ enum CatRenderer {
 
     // MARK: - Mini Angled 65% Mechanical Keyboard (facing the cat!)
 
-    private static func drawKeyboard(
+    // Reuse the idle deck at the display's native pixel density. Pressed keys
+    // always use the live path, including their travel, lettering and glow.
+    private struct IdleDeck {
+        let theme: KeyboardTheme
+        let legends: Bool
+        let density: CGFloat
+        let image: CGImage
+    }
+    private static var idleDeck: IdleDeck?
+    private static func drawKeyboard(in ctx: CGContext, physics: CatPhysics, theme: KeyboardTheme,
+                                     eyeTheme: EyeColorTheme, showLegends: Bool) {
+        if physics.desktopHomeActive && physics.keyGlow.isEmpty {
+            let density = min(6, max(1, hypot(ctx.ctm.a, ctx.ctm.b)))
+            let rect = CGRect(x: 94, y: 228, width: 202, height: 82)
+            if idleDeck?.density != density || idleDeck?.theme != theme || idleDeck?.legends != showLegends {
+                let width = Int(ceil(rect.width * density)), height = Int(ceil(rect.height * density))
+                if let bitmap = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+                    bitmap.translateBy(x: 0, y: CGFloat(height))
+                    bitmap.scaleBy(x: CGFloat(width) / rect.width, y: -CGFloat(height) / rect.height)
+                    bitmap.translateBy(x: -rect.minX, y: -rect.minY)
+                    paintKeyboard(in: bitmap, physics: physics, theme: theme, eyeTheme: eyeTheme,
+                                  showLegends: showLegends)
+                    if let image = bitmap.makeImage() {
+                        idleDeck = IdleDeck(theme: theme, legends: showLegends, density: density, image: image)
+                    }
+                }
+            }
+            if let deck = idleDeck, deck.density == density, deck.theme == theme, deck.legends == showLegends {
+                ctx.saveGState()
+                ctx.translateBy(x: rect.minX, y: rect.maxY)
+                ctx.scaleBy(x: 1, y: -1)
+                ctx.draw(deck.image, in: CGRect(origin: .zero, size: rect.size))
+                ctx.restoreGState()
+                return
+            }
+        }
+        paintKeyboard(in: ctx, physics: physics, theme: theme, eyeTheme: eyeTheme, showLegends: showLegends)
+    }
+
+    private static func paintKeyboard(
         in ctx: CGContext,
         physics: CatPhysics,
         theme: KeyboardTheme,
@@ -2218,7 +2265,7 @@ enum CatRenderer {
         let pitchRad = pitch * 0.36
         let pal = headphonePalette(coat, eyeTheme: eyeTheme)
         let vectorHead = pet?.id == XiaoheiVector.petID
-        let k = headSize * (vectorHead ? 1.45 : (pet?.id == SiamesePet.id ? 1.25 : 1))
+        let k = headSize * (vectorHead ? 1.45 : (VectorCatSkin.supports(pet?.id) ? 1.25 : 1))
         let wedge = pet?.shape.headShape == .wedge
         let headScale: CGFloat = wedge ? 1 : CGFloat(pet?.shape.headWidth ?? 1)
         let cheekShift = yaw * 3.0

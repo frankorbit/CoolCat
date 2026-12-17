@@ -67,7 +67,14 @@ enum XiaoheiStudio {
                   atlas.width == 1536, atlas.height == 4608 else { continue }
             let cells = Pose.allCases.compactMap { pose -> CGImage? in
                 let i = pose.rawValue
-                return atlas.cropping(to:CGRect(x:i%3*512,y:i/3*512,width:512,height:512))
+                guard let cell = atlas.cropping(to: CGRect(x:i%3*512,y:i/3*512,width:512,height:512)) else { return nil }
+                // A CGImage crop still references the whole, color-managed atlas.
+                // Materialize a display-ready plate once instead of converting on every repaint.
+                guard let bitmap = CGContext(data:nil, width:512, height:512, bitsPerComponent:8,
+                    bytesPerRow:0, space:CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue) else { return cell }
+                bitmap.draw(cell, in:CGRect(x:0,y:0,width:512,height:512))
+                return bitmap.makeImage() ?? cell
             }
             if cells.count == Pose.allCases.count {return cells}
         }
@@ -561,17 +568,7 @@ enum XiaoheiStudio {
                 // Use the exact standing cheek until the eye is shut.
                 let size = Pose.stand.registration.scale/Pose.sleep.registration.scale
                 c.scaleBy(x:size,y:size)
-                c.translateBy(x:-379,y:-213)
-                c.move(to:CGPoint(x:271,y:217))
-                c.addCurve(to:CGPoint(x:373,y:315),control1:CGPoint(x:282,y:272),control2:CGPoint(x:307,y:310))
-                c.addLine(to:CGPoint(x:508,y:319))
-                c.addLine(to:CGPoint(x:508,y:45))
-                c.addLine(to:CGPoint(x:250,y:45))
-                c.addLine(to:CGPoint(x:250,y:217))
-                c.closePath()
-                c.clip()
-                paint(.stand,in:c)
-                XiaoheiStudio.blink(.stand,in:c,amount:max(blink,close))
+                XiaoheiStudio.standingHead(in: c, blink: max(blink, close))
                 pin = CGPoint(x:center.x-66*size,y:center.y-83*size)
             } else if chin < 0.86 {
                 c.rotate(by:angle)
@@ -668,13 +665,378 @@ enum XiaoheiStudio {
         case .run: eye(412,286,39,64,-0.43)
         case .portrait: eye(159,223,58,76,0.07); eye(273,223,58,76,-0.07)
         case .stand: eye(432,194,47,75,-0.34)
+        case .tap: eye(318,264,47,67,0.49)
         case .sit: eye(243,228,62,75,0.06); eye(340,220,42,68,-0.19)
         default:break
         }
     }
 
+    // Eye anchors are in the same 512-point plates as the ear pins. Transform
+    // the glasses with the skull, including the brief front view during a turn.
+    private static func shades(_ pose: Pose, stride: Stride?, in c: CGContext) {
+        c.saveGState()
+        defer { c.restoreGState() }
+        let ink = CatRenderer.rgb(0x181820).cgColor
+        func frame(_ x: CGFloat, _ y: CGFloat, _ angle: CGFloat, _ span: CGFloat, _ width: CGFloat) {
+            c.translateBy(x: x, y: y)
+            c.rotate(by: angle)
+            c.setLineCap(.round)
+            c.setStrokeColor(ink)
+            c.setLineWidth(10)
+            c.move(to: CGPoint(x: span > 0 ? -span/2 : -width * 1.38, y: -26))
+            c.addLine(to: CGPoint(x: span/2, y: -15))
+            c.strokePath()
+            for mid in (span > 0 ? [-span/2, span/2] : [0]) {
+                let box = CGRect(x: mid - width/2, y: -47, width: width, height: 98)
+                let lens = CGPath(roundedRect: box, cornerWidth: 31, cornerHeight: 34, transform: nil)
+                c.setFillColor(CatRenderer.rgb(0x292c3a).cgColor)
+                c.setStrokeColor(ink)
+                c.setLineWidth(8)
+                c.addPath(lens)
+                c.drawPath(using: .fillStroke)
+                c.setStrokeColor(CatRenderer.rgb(0xbbd8f4, 0.78).cgColor)
+                c.setLineWidth(7)
+                c.move(to: CGPoint(x: mid - width * 0.27, y: -4))
+                c.addLine(to: CGPoint(x: mid - width * 0.06, y: -28))
+                c.strokePath()
+            }
+        }
+        if let stride {
+            if stride.rotatedFace {
+                let yaw = stride.state.headYaw * stride.facing
+                frame(stride.headCenter.x + yaw * 52, stride.headCenter.y - 4,
+                      stride.state.headRoll * stride.facing, 92, 83)
+                return
+            }
+            c.concatenate(stride.headTransform)
+        }
+        switch pose {
+        case .portrait: frame(216, 223, 0, 115, 106)
+        case .walk: frame(396, 250, -0.42, 0, 84)
+        case .run: frame(411, 285, -0.43, 0, 84)
+        case .stand: frame(431, 194, -0.34, 0, 95)
+        case .sit: frame(294, 224, -0.08, 99, 89)
+        case .stalk: frame(330, 338, 0.1, 93, 84)
+        case .wiggle: frame(370, 285, -0.22, 0, 82)
+        case .sniff: frame(321, 278, 0.02, 99, 90)
+        case .arch: frame(305, 244, 0.35, 0, 92)
+        case .crouch: frame(372, 257, -0.55, 0, 94)
+        case .flip: frame(330, 285, -0.14, 90, 80)
+        case .land: frame(299, 307, -0.06, 91, 84)
+        case .leap: frame(396, 130, -0.65, 0, 85)
+        case .hop: frame(269, 127, 0, 87, 79)
+        case .catchButterfly: frame(305, 134, -0.73, 0, 84)
+        case .observe: frame(379, 238, -0.45, 98, 90)
+        case .wave: frame(195, 216, -0.15, 99, 89)
+        case .peek: frame(229, 283, 0.16, 100, 90)
+        case .climb: frame(323, 141, -0.57, 0, 91)
+        case .sign: frame(263, 205, 0, 103, 93)
+        case .paw: frame(329, 266, 0.51, 0, 92)
+        case .tap: frame(324, 269, 0.49, 0, 91)
+        case .kick: frame(184, 185, -0.31, 88, 79)
+        case .watch: frame(345, 274, -0.58, 93, 83)
+        case .sleep, .stretch, .shake:
+            // The closed-eye holds leave the glasses off while resting.
+            break
+        }
+    }
+
+    private static func standingHead(in c: CGContext, blink: CGFloat) {
+        c.translateBy(x:-379,y:-213)
+        c.move(to:CGPoint(x:271,y:217))
+        c.addCurve(to:CGPoint(x:373,y:315),control1:CGPoint(x:282,y:272),control2:CGPoint(x:307,y:310))
+        c.addLine(to:CGPoint(x:508,y:319))
+        c.addLine(to:CGPoint(x:508,y:45))
+        c.addLine(to:CGPoint(x:250,y:45))
+        c.addLine(to:CGPoint(x:250,y:217))
+        c.closePath()
+        c.clip()
+        paint(.stand,in:c)
+        XiaoheiStudio.blink(.stand,in:c,amount:blink)
+    }
+
+    private static func drawBow(at pin: CGPoint, scale: CGFloat, in c: CGContext) {
+        let bow=NSAttributedString(string:"🎀",attributes:[.font:NSFont.systemFont(ofSize:12/scale)])
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current=NSGraphicsContext(cgContext:c,flipped:true)
+        bow.draw(at:CGPoint(x:pin.x-bow.size().width/2,y:pin.y-bow.size().height/2))
+        NSGraphicsContext.restoreGraphicsState()
+    }
+
+    // Coordinates in the same foot space as the walk cycle. In the first
+    // half of its cycle a paw bears weight and pulls. In the second it clears
+    // the board, folds at the wrist, then reaches forward for the next pull.
+    struct Stroke {
+        let x, lift, load, extent: CGFloat
+        init(_ phase: CGFloat, near: Bool, sand: Bool = false) {
+            let a = phase / (2 * .pi) + (near ? 0 : 0.5)
+            let u = a - floor(a)
+            let ease = XiaoheiVolume.ease
+            let draw = ease(u/0.49) - ease((u-0.55)/0.41)
+            lift = ease((u-0.49)/0.22) * (1-ease((u-0.74)/0.24))
+            load = (1-ease((u-0.42)/0.08)) * ease(u/0.07)
+            extent = (near ? 0 : 4) + (sand ? 31 : 37)
+            x = extent - (sand ? 23 : 19)*draw
+        }
+    }
+
+    private static let coatGradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+        colors: [CatRenderer.rgb(0x443a32).cgColor, Stride.nearInk.cgColor, CatRenderer.rgb(0x302923).cgColor] as CFArray,
+        locations: [0, 0.54, 1])!
+
+    private struct ContactRig {
+        let p: CatRenderer.WalkerPose
+        let hip, chest, head: CGPoint
+        let angle, reach, sit, weight, breath: CGFloat
+        let digging, drinking: Bool
+        let near, far: Stroke
+        let size: CGFloat = 0.43
+        // Contact point on the chin of the original lowered-head painting.
+        let lip = CGPoint(x: 33, y: 84)
+
+        init(_ pose: CatRenderer.WalkerPose) {
+            p = pose
+            let b = pose.beat
+            drinking = pose.contact == .drinking
+            digging = pose.contact == .burying
+            reach = pose.scratchStretch
+            sit = pose.squat
+            near = Stroke(pose.phase, near: true, sand: digging)
+            far = Stroke(pose.phase, near: false, sand: digging)
+            breath = sin(pose.time * 2.55) * 0.85
+            // The shoulder rolls over the supporting leg. The pelvis counters
+            // the pull, while the two rear feet stay at their planted anchors.
+            weight = (near.load - far.load) * reach
+            let pull = (near.load + far.load) * reach
+            let rock = sin(2*pose.phase - 0.7) * reach
+            hip = CGPoint(x: -21 - 7*sit - 3*reach + 1.6*rock + 2*b.lean,
+                          y: -40 + 19*sit - 10*reach + 0.6*breath + 1.6*pull)
+            chest = CGPoint(x: 15 + 3*b.lean + 3*reach - 5*sit + 2.2*rock,
+                            y: -41 + 7*b.lean + 17*reach + 3*sit + 2.0*pull + breath - 2*b.swallow)
+            let feed = pose.contact == .eating || drinking
+            let dip = b.dip
+            let aim: CGFloat = drinking ? -0.025 : -0.08
+            let neutral: CGFloat = -0.56 - 0.12*b.rest - 0.11*b.swallow + 0.055*b.chew
+            angle = neutral + (aim-neutral)*dip + (digging ? 0.49 : 0.27)*reach + 0.045*weight
+            var h = CGPoint(x: 45 - 5*sit + 2.8*rock + 2*b.lean - 3*b.swallow,
+                            y: -74 + 4*sit + (digging ? 22 : 14)*reach + 2*pull + 1.6*weight)
+            h.y += breath - 5*b.rest - 6*b.swallow + 2.8*b.chew
+            if feed {
+                // Settle onto the front paws before reaching for the next bite.
+                h.x -= 8*b.lean + 4*b.rest
+                let target = pose.muzzleTarget ?? CGPoint(x: 50, y: -23)
+                let jaw = lip.applying(CGAffineTransform(rotationAngle: aim))
+                let x = max(23, min(52, target.x - jaw.x*size - (drinking ? 3 : 0)))
+                let y = max(-70, min(-48, target.y - jaw.y*size - (drinking ? 10 : 0)))
+                h.x += (x - h.x)*dip
+                h.y += (y - h.y)*dip
+                // A lap barely nods the head. Most of the travel is the tongue.
+                if drinking { h.y -= 1.5 * (1 - pose.lap) * dip }
+            }
+            head = h
+        }
+
+        func draw(in c: CGContext) {
+            c.saveGState()
+            defer { c.restoreGState() }
+            c.translateBy(x: CatRenderer.walkerFeet.x, y: CatRenderer.walkerFeet.y)
+            c.scaleBy(x: p.facing, y: 1)
+            c.setLineCap(.round)
+            c.setLineJoin(.round)
+            let ink = Stride.nearInk.cgColor
+            let dark = Stride.farInk.cgColor
+            let crease = XiaoheiArtwork.crease
+            func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
+            func curve(_ start: CGPoint, _ mid: CGPoint, _ end: CGPoint, _ color: CGColor, _ width: CGFloat) {
+                c.setStrokeColor(color)
+                c.setLineWidth(width)
+                c.move(to: start)
+                c.addQuadCurve(to: end, control: mid)
+                c.strokePath()
+            }
+            let hx = hip.x, hy = hip.y, sx = chest.x, sy = chest.y
+            // The base follows the pelvis. The tail tip lags the turn, with
+            // a curl up on a stretch and a relaxed drop during a swallow.
+            if p.contact == .eating || drinking {
+                c.setFillColor(CatRenderer.rgb(0x211c26,0.13).cgColor)
+                c.fillEllipse(in: CGRect(x: -46, y: -6, width: 80, height: 9))
+                c.fillEllipse(in: CGRect(x: -42, y: -4, width: 26, height: 6))
+                c.fillEllipse(in: CGRect(x: 7, y: -4, width: 25, height: 6))
+            }
+            let t = p.time*1.78
+            let curl = reach * (digging ? 0.62 : 1)
+            let wave = sin(t-0.6)
+            let knot = pt(-78 + 11*curl + 3*wave, -60 - 18*curl + 21*sit + 5*wave)
+            let tip = pt(knot.x - 11 + 26*curl + 3*sin(t-1.4),
+                         knot.y + 19 - 46*curl + 6*sin(t-1.25))
+            c.move(to: pt(hx-9,hy-8))
+            c.addCurve(to: knot, control1: pt(hx-31,hy-31+20*curl+4*sin(t)),
+                       control2: pt(knot.x+11,knot.y-9+24*curl))
+            c.addCurve(to: tip, control1: pt(knot.x-11,knot.y+9-24*curl),
+                       control2: pt(tip.x-1-22*curl,tip.y-8-3*curl))
+            c.setStrokeColor(ink)
+            c.setLineWidth(11.8)
+            c.strokePath()
+
+            // Continue the same coat shading across shoulder and haunch.
+            func fillCoat(_ foreground: Bool) {
+                if !foreground {
+                    c.setFillColor(dark)
+                    c.fillPath()
+                    return
+                }
+                c.saveGState()
+                c.clip()
+                c.drawLinearGradient(coatGradient, start: pt(hx,hy-24), end: pt(hx-6,hy+42),
+                                     options: [.drawsBeforeStartLocation,.drawsAfterEndLocation])
+                c.restoreGState()
+            }
+            func rear(_ front: Bool) {
+                let offset: CGFloat = front ? 0 : 14
+                let x = -35 + offset + 6*sit + 5*reach
+                let floor: CGFloat = front ? 0 : -3
+                let knee = hx + 10 + offset
+                c.move(to: pt(hx - 17 + offset, hy - 6))
+                c.addCurve(to: pt(x-8,floor-8), control1: pt(hx-22+offset,hy+11),
+                           control2: pt(x-9,floor-22))
+                c.addCurve(to: pt(x+9,floor-5), control1: pt(x-9,floor+3), control2: pt(x+8,floor+2))
+                c.addCurve(to: pt(knee,hy+4), control1: pt(x+5,floor-19), control2: pt(knee,hy+18))
+                c.closePath()
+                fillCoat(front)
+                if front {
+                    c.setLineWidth(0.74)
+                    c.setStrokeColor(crease)
+                    c.move(to: pt(knee,hy+4))
+                    c.addCurve(to: pt(x+8,floor-11), control1: pt(knee,hy+16), control2: pt(x+9,floor-19))
+                    c.strokePath()
+                }
+            }
+            func fore(_ isNear: Bool) {
+                let step = isNear ? near : far
+                let lane: CGFloat = isNear ? 0 : 10
+                let lift = step.lift * reach
+                let x = XiaoheiVolume.mix(17+lane, step.x, reach)
+                let floor = (isNear ? CGFloat(0) : -4) - (digging ? 11 : 6)*lift
+                let shoulder = pt(sx - 10 + lane, sy - (isNear ? weight : -weight)*2)
+                let elbow = pt(sx - 11 + lane - 4*reach - 4*lift, sy + 14 - 4*lift)
+                let wrist = pt(x-9-6*reach, floor-12+4*reach)
+                let toe = pt(x+10, floor-5)
+                let limb = CGMutablePath()
+                limb.move(to: shoulder)
+                limb.addCurve(to: pt(x-9, floor-6), control1: elbow, control2: wrist)
+                limb.addCurve(to: toe, control1: pt(x-8,floor+2), control2: pt(x+9,floor+2))
+                limb.addCurve(to: pt(x+6,floor-12), control1: pt(x+11,floor-8), control2: pt(x+10,floor-11))
+                limb.addCurve(to: pt(sx+11+lane,sy-1), control1: pt(x+3,floor-15-2*lift),
+                              control2: pt(sx+10+lane,sy+13))
+                limb.closeSubpath()
+                c.addPath(limb)
+                fillCoat(isNear)
+                if isNear {
+                    c.move(to: pt(shoulder.x,shoulder.y+6))
+                    c.addCurve(to: pt(x-8, floor-4), control1: elbow, control2: wrist)
+                    c.setStrokeColor(crease)
+                    c.setLineWidth(0.75)
+                    c.strokePath()
+                    if reach > 0.01 {
+                        c.saveGState()
+                        c.setAlpha(reach)
+                        curve(pt(x+8,floor-10),pt(x+2,floor-15),pt(sx+6,sy+3),crease,0.76)
+                        c.restoreGState()
+                    }
+                    curve(pt(x+5,floor-1),pt(x+6,floor-3),pt(x+4,floor-5),crease,0.7)
+                }
+                if reach * step.load > 0.05 {
+                    c.saveGState()
+                    c.setAlpha(reach * step.load)
+                    for d: CGFloat in [0, 3.2] {
+                        curve(pt(x+5+d,floor-4), pt(x+10+d,floor-4), pt(x+9+d,floor+0.4),
+                              CatRenderer.rgb(0xffe4b3).cgColor, 1.1)
+                    }
+                    c.restoreGState()
+                }
+            }
+            rear(false)
+            fore(false)
+            // A single back and belly contour spans the hips and shoulder.
+            // The chest sinks past the elbow, without scaling the hind legs.
+            c.move(to: pt(hx-20,hy))
+            c.addCurve(to: pt(hx+7,hy-24), control1: pt(hx-20,hy-17), control2: pt(hx-8,hy-27))
+            c.addCurve(to: pt(sx+6,sy-21), control1: pt(hx+22,hy-22), control2: pt(sx-6,sy-23))
+            c.addLine(to: head)
+            c.addCurve(to: pt(sx-1,sy+19-6*reach), control1: pt(head.x-1,head.y+25),
+                       control2: pt(sx+23,sy+16-5*reach))
+            c.addCurve(to: pt(hx-16,hy+14), control1: pt(sx-21,sy+26-11*reach),
+                       control2: pt(hx-9,hy+20))
+            c.closePath()
+            fillCoat(true)
+            rear(true)
+            fore(true)
+            face(in: c)
+        }
+
+        func face(in c: CGContext) {
+            c.translateBy(x: head.x, y: head.y)
+            c.rotate(by: angle)
+            c.scaleBy(x: size, y: size)
+            let b = p.beat
+            // Clip only the painted cheek, leaving the original tapping paw
+            // behind. The neck and both paws now follow independent joints.
+            c.saveGState()
+            c.translateBy(x: -287, y: -246)
+            c.move(to: CGPoint(x: 196, y: 228))
+            c.addCurve(to: CGPoint(x: 310, y: 335), control1: CGPoint(x: 195,y: 300),
+                       control2: CGPoint(x: 254,y: 345))
+            c.addLine(to: CGPoint(x: 381,y: 310))
+            c.addLine(to: CGPoint(x: 390,y: 108))
+            c.addLine(to: CGPoint(x: 193,y: 108))
+            c.closePath()
+            c.clip()
+            paint(.tap, in: c)
+            let accessory = CatRenderer.walkerLook.accessory
+            if accessory == .shades {
+                c.translateBy(x: -2, y: -6)
+                shades(.tap, stride: nil, in: c)
+            }
+            else { blink(.tap, in: c, amount: b.blink) }
+            c.restoreGState()
+            if accessory == .bow { drawBow(at: CGPoint(x: -58, y: -103), scale: size, in: c) }
+            guard p.contact == .eating || drinking else { return }
+            c.translateBy(x: lip.x, y: lip.y)
+            let ink = Stride.nearInk.cgColor
+            let pink = CatRenderer.rgb(0xff9394).cgColor
+            if drinking && p.lap > 0.015 {
+                let tip = CGPoint(x: 7*p.lap, y: 24*p.lap)
+                c.move(to: CGPoint(x: -8, y: -5))
+                c.addQuadCurve(to: tip, control: CGPoint(x: -6, y: tip.y+3))
+                c.addQuadCurve(to: CGPoint(x: 6, y: -5), control: CGPoint(x: 15,y: tip.y+4))
+                c.closePath()
+                c.setFillColor(pink)
+                c.fillPath()
+            } else if !drinking {
+                // Draw a tucked lower jaw and a small flake held between bites.
+                let height = 7 + 7*b.morsel - 4*b.chew
+                c.setFillColor(ink)
+                c.fillEllipse(in: CGRect(x: -21, y: height-17, width: 27, height: 17))
+                if b.morsel > 0.02 {
+                    let w = 20*b.morsel*(1-0.5*b.chew)
+                    c.setFillColor(CatRenderer.rgb(0xffae59).cgColor)
+                    c.fillEllipse(in: CGRect(x: -0.45*w,y: 0,width: w,height: w*0.57))
+                }
+                c.setStrokeColor(XiaoheiArtwork.crease)
+                c.setLineWidth(1.8)
+                c.move(to: CGPoint(x: -15, y: 0))
+                c.addQuadCurve(to: CGPoint(x: 6, y: -2), control: CGPoint(x: -6,y: height*0.74))
+                c.strokePath()
+            }
+        }
+    }
+
     static func draw(_ p:CatRenderer.WalkerPose, state s:XiaoheiRig.State, in c:CGContext) -> Bool {
         guard !cells.isEmpty, let pose=select(p,s) else {return false}
+        if p.desktopActor, p.contact != .none, p.contact != .fishing {
+            ContactRig(p).draw(in: c)
+            return true
+        }
         let feet=CatRenderer.walkerFeet, act=s.performance
         let direction = p.trick == nil ? (p.xiaoheiMotion?.heading ?? p.turnScale ?? p.facing) : p.facing
         let facing:CGFloat = direction < 0 ? -1:1
@@ -745,14 +1107,18 @@ enum XiaoheiStudio {
             }
         } else {
             paint(pose,in:c)
+            if pose == .portrait && p.contact == .fishing {
+                // Cover the two planted forelegs before drawing the raised pair.
+                c.setFillColor(Stride.nearInk.cgColor)
+                c.fillEllipse(in: CGRect(x: 145, y: 322, width: 140, height: 145))
+            }
             blink(pose,in:c,amount:s.blink)
         }
+        if p.desktopActor && CatRenderer.walkerLook.accessory == .shades && rest == nil {
+            shades(pose, stride: stride, in: c)
+        }
         if CatRenderer.walkerLook.accessory == .bow {
-            let bow=NSAttributedString(string:"🎀",attributes:[.font:NSFont.systemFont(ofSize:12/a.scale)])
-            NSGraphicsContext.saveGraphicsState()
-            NSGraphicsContext.current=NSGraphicsContext(cgContext:c,flipped:true)
-            bow.draw(at:CGPoint(x:pin.x-bow.size().width/2,y:pin.y-bow.size().height/2))
-            NSGraphicsContext.restoreGraphicsState()
+            drawBow(at: pin, scale: a.scale, in: c)
         }
         if pose == .sign, let text=p.signLines.first {
             let line=NSAttributedString(string:text,attributes:[.font:NSFont.systemFont(ofSize:26,weight:.semibold),.foregroundColor:NSColor.black])

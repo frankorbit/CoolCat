@@ -170,6 +170,9 @@ checkSelection(original)
 print("PASS: serialized knock, pack precedence, classic isolation, demo admission, RoamView, letter and pet interaction")
 
 // Exercise the same live settings as the Appearance pane without touching the app's domain.
+for key in PhysicalKey.allCases {
+    precondition(KeyboardLayout.lookup[key.visualKey] != nil, "No visible key for \(key)")
+}
 let savedTheme = settings.keyboardTheme
 let savedLegends = settings.showKeyLegends
 let desk = CatPhysics()
@@ -256,6 +259,24 @@ func visibleRows(_ image: CGImage) -> Int {
         }
     }
     return rows
+}
+// The visitor and desktop use the same floor and settle before lifting off.
+for side: CGFloat in [-1,1] {
+    var pose = basic
+    pose.facing = side
+    pose.moveBlend = 0
+    let rest = pixels(walker(pose))
+    pose.pose = .land
+    pose.landProgress = 1
+    precondition(pixels(walker(pose)) == rest)
+    pose.pose = .stand
+    for trick in RoamDirector.Trick.allCases {
+        for t in [CGFloat.zero,trick.duration] {
+            pose.trick = (trick,t)
+            precondition(SiamesePet.needsLivePose(pose))
+            precondition(pixels(walker(pose)) == rest)
+        }
+    }
 }
 let oldHeight = visibleRows(desktopPose(basic, CatRenderer.walkerArtScale))
 var heights = [Int]()
@@ -408,6 +429,29 @@ do {
     turn.injuries = [.limp]
     let pivot = SiamesePet.transition(turn, cycles: 1, scale: 1)
     precondition(pivot.front.toe.y < pivot.farFront.toe.y)
+    // A tiny change across the old 0.99 cutoff must not switch rigs.
+    for direction: CGFloat in [1, -1] {
+        for limp in [false, true] {
+            for step in 0..<8 {
+                func silhouette(_ magnitude: CGFloat) -> Data {
+                    var p = CatRenderer.WalkerPose(pose: .walk,
+                        phase: 2 * CGFloat.pi * CGFloat(step) / 8 * 59.28 / 44,
+                        facing: direction, air: 0, time: 2, blink: false)
+                    p.turnScale = direction * magnitude
+                    p.moveBlend = 1
+                    p.runBlend = 0
+                    p.injuries = limp ? [.limp] : []
+                    return pixels(canvas(190, 190) { CatRenderer.drawWalker(in: $0, pose: p) })
+                }
+                let a = silhouette(0.991), b = silhouette(0.989)
+                var changed = 0
+                for i in stride(from: 3, to: a.count, by: 4) {
+                    if abs(Int(a[i]) - Int(b[i])) >= 64 { changed += 1 }
+                }
+                precondition(changed < 100, "Turn discontinuity at step \(step), \(changed) pixels")
+            }
+        }
+    }
     var combination = SiameseDress(turn)
     combination.injuries = Set(FightInjury.allCases)
     var r = SiameseIdle.Interaction()
@@ -523,8 +567,13 @@ for button in [0, 1] {
 // frame with and without the wrap. It belongs above and behind the toes.
 let savedInjuries = MyInjuries.shared.state
 MyInjuries.shared.state = InjuryState()
-let mouseBare = pixels(mouseFrame())
 MyInjuries.shared.state.add([.limp], at: Date())
+let control = canvas(720, 640) { g in
+    g.scaleBy(x: 2, y: 2)
+    onMouse.siamese.draw(in: g, physics: onMouse, paintWristWrap: false)
+}
+try save(control, "mouse-no-wrap")
+let mouseBare = pixels(control)
 let wrapped = mouseFrame()
 checkShoulder(wrapped)
 try save(wrapped, "mouse-injured")
@@ -540,6 +589,7 @@ for y in 435..<535 {
         }
     }
 }
+print("Same-pose cuff: forearm=\(forearmGauze) toes=\(toeGauze)")
 precondition(forearmGauze > 180 && toeGauze < 20, "Bandage slipped onto mouse toes")
 MyInjuries.shared.state = savedInjuries
 settings.showMouseBadges = savedMouseBadges
@@ -581,3 +631,99 @@ precondition(dancing.currentDanceMove != nil && dancing.danceAmount > 0.5)
 try save(seated(dancing), "music")
 library.select(nil)
 print("PASS: live and packed visitors, 7 injuries, three bites, 3 drinks, mouse, hind foot and music")
+
+// The shared rig must take its skin from the rendered pet, not global selection.
+for skin in [VectorCatSkin.calico, .tiger] {
+    let name = skin == .tiger ? "tiger" : "calico"
+    let pet = library.pet(id: skin.rawValue)!
+    let option = CoatOption.pet(pet.id)
+    precondition(pet.validate().isEmpty && library.isBuiltIn(id: pet.id))
+    precondition(options.filter { $0 == option }.count == 1 && options.contains(.pet("calico")))
+    precondition(!VectorCatSkin.supports("calico"))
+    settings.accessory = .none
+    library.select(spec)
+    let siamese = pixels(seated())
+    let empty = pixels(seated(away))
+    let thumbnail = CoatThumbnails.shared.image(for: option)!
+    checkSelection(updated)
+    try save(thumbnail, name + "-thumb")
+    library.select(pet)
+    precondition(CoatOption.current == option && settings.supportsRoamTricks)
+    precondition(UserDefaults.standard.string(forKey: "CoolCat.CustomPetID") == pet.id)
+    precondition(pixels(seated(away)) == empty)
+    precondition(pixels(seated()) != siamese)
+    // The cub rests just above the keycaps, then raises its head to yawn.
+    let restingHead = skin == .tiger ? CGPoint(x: 166, y: 192) : CGPoint(x: 145, y: 104)
+    let resting = CatPhysics()
+    precondition(CatRenderer.hitTest(point: restingHead, physics: resting, showPermissionPill: false) == .head)
+    if skin == .tiger {
+        let raised = CatPhysics()
+        raised.debugForceIdle(.yawn, age: IdleAction.yawn.duration * 0.48)
+        advance(raised, 1)
+        let center = VectorCatRig.head(in: raised)
+        precondition(center.y < restingHead.y - 36)
+        precondition(CatRenderer.hitTest(point: center, physics: raised, showPermissionPill: false) == .head)
+        precondition(CatRenderer.hitTest(point: center, physics: resting, showPermissionPill: false) != .head)
+    }
+    try save(seated(), name)
+    let profile = CatProfile(name: "", breed: pet.name, coat: settings.coatTheme.rawValue,
+                             eye: settings.eyeTheme.rawValue, petID: pet.id, accessory: CatAccessory.none.rawValue, petSpec: pet)
+    precondition(pixels(walker(basic)) != pixels(walker(basic, guest: guest)))
+    for action in IdleAction.allCases {
+        let model = CatPhysics()
+        model.debugForceIdle(action, age: action.duration * 0.48)
+        advance(model, 1)
+        try save(seated(model), name + "-" + action.rawValue)
+    }
+    for i in 0..<(poses.count + RoamDirector.Trick.allCases.count) {
+        var p = basic
+        if i < poses.count {
+            p.pose = poses[i]
+        } else {
+            p.pose = .stand
+            let trick = RoamDirector.Trick.allCases[i - poses.count]
+            p.trick = (trick, trick.duration * 0.5)
+        }
+        p.poseAge = 1.8
+        p.peekEdge = .left
+        p.peekReveal = 1
+        p.signLines = ["CoolCat"]
+        p.curl = 1
+        p.air = 0.5
+        p.shake = 0.5
+        p.tap = 0.5
+        p.kickTime = RoamDirector.Kick.contact
+        for facing: CGFloat in [-1, 1] {
+            p.facing = facing
+            let frame = walker(p)
+            precondition(pixels(frame) == pixels(walker(p, guest: profile)))
+            precondition(pixels(frame) != pixels(walker(p, guest: guest)), "wrong skin at pose \(i)")
+            try save(frame, name + "-\(facing < 0 ? "left" : "right")-\(i)")
+        }
+    }
+    if skin == .tiger {
+        // Keep all other input fixed across the old renderer switch and the
+        // turn midpoint. Large silhouette or gear jumps are visible at 1x.
+        for heading: CGFloat in [-1,1] {
+            for hurt in [false,true] {
+                var p = basic
+                p.facing = heading
+                p.injuries = hurt ? [.tornEar,.limp] : []
+                for running in [false,true] {
+                    p.pose = running ? .run : .walk
+                    p.runBlend = running ? 0.125 : 0
+                    p.turnScale = running ? heading : 0
+                    let before = pixels(walker(p))
+                    if running { p.runBlend = 0.12501 } else { p.turnScale = heading * 0.001 }
+                    let after = pixels(walker(p))
+                    let changed = zip(before,after).filter { abs(Int($0.0) - Int($0.1)) >= 32 }.count
+                    precondition(changed < 600, "tiger gait discontinuity: \(changed) colour channels")
+                }
+            }
+        }
+    }
+    let visiting = pixels(walker(basic))
+    library.select(spec)
+    precondition(pixels(seated()) == siamese && pixels(walker(basic, guest: profile)) == visiting)
+    print("PASS: \(name), desk, thumbnail, local/visitor identity, both directions")
+}

@@ -29,7 +29,7 @@ namespace coolcat {
 
 class RoamShell {
     static float desktopScale() {
-        return CatRenderer::walkerArtScale * ((CatSettings::shared().customPetID=="siamese-v2" && animation::library.get(3))?1.65f:1.f);
+        return CatRenderer::walkerArtScale * CatRenderer::desktopMagnification(CatSettings::shared().customPetID.value_or(""));
     }
 public:
     RoamDirector roam;
@@ -192,7 +192,9 @@ public:
         // 走路速度、跳跃距离跟着侧身小猫的体型放大
         world.scale=k*CatRenderer::walkerArtScale;
         roam.artMagnification=walkerK/world.scale;
-        roam.allowsTricks=roam.artMagnification>1 && bool(animation::library.get(1));
+        const auto petID=settings.customPetID.value_or("");
+        roam.allowsTricks=roam.artMagnification>1 &&
+            (animation::library.get(1,petID) || animation::vectorPet(petID));
         world.screenTop = visible.maxY();
         // 光标逗猫：只看小猫这块屏幕上的光标；设置里关了就当没有
         const Pt mouse = engine.lastMouseLocation();

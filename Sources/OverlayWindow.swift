@@ -11,6 +11,10 @@ final class CatCanvasView: NSView {
     private var dragStartScreenPt: CGPoint = .zero
     private var dragStartWindowOrigin: CGPoint = .zero
     private var isShowingOpenHand = false
+    private var desktopHover = false
+    func resetDesktopHover() {
+        if desktopHover { desktopHover = false; needsDisplay = true }
+    }
 
     override var isFlipped: Bool { true }
     override var isOpaque: Bool { false }
@@ -26,8 +30,11 @@ final class CatCanvasView: NSView {
         ctx.scaleBy(x: scaleX, y: scaleY)
 
         let status = InputEngine.shared.status
+        let highlight = physics.desktopHomeActive && desktopHover && !isDragging
+        DesktopHover.begin(ctx, active: highlight)
         CatRenderer.draw(in: ctx, physics: physics, showPermissionPill: status.needsAttention,
                          permissionPillText: status.permissionPillText)
+        DesktopHover.end(ctx, active: highlight)
 
         ctx.restoreGState()
     }
@@ -43,10 +50,8 @@ final class CatCanvasView: NSView {
     }
 
     /// Called on every 60fps tick to handle smart click-through AND petting strokes.
-    func updateHoverAndClickThrough() {
+    func updateHoverAndClickThrough(at screenPt: CGPoint = NSEvent.mouseLocation) {
         guard let win = window else { return }
-        let screenPt = NSEvent.mouseLocation
-        let showPill = InputEngine.shared.status.needsAttention
 
         if isDragging {
             win.ignoresMouseEvents = false
@@ -54,6 +59,7 @@ final class CatCanvasView: NSView {
         }
 
         guard let pt = canvasPoint(fromScreenPoint: screenPt) else {
+            resetDesktopHover()
             lastHoverCanvasPt = nil
             if !win.ignoresMouseEvents {
                 win.ignoresMouseEvents = true
@@ -62,7 +68,10 @@ final class CatCanvasView: NSView {
             return
         }
 
-        let zone = CatRenderer.hitTest(point: pt, physics: physics, showPermissionPill: showPill)
+        let zone = CatRenderer.hitTest(point: pt, physics: physics, showPermissionPill: InputEngine.shared.status.needsAttention)
+        let enabled = !CatSettings.shared.fullClickThrough || NSEvent.modifierFlags.contains(.option)
+        let highlight = physics.desktopHomeActive && zone != .none && (enabled || zone == .permissionPill)
+        if desktopHover != highlight { desktopHover = highlight; needsDisplay = true }
 
         // Petting triggers strictly on the cat's head (never on keyboard or torso)!
         if zone == .head {

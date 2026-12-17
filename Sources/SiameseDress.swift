@@ -37,7 +37,7 @@ struct SiameseDress {
     }
 
     init?(_ card: CatProfile?, time: Double) {
-        guard let card, ArenaLibrary.pet(card) == SiamesePet.id else { return nil }
+        guard let card, VectorCatSkin.supports(ArenaLibrary.pet(card)) else { return nil }
         accessory = CatAccessory(rawValue: card.accessory) ?? .none
         injuries = Set((card.injuries ?? []).compactMap(FightInjury.init(rawValue:)))
         santa = card.siameseSanta == true
@@ -184,7 +184,7 @@ struct SiameseDress {
         art.earDetail = earWrap(54, -67, 4.2, 0.61)
     }
 
-    func side(_ r: inout SiameseResponse, support: Bool = false, packed: Bool = false) {
+    func side(_ r: inout SiameseResponse, support: Bool = false, cub: Bool = false, packed: Bool = false) {
         guard active else { return }
         r.earDetail = earWrap(293, 141, 3.42, -0.16)
         r.nearLid = max(bruise, lid)
@@ -217,7 +217,10 @@ struct SiameseDress {
                 if injuries.contains(.limp) {
                     let angle = atan2(joint.x - wrist.x, wrist.y - joint.y)
                     art.at(wrist.x, wrist.y, unit, angle) { art.wrap() }
-                    if support { art.crutch(at: wrist) }
+                    if support {
+                        if cub { art.cubCrutch(at: wrist, facingRight: frontal > 1) }
+                        else { art.crutch(at: wrist) }
+                    }
                 }
             }
         }
@@ -525,6 +528,27 @@ private struct SiameseGear: SiameseInk {
                 stroke(layer,0xa37c6b,1)
             }
         }
+    }
+
+    // Standing cub uses the run rig, not the walk rig. Its feet are on
+    // y = 470 and it turns in camera space without mirroring the context.
+    func cubCrutch(at wrist: CGPoint, facingRight: Bool) {
+        let side: CGFloat = facingRight ? 1 : -1
+        let x = wrist.x + side * 35
+        let y = wrist.y - 101
+        let foot = x + side * 11
+        let floor: CGFloat = 470
+        glow(foot, floor - 1, 34, 6, 0x341527, 0.35)
+        let shaft = path(x,y).to(foot,floor-8)
+        stroke(shaft,0x5d3025,15)
+        stroke(shaft,0xd69048,10)
+        stroke(path(x-2,y).to(foot-2,floor-11),0xffdfa1,2.5)
+        stroke(path(foot,floor-12).to(foot,floor-9),0x4e3331,18)
+        let pad = path(x-27,y-6).arcTo(x,y+7,x+27,y-6)
+        stroke(pad,0x4a2924,22)
+        stroke(pad,0x995847,17)
+        stroke(path(x-25,y-8).arcTo(x,y+4,x+25,y-8),0xf4b985,3)
+        stroke(path(x+side*5,wrist.y+15).to(wrist.x,wrist.y+15),0x6e4026,11)
     }
 
     func crutch(at wrist: CGPoint) {

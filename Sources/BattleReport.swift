@@ -72,10 +72,11 @@ struct BattleReport: Decodable, Equatable {
         let actionId: String
         let miss, crit, parry: Bool
         let parts: [Part]
-        var label: String {
+        var label: String { label(skill: nil) }
+        func label(skill: String?) -> String {
             if miss { return "闪避" }
             if parry { return "格挡" }
-            let name = ["claws":"幻影连爪", "moon":"月牙突袭", "counter":"极限反击",
+            let name = skill ?? ["claws":"幻影连爪", "moon":"月牙突袭", "counter":"极限反击",
                         "finale":"星夜狂舞", "decider":"抢先命中"][actionId] ?? ""
             return (crit ? "暴击 " : "") + name + " −\(damage)"
         }

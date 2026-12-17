@@ -110,11 +110,23 @@ inline void CatRenderer::drawWalker(Canvas& ctx, const WalkerPose& pose) {
     const CatCoatTheme coat = look.coat;
     refreshWalkerPet(coat);
     auto identity=visitorLook && visitorLook->petID ? *visitorLook->petID : (pet?pet->id:std::string());
-    if(!identity.empty() && animation::walker(ctx,pose,identity,look.accessory,visitorLook.has_value())) {
+    std::optional<Pt> mouth;
+    if(!identity.empty() && animation::walker(ctx,pose,identity,look.accessory,visitorLook.has_value(),mouth)) {
+        if(pose.pose==RoamPose::curl && pose.asleep) {
+            auto head=curledHeadCenter(pose.curl);
+            float x=pose.facing<0?walkerCanvas.width-head.x:head.x;
+            drawSleepZs(ctx,{x+pose.facing*18,head.y-44},pose.facing,pose.time);
+        }
+        if(pose.feedAge && pose.pose!=RoamPose::climb && pose.pose!=RoamPose::peek)
+            drawVisitorFishOverlay(ctx,pose,*pose.feedAge,mouth);
         if(pose.pose==RoamPose::sign) drawSignBoard(ctx,pose);
+        if(pose.petting>0.05f && pose.pose!=RoamPose::climb && pose.pose!=RoamPose::peek)
+            drawVisitorPetHearts(ctx,pose);
+        if(pose.musicBeat && pose.musicNotes && (pose.pose==RoamPose::sit || pose.pose==RoamPose::stand))
+            drawVisitorMusicNotes(ctx,pose,walkerPalette(coat,look.eye).eye);
         if(pose.pose==RoamPose::curl && pose.focusLeft)
             drawFocusTomato(ctx,pose.facing<0?walkerCanvas.width-focusTomatoX:focusTomatoX,walkerFeet.y,*pose.focusLeft,pose.curl);
-        if(pose.trinket && pose.pose!=RoamPose::peek && pose.pose!=RoamPose::climb) {
+        if(!mouth && pose.trinket && pose.pose!=RoamPose::peek && pose.pose!=RoamPose::climb) {
             ctx.saveGState(); ctx.translateBy(walkerFeet.x+(pose.facing<0?-46:46),walkerFeet.y-51);
             drawTrinket(ctx,*pose.trinket); ctx.restoreGState();
         }
@@ -2450,10 +2462,10 @@ inline void CatRenderer::drawSideHeadphones(Canvas& ctx, float r, const Color& a
 }
 
 /// 客人猫吃小鱼干：小鱼干从上方掉进胸前，分三口啃完 + 碎渣 + 满足爱心
-inline void CatRenderer::drawVisitorFishOverlay(Canvas& ctx, const WalkerPose& pose, float age) {
+inline void CatRenderer::drawVisitorFishOverlay(Canvas& ctx, const WalkerPose& pose, float age, std::optional<Pt> contact) {
     const float localHoldX = walkerFeet.x + 26;
-    const float holdX = pose.facing < 0 ? walkerCanvas.width - localHoldX : localHoldX;
-    const float holdY = walkerFeet.y - 54;
+    const float holdX = contact ? contact->x : (pose.facing < 0 ? walkerCanvas.width - localHoldX : localHoldX);
+    const float holdY = contact ? contact->y + 4 : walkerFeet.y - 54;
     const float fall = 0.45f;
     float fishY;
     if (age < fall) {

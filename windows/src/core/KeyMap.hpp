@@ -441,8 +441,8 @@ struct KeyboardLayout {
                 // Row 4: 15.0u total (Spacebar row -> lands on TOP row closest to the cat!)
                 {
                     {K::leftControl, 1.25f, false}, {K::leftOption, 1.25f, false}, {K::leftCommand, 1.25f, false},
-                    {K::space, 6.25f, false},
-                    {K::rightCommand, 1.0f, false}, {K::rightOption, 1.0f, false},
+                    {K::space, 5.25f, false},
+                    {K::rightCommand, 1.0f, false}, {K::rightOption, 1.0f, false}, {K::fn, 1.0f, false},
                     {K::arrowLeft, 1.0f, false}, {K::arrowDown, 1.0f, false}, {K::arrowRight, 1.0f, false},
                 },
             };

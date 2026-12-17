@@ -2,6 +2,11 @@ import AppKit
 
 // Render original choreography in mat coordinates. The opponent, title, score,
 // rail and background belong to the receiver; do not bake these into either layer.
+let petID = CommandLine.arguments.dropFirst(2).first ?? VectorCatSkin.siamese.rawValue
+guard let skin = VectorCatSkin(rawValue: petID) else {
+    FileHandle.standardError.write(Data("Unsupported vector skin: \(petID)\n".utf8))
+    exit(2)
+}
 let root = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
 let match = ArenaPreview.siameseMatch()
 let names: [SiameseArena.Move: String] = [
@@ -45,7 +50,7 @@ for cue in SiameseArena(match).cues {
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
                 g.translateBy(x: 0, y: CGFloat(height))
                 g.scaleBy(x: 2, y: -2)
-                let art = SiameseArenaArt(g: g, m: moment, layout: layout, facing: 1)
+                let art = SiameseArenaArt(g: g, m: moment, layout: layout, facing: 1, skin: skin)
                 if back { art.behind() } else { art.fighter() }
                 let image = NSBitmapImageRep(cgImage: g.makeImage()!)
                 let data = image.representation(using: .png, properties: [:])!

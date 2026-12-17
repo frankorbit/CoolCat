@@ -1,5 +1,6 @@
 #pragma once
 #include "BattleReport.hpp"
+#include "../../../shared/Arcade/GloveCue.h"
 
 namespace coolcat {
 /// UI-thread coordinator. Only authenticated poll responses can initiate ranked playback.
@@ -25,6 +26,15 @@ class RankedArena {
         });
     }
 
+    void observeGlove(const Json& m, double serverTime) {
+        using namespace cloudjson;
+        if (integer(m,"rulesVersion")!=2 || array(m,"fighters").size()!=2) return;
+        const auto phase=text(m,"phase");
+        const auto until=ranked::number(m,phase=="done" ? "playAt" : "deadline");
+        ccGloveObserve(&glove,cloud.user.id,text(m,"id").c_str(),phase.c_str(),
+                       ranked::participant(m,cloud.user.id),until-serverTime,cloudjson::clock());
+    }
+
     void receive(const Json& state) {
         using namespace cloudjson;
         std::set<std::string> seen, ids;
@@ -32,6 +42,7 @@ class RankedArena {
             if (integer(m,"rulesVersion")!=2 || array(m,"fighters").size()!=2) continue;
             const auto id=text(m,"id"), phase=text(m,"phase"), key=id+phase;
             const int mine = ranked::participant(m,cloud.user.id);
+            if (mine>=0) observeGlove(m,ranked::number(state,"now"));
             ids.insert(id);
             seen.insert(key);
             if (!observed.count(key)) {
@@ -57,6 +68,7 @@ public:
         cloud.onBattle = [this](const Json& state){ receive(state); };
     }
 
+    CCGloveCue glove{};
     bool shortcutVisible = false;
 
     void performAction(const Json& body) {
@@ -65,6 +77,9 @@ public:
         if (op=="watch") { watching.insert(id); notify("已加入围观"); return; }
         if (op=="read") { read(id,false); return; }
         cloud.battleCommand(body,[this,op](const Json& data){
+            if (op=="challenge" || op=="accept") {
+                if (auto m=data.find("match")) observeGlove(*m,ranked::number(data,"now"));
+            }
             if (!data.isObject()) notify(cloud.status);
             else if (op=="bet") notify("押注成功");
             else if (op=="challenge") notify("已下战书，等待好友应战");

@@ -1,4 +1,5 @@
 import AppKit
+import ArcadeArt
 
 /// Official fights never pass through peer-to-peer duel, local XP or the local fish jar.
 final class RankedArena: NSObject {
@@ -17,6 +18,14 @@ final class RankedArena: NSObject {
         cloud.battleCommand(["op":"grow","source":source.rawValue,"event":UUID().uuidString]) { _ in }
     }
 
+    var glove = CCGloveCue()
+
+    private func observeGlove(_ m: BattleTicket, me: Int, serverTime: Double) {
+        guard m.supported, let side = m.fighters.firstIndex(where: { $0.uid == me }) else { return }
+        let remaining = (m.playAt ?? m.deadline) - serverTime
+        ccGloveObserve(&glove, Int64(me), m.id, m.phase, Int32(side), remaining, CACurrentMediaTime())
+    }
+
     func receive(_ state: BattleState) {
         guard let me = cloud.user?.id else { return }
         let ids = Set(state.matches.map(\.id))
@@ -25,6 +34,7 @@ final class RankedArena: NSObject {
         var seen = Set<String>()
         for m in state.matches where m.supported {
             let mine = m.fighters.firstIndex { $0.uid == me }
+            if mine != nil { observeGlove(m, me: me, serverTime: state.now) }
             let key = m.id + m.phase
             seen.insert(key)
             if !observed.contains(key) {
@@ -185,10 +195,13 @@ final class RankedArena: NSObject {
             switch result {
             case .failure(let error): self?.visits.onNotice?(error.localizedDescription)
             case .success(let data):
-                if op == "challenge", let response = try? JSONDecoder().decode(BattleResponse.self,from:data),
-                   response.match.supported {
+                if (op == "challenge" || op == "accept"),
+                   let response = try? JSONDecoder().decode(BattleResponse.self,from:data),
+                   response.match.supported, let self, let me = self.cloud.user?.id {
+                    self.observeGlove(response.match, me: me, serverTime: response.now)
+                    guard op == "challenge" else { return }
                     let f = response.match.fighters[0]
-                    self?.visits.onNotice?("已下战书 · 预计经验 胜 +\(f.winXP) / 负 +\(f.loseXP)")
+                    self.visits.onNotice?("已下战书 · 预计经验 胜 +\(f.winXP) / 负 +\(f.loseXP)")
                 } else if op == "bet" { self?.visits.onNotice?("押注成功") }
             }
         }

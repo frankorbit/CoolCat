@@ -6,6 +6,7 @@ import Foundation
 struct SiamesePeekArt: SiameseInk {
     let g: CGContext
     let p: SiamesePeek
+    var skin: VectorCatSkin = .siamese
     var leftLid: CGFloat = 0, rightLid: CGFloat = 0
     var earDetail: ((CGContext, CGPath) -> Void)?
     private let cocoa = 0x572619
@@ -18,7 +19,7 @@ struct SiamesePeekArt: SiameseInk {
         let chest = path(p.head.x - 99, p.head.y - 5)
             .c(-95, p.head.y + 59, -173, -69 * p.reveal, -217, 13)
             .l(214, 14).c(198, -43 * p.reveal, 114, p.head.y + 72, p.head.x + 80, p.head.y - 6)
-        shade(chest, [0xa85843, 0xffd6a8, 0xffecc5, 0xe79c78], 0, p.head.y, 7, 5)
+        shade(chest, skin.ramp(skin.bib, [0xa85843, 0xffd6a8, 0xffecc5, 0xe79c78]), 0, p.head.y, 7, 5)
         stroke(chest, 0xb46842, 1.8)
         for sign: CGFloat in [-1, 1] {
             g.saveGState()
@@ -29,13 +30,12 @@ struct SiamesePeekArt: SiameseInk {
             let sleeve = path(124, 5).q(123, -76, 168, -94).l(160, -80)
                 .q(185, -86, 206, -64).l(194, -66).q(225, -54, 236, -12)
                 .l(220, -24).l(233, 9)
-            shade(sleeve, [0xb5664b, 0xffddab, 0xffe8bf, 0xbf7150], 150, -89, 192, -5)
+            shade(sleeve, skin.ramp(.coat, [0xb5664b, 0xffddab, 0xffe8bf, 0xbf7150]), 150, -89, 192, -5)
             stroke(sleeve, 0xb5663e, 1.5)
             g.restoreGState()
         }
         g.translateBy(x: p.head.x, y: p.head.y)
         g.rotate(by: p.tilt)
-        if p.edge != .bottom { g.scaleBy(x: 0.90, y: 0.90) }
         chestDetail?(g)
         face()
         headDetail?(g)
@@ -67,7 +67,7 @@ struct SiamesePeekArt: SiameseInk {
         let pad = path(-59, -1).c(-61, -34, -33, -57, -1, -55)
             .c(35, -56, 62, -29, 58, 0).q(54, 8, 38, 4)
             .q(26, 13, 12, 7).q(0, 14, -14, 7).q(-29, 12, -42, 5).q(-58, 6, -59, -1)
-        shade(pad, [0xe79a63, 0xb26340, 0x80412c, 0x542318], -12, -57, 0, 12)
+        shade(pad, skin.ramp(skin.bib, [0xe79a63, 0xb26340, 0x80412c, 0x542318]), -12, -57, 0, 12)
         inside(pad) {
             SiameseLight(g).round(0, -20, 64, 41, 0.77)
             glow(-17, -26, 52, 37, 0xf0a16f, 0.5)
@@ -90,9 +90,13 @@ struct SiamesePeekArt: SiameseInk {
         g.translateBy(x: 123, y: -89)
         let swivel = (side > 0 ? 0.105 : -0.043) + 0.08 * p.turn * side + (side > 0 ? 0.145 : -0.064) * p.twitch
         g.rotate(by: side > 0 && earDetail != nil ? 0.78 + 0.24 * swivel : swivel)
+        if skin == .tiger {
+            skin.tigerEar(g, center: point(19, -25), radius: 89, angle: 0.58, detail: side > 0 ? earDetail : nil)
+            return
+        }
         let outer = path(-95, -27).c(-48, -82, 75, -174, 103, -165)
             .c(148, -150, 96, 52, 19, 82)
-        shade(outer, [0x9f553a, 0x52271c, 0x81432c, 0x492019], 90, -171, 11, 56)
+        shade(outer, skin.ramp(side < 0 ? .ginger : .charcoal, [0x9f553a, 0x52271c, 0x81432c, 0x492019]), 90, -171, 11, 56)
         stroke(outer, cocoa, 2.9)
         let pink = path(-52, -47).c(6, -98, 88, -157, 102, -143)
             .c(128, -113, 77, 20, 21, 55)
@@ -120,7 +124,7 @@ struct SiamesePeekArt: SiameseInk {
             .c(155, 89, 63, 129, -5, 130)
             .c(-76, 132, -164, 87, -184, 49).l(-166, 50)
             .q(-195, 40, -208, 17)
-        shade(face, [0xffdfa9, 0xfff2d1, 0xffe2b7, 0xffcd9e, 0xc5836f], -15, -209, 16, 135)
+        shade(face, skin.ramp(.coat, [0xffdfa9, 0xfff2d1, 0xffe2b7, 0xffcd9e, 0xc5836f]), -15, -209, 16, 135)
         inside(face) {
             stroke(face, 0xfff2bc, 9, 0.9)
             glow(122, -57, 77, 151, 0xe49a6f, 0.42)
@@ -135,7 +139,11 @@ struct SiamesePeekArt: SiameseInk {
             }
             g.saveGState()
             g.translateBy(x: 26 * p.turn, y: -2 * p.wink)
-            mask()
+            if skin != .siamese {
+                skin.face(in: g, left: point(-82, 0), right: point(82, 0))
+            } else {
+                mask()
+            }
             let light = SiameseLight(g)
             light.round(0, -12, 184, 152, 0.61)
             light.shadow(0, 72, 205, 57, 0.17)
@@ -143,7 +151,7 @@ struct SiamesePeekArt: SiameseInk {
             eye(1, rightLid + (1 - rightLid) * max(p.blink, p.wink))
             let nose = path(-22, 46).c(-23, 35, 20, 35, 21, 45)
                 .q(18, 55, 10, 56).q(0, 68, -10, 56).q(-21, 55, -22, 46)
-            shade(nose, [0xc77242, 0x8d4125, 0x582318], 0, 39, 1, 61)
+            shade(nose, skin.ramp(.nose, [0xc77242, 0x8d4125, 0x582318]), 0, 39, 1, 61)
             stroke(nose, 0x411917, 2.3)
             stroke(path(-17, 45).q(-14, 40, -4, 41), 0xffbd74, 3.1)
             fill(oval(-12, 51, 3, 2.5), 0x411a14)
@@ -210,7 +218,7 @@ struct SiamesePeekArt: SiameseInk {
             fill(
                 path(-51, 23).c(-43, -27, -12, -61, 40, -33).q(57, -24, 70, -34)
                     .q(63, -20, 47, -17), 0x321510)
-            shade(lens, [0x423349, 0x94cdea, 0xedfffe], 0, -32, 3, 32)
+            shade(lens, skin.ramp(.iris, [0x423349, 0x94cdea, 0xedfffe]), 0, -32, 3, 32)
             inside(lens) {
                 let yaw = p.tilt + p.orientation
                 let dx = (p.gaze.x * cos(yaw) + p.gaze.y * sin(yaw)) * side
@@ -218,7 +226,7 @@ struct SiamesePeekArt: SiameseInk {
                 let x = -2 + 17 * dx
                 let y = -3 + 12 * dy
                 let iris = oval(x, y, 32, 39)
-                shade(iris, [0x202038, 0x38426f, 0x3a76a7, 0x54d3ed, 0x9bffff], x, y - 32, x, y + 33)
+                shade(iris, skin.ramp(.iris, [0x202038, 0x38426f, 0x3a76a7, 0x54d3ed, 0x9bffff]), x, y - 32, x, y + 33)
                 stroke(iris, 0x282136, 1.7)
                 fill(oval(x, y - 5, 16, 22), 0x271a25)
                 glow(2, -23, 65, 33, 0x261825, 0.72)

@@ -1,6 +1,7 @@
 import AppKit
 import ArcadeArt
 
+precondition(ArenaRise.titles.allSatisfy { $0 != nil })
 let example = ArenaPreview.siameseMatch()
 let hero = example.localCard!
 let other = example.opponent
@@ -98,7 +99,7 @@ for t in [0.3, 1.7, 3.3, 7.6, 12.0, 19.30, 21.4, 24.63] {
 }
 print("PASS transparent desktop margins")
 for (index, cue) in demo.cues.enumerated() {
-    let stamp = (cue.move == .dodge ? 7.7 : cue.hit + ArenaScript.openingEnd - ArenaScript.faceOffEnd) + (cue.move == .finale ? 0.17 : 0.012)
+    let stamp = (cue.move == .dodge ? 10.43 : cue.hit + ArenaScript.openingEnd - ArenaScript.faceOffEnd) + (cue.move == .finale ? 0.17 : 0.012)
     for (suffix, m) in [
         ("local", example), ("right", match(example.script, hero, other, side: .challenged)),
         ("watch", match(example.script, hero, other, spectator: true)),
@@ -141,4 +142,102 @@ if let path = ProcessInfo.processInfo.environment["COOLCAT_TEST_REPORTS"] {
         }
     }
     print("PASS official reports: 5 skills, KO, points, decider, mirrored & spectator views")
+}
+
+let names = ["凌波微步","影分身","如来神掌","金刚不坏","大威天龙"]
+var black = hero
+black.petID = "xiaohei-vector"
+black.name = "小黑"
+black.coat = CatCoatTheme.classicBlack.rawValue
+var custom = black
+custom.petID = "luo-xiaohei"
+let bout = match(example.script, black, other)
+let native = SiameseArena(bout, packs: [:])
+precondition(native.cues.map(\.title) == names)
+precondition(native.cues == SiameseArena(match(example.script, custom, other, side: .challenged)).cues)
+precondition(native.cues == SiameseArena(match(example.script, black, other, spectator: true)).cues)
+precondition(SiameseArena(bout, packs: [:], nativeEffects: false).cues.isEmpty)
+precondition(SiameseArena(match(example.script,black,custom)).cues.allSatisfy(\.xiaohei))
+precondition(SiameseArena(match(example.script,hero,black)).cues.first?.xiaohei == false)
+let lastHit = native.cues.last!.hit
+let apex = (lastHit + ArenaScript.roundsEnd + 0.55) / 2
+let defender = native.moment(at: apex)!.opponent(example.script.fighter(.challenged, at: apex))
+precondition(defender.lift > 0 && defender.lift <= 0.17, "defender must clear the health bar")
+let folder = CommandLine.arguments[1]
+for (i,cue) in native.cues.enumerated() {
+    for (j,t) in [cue.start + (cue.hit-cue.start)*0.63,cue.hit,cue.hit+(cue.end-cue.hit)*0.22].enumerated() {
+        let raw = i == 0 ? 10.43 + (t-cue.hit)*1.02 : t + ArenaScript.openingEnd - ArenaScript.faceOffEnd
+        for (tag, view) in [("l",bout),("r",match(example.script,custom,other,side:.challenged)),
+                            ("s",match(example.script,black,other,spectator:true))] {
+            let image = ArenaPreview.renderFrame(view,time:raw,unit:tag == "s" ? 0.65 : 1)!
+            ShowcaseArt.write(image,to:"\(folder)/xh-\(tag)\(i)-\(j).png")
+        }
+    }
+}
+if let path = ProcessInfo.processInfo.environment["COOLCAT_TEST_REPORTS"] {
+    let raw = try String(contentsOfFile:path).replacingOccurrences(of:"siamese-v2",with:"xiaohei-vector").replacingOccurrences(of:"\"name\":\"暹罗\"",with:"\"name\":\"小黑\"")
+    let fixtures = try JSONDecoder().decode([String:BattleTicket].self,from:Data(raw.utf8))
+    let ticket = fixtures["skills"]!
+    let views = [1,2,3].map { RankedArena.resolve(ticket,me:$0)! }
+    let plan = SiameseArena(views[0],packs:[:])
+    precondition(Set(plan.cues.map(\.title)) == Set(names))
+    for view in views { precondition(SiameseArena(view).cues == plan.cues) }
+    for cue in plan.cues {
+        let event = ticket.report!.events.first { Double($0.contactMs)/1000 == cue.hit }!
+        precondition(cue.parts == event.parts.count && cue.side == .challenger)
+        precondition(event.miss == (cue.move == .dodge))
+        let label = event.label(skill: cue.title)
+        precondition(event.miss ? label == "闪避" : event.parry ? label == "格挡" : label.contains(cue.title))
+        let img = ArenaPreview.renderFrame(views[0],time:cue.hit+ArenaScript.openingEnd-ArenaScript.faceOffEnd+0.02)!
+        ShowcaseArt.write(img,to:"\(folder)/xh-ranked-\(cue.title).png")
+    }
+}
+print("PASS Xiaohei native skills, both IDs, ranked, mirrored and spectator timelines")
+if ProcessInfo.processInfo.environment["XIAOHEI_MOVIE"] == "1" {
+    for i in 0..<Int(bout.script.playbackDuration*30) {
+        autoreleasepool {
+            let img = ArenaPreview.renderFrame(bout,time:Double(i)/30)!
+            ShowcaseArt.write(img,to:folder+String(format:"/fight-%04d.png",i))
+        }
+    }
+}
+
+for skin in [VectorCatSkin.calico, .tiger] {
+    var card = hero
+    card.petID = skin.rawValue
+    card.petSpec = PetLibrary.shared.pet(id: card.petID!)
+    card.name = card.petSpec!.name
+    card.breed = card.petSpec!.name
+    card.coat = card.petSpec!.style.baseCoat.rawValue
+    card.eye = EyeColorTheme.softAmber.rawValue
+    let label = skin == .tiger ? "tiger" : "calico"
+    let duel = match(example.script, card, other)
+    let plan = SiameseArena(duel, packs: [:])
+    precondition(plan.cues == demo.cues)
+    for (index, cue) in plan.cues.enumerated() {
+        let time = (cue.move == .dodge ? 10.43 : cue.hit + ArenaScript.openingEnd - ArenaScript.faceOffEnd) + (cue.move == .finale ? 0.17 : 0.012)
+        let frame = ArenaPreview.renderFrame(duel, time: time, unit: 1)!
+        ShowcaseArt.write(frame, to: CommandLine.arguments[1] + "/\(label)-\(index).png")
+    }
+    if skin == .tiger {
+        // The opening is a separate scene. Exercise its actual view, on
+        // both sides, rather than validating only the ordinary cue plan.
+        for side in [ArenaScript.Side.challenger, .challenged] {
+            let mirrored = match(example.script, card, other, side: side, spectator: true)
+            let tag = side == .challenger ? "left" : "right"
+            let folder = CommandLine.arguments[1]
+            let full = ProcessInfo.processInfo.environment["COOLCAT_TIGER_FRAMES"] == "1"
+            let end = plan.cues.last!.end + ArenaScript.openingEnd - ArenaScript.faceOffEnd
+            let lastFrame = Int(ceil((end - 9.9) * 30))
+            let samples = full ? Array(0...lastFrame) : [0, 10, 16, 22, 32]
+            for i in samples {
+                autoreleasepool {
+                    let time = 9.9 + Double(i) / 30
+                    let frame = ArenaPreview.renderFrame(mirrored, time: time, unit: 1)!
+                    ShowcaseArt.write(frame, to: folder + "/tiger-\(tag)-\(i).png")
+                }
+            }
+        }
+    }
+    print("PASS: native \(skin.rawValue) arena timing with empty pack dictionary")
 }

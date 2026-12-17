@@ -1085,7 +1085,13 @@ struct RoamDirector {
                 currentSpeed *= exp(-9.5 * dt)
                 if let id = surfaceID, let here = world.surface(id: id) {
                     let nextX = pos.x + currentSpeed * k * dt * facing
-                    pos.x = min(max(nextX, here.minX + 20 * k), here.maxX - 20 * k)
+                    let inset = screenClearance(on: world.floor, k: k)
+                    var lo = here.minX + 20 * k, hi = here.maxX - 20 * k
+                    if inset > 0 {
+                        lo = max(lo, min(pos.x, world.floor.minX + inset))
+                        hi = min(hi, max(pos.x, world.floor.maxX - inset))
+                    }
+                    pos.x = min(max(nextX, lo), hi)
                 }
             } else {
                 currentSpeed *= exp(-18 * dt)
@@ -1221,6 +1227,12 @@ struct RoamDirector {
         let targetMove: CGFloat = (isMovingPose && currentSpeed > 2) ? min(1, currentSpeed / (Self.walkSpeed * 0.6)) : 0
         runBlend += (targetRun - runBlend) * min(1, 1 - exp(-11 * dt))
         moveBlend += (targetMove - moveBlend) * min(1, 1 - exp(-12 * dt))
+        // Settle the last few inches of an enlarged walk before the next
+        // action takes the load, without changing route speed or phase.
+        if artMagnification > 1, case .walk(let target, false) = activity {
+            let u = min(1, abs(target - pos.x) / max(1, 6 * lastScale))
+            moveBlend = min(moveBlend, u * u * (3 - 2 * u))
+        }
         let turnStep = (runBlend > 0.35 ? 14 : 9.5) * dt
         if turnScale < facing {
             turnScale = min(facing, turnScale + turnStep)

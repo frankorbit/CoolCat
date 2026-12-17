@@ -58,6 +58,7 @@ final class VisitPackStore {
     private let kind: VisitPack.Kind
     private let remote: URL?
     private let bundled: URL?
+    private let provider: VisitPack.FrameProvider?
     private let directory: URL
     private let memory = NSCache<NSString, VisitPack>()
     private var waiting = [String: [(VisitPack?) -> Void]]()
@@ -69,7 +70,9 @@ final class VisitPackStore {
     private var retryAfter = [String: Date]()
     private static let indexLimit = 128 * 1024
 
-    init(remote: URL?, bundled: URL?, directory: URL, kind: VisitPack.Kind = .visitor) {
+    init(remote: URL?, bundled: URL?, directory: URL, kind: VisitPack.Kind = .visitor,
+         provider: VisitPack.FrameProvider? = nil) {
+        self.provider = provider
         self.kind = kind
         // HTTP is only for the standalone regression server on loopback.
         precondition(remote == nil || remote?.scheme == "https" ||
@@ -187,6 +190,11 @@ final class VisitPackStore {
            data.count <= Self.indexLimit, let entry = try? JSONDecoder().decode(Catalog.self, from: data)[id],
            entry.valid { candidates.append((bundled, entry)) }
         for (root, entry) in candidates.sorted(by: { $0.1.revision > $1.1.revision }) {
+            if root == bundled, let provider {
+                guard let pack = VisitPack.bundled(in: root, id: id, entry: entry, kind: kind, provider: provider) else { continue }
+                memory.setObject(pack, forKey: id as NSString)
+                return pack
+            }
             let url = file(root, entry)
             guard (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) == entry.bytes,
                   let data = try? Data(contentsOf: url),

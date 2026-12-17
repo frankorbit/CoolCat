@@ -313,3 +313,5 @@ static inline void ccArenaTab(CCSkin s) {
 }
 
 #include "OctagonShow.h"
+
+#include "GloveFlight.h"

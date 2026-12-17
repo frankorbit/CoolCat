@@ -155,7 +155,7 @@ public:
         if (next.pose!=lastPose_ || time<poseStart_) {lastPose_=next.pose;poseStart_=time;}
         next.poseAge=time-poseStart_;
         // 步态相位一直累加：取模后再转 float（每半个周期落一步，取 2π 的整数倍不影响落步时刻）
-        next.phase = static_cast<float>(std::fmod(roam.gaitPhase, 2 * kPi * 512));
+        next.phase = static_cast<float>(std::fmod(roam.gaitPhase / roam.artMagnification, 2 * kPi * 512));
         next.facing = roam.facing;
         next.air = roam.airProgress();
         next.time = time;

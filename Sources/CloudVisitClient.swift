@@ -4,7 +4,10 @@ import Security
 
 /// 小聚账号与好友串门。所有状态和 VisitLink 回调均在主线程。
 final class CloudVisitClient: ObservableObject {
-    static let shared = CloudVisitClient()
+    // The locally signed desktop preview must not request the installed app's Keychain login.
+    static let shared = CloudVisitClient(
+        persists: (Bundle.main.object(forInfoDictionaryKey: "CoolCatDesktopPreview") as? Bool) != true
+    )
     static let website = URL(string: "https://mingbai.ggff.net")!
     struct User: Decodable { let id: Int; let username: String; let nickname: String }
     struct Friend: Decodable, Identifiable, Equatable {

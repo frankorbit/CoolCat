@@ -38,6 +38,22 @@ final class ArcadeView: NSView {
     var keys: [ArcadeKey] = []
     var badges = [0,0,0,0]
     var podium = false
+    var gloveFrame: CCGloveFrame?
+    var inviteCard = false
+    private static let gloveAtlas = PaperArt.asset("arena-gloves")
+    private static let gloveArt: CCGloveArt = { _, blue, x, y, w, h, angle in
+        guard let image = gloveAtlas, let g = NSGraphicsContext.current?.cgContext else { return }
+        let src = NSRect(x: Int(blue == 0 ? CCAtlasRed : CCAtlasBlue),
+                         y: Int(image.size.height)-Int(CCAtlasY)-Int(CCAtlasH),
+                         width: Int(CCAtlasW), height: Int(CCAtlasH))
+        g.saveGState()
+        g.translateBy(x: x, y: y)
+        g.rotate(by: angle)
+        g.interpolationQuality = .high
+        image.draw(in: NSRect(x: -w/2, y: -h/2, width: w, height: h),
+                   from: src, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        g.restoreGState()
+    }
     var bulletin: BattleState.Bulletin?
     var elapsed: Double = 0
     var theme: Int32 = 0
@@ -57,6 +73,7 @@ final class ArcadeView: NSView {
 
     func hit(_ p: NSPoint) -> Int {
         guard bounds.contains(p) else { return -1 }
+        if inviteCard { return rows.count == 2 ? Int(ccInviteHit(p.x,p.y)) : -1 }
         if !keys.isEmpty { return Int(p.y) % 44 < 40 ? Int(p.y)/44 : -1 }
         if selection == .tools {
             return Int(ccHitTool(grid ? 1 : 0,Int32(commands.count),Int32(p.x),Int32(p.y)))
@@ -92,6 +109,12 @@ final class ArcadeView: NSView {
             path.fill()
             if n>0 { ArcadeView.color(edge).setStroke(); path.lineWidth = CGFloat(n); path.stroke() }
         }, theme: theme)
+        if let gloveFrame {
+            NSColor.clear.setFill()
+            bounds.fill(using: .copy)
+            ccDrawGloves(skin, gloveFrame, Self.gloveArt)
+            return
+        }
         let primary = ccText(skin), muted = ccSoft(skin)
         func label(_ text: String, _ x: Int, _ y: Int, _ width: Int, _ size: CGFloat,
                    _ color: UInt32 = 0x20134b, center: Bool = false) {
@@ -104,7 +127,7 @@ final class ArcadeView: NSView {
             ]
             let str = text.replacingOccurrences(of: "\n", with: " ") as NSString
             var measured = str.size(withAttributes: attr)
-            if bulletin != nil && measured.width > CGFloat(width) {
+            if (bulletin != nil || inviteCard) && measured.width > CGFloat(width) {
                 let fit = max(11, floor(size * CGFloat(width) / measured.width))
                 attr[.font] = NSFont.systemFont(ofSize: fit, weight: .bold)
                 measured = str.size(withAttributes: attr)
@@ -117,6 +140,22 @@ final class ArcadeView: NSView {
                 let height = Int(ceil(measured.height))
                 str.draw(in:NSRect(x:x,y:y-height/2,width:width,height:height+1), withAttributes:attr)
             }
+        }
+        if inviteCard {
+            NSColor.clear.setFill()
+            bounds.fill(using: .copy)
+            guard rows.count == 2 else { return }
+            ccDrawInvite(skin, Int32(hover), Self.gloveArt)
+            let g = NSGraphicsContext.current?.cgContext
+            g?.saveGState()
+            g?.concatenate(CGAffineTransform(a: 1, b: 0, c: -0.16, d: 1, tx: 14, ty: 0))
+            let name = rows[0].name
+            let challenger = name.count > 9 ? String(name.prefix(8)) + "…" : name
+            label(challenger + "向你发起挑战",192,63,251,28,0xffffff,center:true)
+            label("拒绝",201,113,116,23,0xffffff,center:true)
+            label("应战",332,113,118,24,0x130725,center:true)
+            g?.restoreGState()
+            return
         }
         if let news = bulletin {
             NSColor.clear.setFill()
@@ -158,8 +197,12 @@ final class ArcadeView: NSView {
                 ccToolTile(skin,Int32(x),Int32(y),Int32(w),hover == i ? 1 : 0,cmd.state == .on ? 1 : 0,enabled ? 1 : 0)
                 var title = cmd.title.trimmingCharacters(in:.whitespaces)
                 if grid {
-                    ccToolIcon(skin,Int32(x+8),Int32(y+6),Int32(i))
-                    title = ["喂小鱼干",cmd.state == .on ? "取消专注" : "专注模式","番茄钟","串门","设置","重置位置","隐藏小猫","更多"][i]
+                    if i == 5 {
+                        HomeArt.symbol("house.fill", CGRect(x:x+10, y:y+9, width:18, height:18), HomeArt.color(Int(primary)))
+                    } else {
+                        ccToolIcon(skin,Int32(x+8),Int32(y+6),Int32(i))
+                    }
+                    title = ["喂小鱼干",cmd.state == .on ? "取消专注" : "专注模式","番茄钟","串门","设置",cmd.title,"隐藏小猫","更多"][i]
                 } else if cmd.state == .on { title = "✓ " + title }
                 let arrow = cmd.submenu != nil
                 let inset = grid ? 37 : 10
@@ -189,6 +232,9 @@ final class ArcadeDock {
     private let settings: (SettingsPane) -> Void
     private let enableVisits: () -> Void
     private let rail = ArcadeView(), menu = ArcadeView()
+    private let gloveView = ArcadeView()
+    private let flight = NSPanel(contentRect: .zero, styleMask: [.borderless,.nonactivatingPanel], backing: .buffered, defer: false)
+    private var autoInvite: String?
     private let banner = ArcadeView()
     private let announcement = NSPanel(contentRect:.zero,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
     private var reader: VisitBubbleWindow?
@@ -268,13 +314,14 @@ final class ArcadeDock {
         self.ranked = ranked
         self.settings = settings
         self.enableVisits = enableVisits
-        for (panel,view) in [(strip,rail),(popup,menu),(announcement,banner)] {
+        for (panel,view) in [(strip,rail),(popup,menu),(announcement,banner),(flight,gloveView)] {
             panel.isOpaque = false
             panel.backgroundColor = .clear
             panel.hasShadow = false
             panel.hidesOnDeactivate = false
             panel.contentView = view
         }
+        flight.ignoresMouseEvents = true
         announcement.ignoresMouseEvents = true
         banner.theme = 1
         rail.tap = { [weak self] p in
@@ -287,7 +334,8 @@ final class ArcadeDock {
         }
         menu.tap = { [weak self] p in
             guard let self else { return }
-            if self.menu.selection == .arena, p.x >= 186, p.x <= 272, p.y < 43 {
+            if !self.menu.inviteCard, self.menu.selection == .arena, p.x >= 186, p.x <= 272, p.y < 43 {
+                self.autoInvite = nil
                 self.menu.podium.toggle()
                 self.menu.page = 0
                 self.nextRefresh = 0
@@ -315,8 +363,11 @@ final class ArcadeDock {
     deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
 
     private func select(_ key: ArcadeKey?) {
+        ranked.glove.offer = 0
         closeLetter()
         menu.podium = false
+        menu.inviteCard = false
+        autoInvite = nil
         arenaFromMenu = false
         stack.removeAll()
         source = nil
@@ -394,11 +445,49 @@ final class ArcadeDock {
         if !announcement.isVisible { announcement.orderFrontRegardless() }
     }
 
+    private func updateGlove(home: NSWindow, area: NSRect, now: Double, invite: String?, pass: Bool) {
+        guard ranked.glove.active != 0 || autoInvite != nil else { return }
+        let enabled = CatSettings.shared.arenaGloveEffects && visits.busyReason?() == nil
+        if let autoInvite, !enabled || autoInvite != invite || ranked.glove.kind == CCGloveBump { select(nil) }
+        guard ranked.glove.active != 0 else { return }
+        let owner = Int64(CloudVisitClient.shared.user?.id ?? 0)
+        var open: Int32 = 0
+        let t = ccGloveStep(&ranked.glove, now, owner, invite ?? "", enabled ? 1 : 0, &open)
+        guard t >= 0 else {
+            flight.orderOut(nil)
+            if open != 0, !pass, reader == nil, rail.selection == nil, NSEvent.pressedMouseButtons == 0 {
+                select(.arena)
+                arenaFromMenu = true
+                autoInvite = invite
+                menu.inviteCard = true
+            }
+            return
+        }
+        let scale = ccFlightScale(area.width,area.height,Double(CatSettings.shared.shortcutSize)/100)
+        let f = ccGloveFrame(ranked.glove.kind, t, area.width/scale, area.height/scale,
+                             (home.frame.midX-area.minX)/scale, (area.maxY-home.frame.maxY)/scale)
+        let size = NSSize(width: Int(CCGloveWidth), height: Int(CCGloveHeight))
+        let frame = NSRect(x: area.minX+f.left*scale, y: area.maxY-(f.top+size.height)*scale,
+                           width: size.width*scale, height: size.height*scale)
+        if flight.frame != frame {
+            flight.setFrame(frame, display: false)
+            gloveView.setBoundsSize(size)
+        }
+        if flight.level != home.level { flight.level = home.level }
+        if flight.collectionBehavior != home.collectionBehavior { flight.collectionBehavior = home.collectionBehavior }
+        flight.alphaValue = f.opacity
+        gloveView.gloveFrame = f
+        gloveView.needsDisplay = true
+        if !flight.isVisible { flight.orderFrontRegardless() }
+    }
+
     func dismiss() {
         closeLetter()
         if rail.selection != nil { select(nil) }
     }
     func hide() {
+        ranked.glove.active = 0
+        if flight.isVisible { flight.orderOut(nil) }
         if announcement.isVisible { announcement.orderOut(nil) }
         dismiss()
         if strip.isVisible { strip.orderOut(nil) }
@@ -412,22 +501,23 @@ final class ArcadeDock {
             reader.place(aboveHead:NSPoint(x:home.frame.midX,y:home.frame.maxY-home.frame.height*0.12),in:area,alpha:1)
         }
         updateBroadcast(home:home,area:area,now:now)
+        let pass = CatSettings.shared.fullClickThrough && !NSEvent.modifierFlags.contains(.option)
+        let cloud = CloudVisitClient.shared
+        let invite = cloud.rankedUnavailableReason == nil ? cloud.battle?.matches.first {
+            $0.supported && $0.phase == "invite" && $0.fighters[1].uid == cloud.user?.id
+        }?.id : nil
+        updateGlove(home: home, area: area, now: now, invite: invite, pass: pass)
         if keys.isEmpty && rail.selection != .tools && !arenaFromMenu {
             if strip.isVisible { strip.orderOut(nil) }
             if rail.selection != nil { select(nil) }
             return
         }
-        let pass = CatSettings.shared.fullClickThrough && !NSEvent.modifierFlags.contains(.option)
         let mouse = NSEvent.mouseLocation
         let down = NSEvent.pressedMouseButtons
         if let active = rail.selection, pass || (active != .tools && !arenaFromMenu && !keys.contains(active)) ||
             (down & ~buttons != 0 && !strip.frame.contains(mouse) && !popup.frame.contains(mouse)) { dismiss() }
         buttons = down
-        let cloud = CloudVisitClient.shared
-        let invite = cloud.rankedUnavailableReason == nil && cloud.battle?.matches.contains {
-            $0.supported && $0.phase == "invite" && $0.fighters[1].uid == cloud.user?.id
-        } == true
-        let badges = [visits.mailbox.unread, invite ? 1 : 0, visits.knockRequest == nil ? 0 : 1,0]
+        let badges = [visits.mailbox.unread, invite != nil ? 1 : 0, visits.knockRequest == nil ? 0 : 1,0]
         if rail.keys != keys || rail.badges != badges {
             rail.keys = keys
             rail.badges = badges
@@ -442,6 +532,9 @@ final class ArcadeDock {
                               Int32(s.shortcutSide),Int32(s.shortcutGap),keys.isEmpty ? 0 : 1)
         let y = f.minY+f.height*0.09+CGFloat(s.shortcutLift)
         func show(_ panel: NSPanel, _ view: ArcadeView, _ x: CGFloat, _ w: CGFloat, _ h: CGFloat) {
+            let scale = view.inviteCard ? ccFlightScale(area.width,area.height,Double(s.shortcutSize)/100) : scale
+            let y = view.inviteCard ? area.midY-h*scale/2 : y
+            let x = view.inviteCard ? (area.width-w*scale)/2 : x
             let frame = NSRect(x:max(area.minX,min(x+area.minX,area.maxX-w*scale)).rounded(),
                                y:max(area.minY,min(y,area.maxY-h*scale)).rounded(),width:w*scale,height:h*scale)
             if view.theme != s.shortcutTheme { view.theme = Int32(s.shortcutTheme); view.needsDisplay = true }
@@ -468,6 +561,11 @@ final class ArcadeDock {
             menu.page = min(menu.page,menu.pages-1)
             menu.rows = Array(rows.dropFirst(menu.page*3).prefix(3))
             menu.needsDisplay = true
+        }
+        if menu.inviteCard {
+            guard menu.rows.count == 2 else { dismiss(); return }
+            show(popup,menu,0,CGFloat(CCInviteWidth),CGFloat(CCInviteHeight))
+            return
         }
         show(popup,menu,pos.panel,284,CGFloat(ccHeight(Int32(menu.rows.count))))
     }
@@ -552,6 +650,7 @@ final class ArcadeDock {
             var busy = false
             var occupied = Set<Int>()
             for m in state.matches where m.supported && m.phase != "done" {
+                if let autoInvite, m.id != autoInvite { continue }
                 occupied.formUnion(m.fighters.map(\.uid))
                 let time = "\(max(0,Int(ceil(m.deadline-state.now)))) 秒"
                 if let mine = m.fighters.firstIndex(where: { $0.uid == me }) {
@@ -569,6 +668,7 @@ final class ArcadeDock {
                                          "即将开赛 · "+time,5,"围观",action:command("watch",m.id)))
                 }
             }
+            if autoInvite != nil { return rows }
             if !busy && !s.visits {
                 rows.append(ArcadeRow("串门未开启","正式赛需开启串门",2,"开启",1,action: enableVisits))
             } else if !busy && s.visitDoorMode.staysHome {

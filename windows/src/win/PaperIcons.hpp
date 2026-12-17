@@ -26,7 +26,7 @@ inline std::unordered_map<unsigned, Asset>& cache() {
     return data;
 }
 inline Gdiplus::Bitmap* find(unsigned code) {
-    if (!((code >= 0x110000 && code <= 0x110004) || (code >= 0x2300 && code <= 0x2bff) || (code >= 0x1f000 && code <= 0x1faff))) return nullptr;
+    if (!((code >= 0x110000 && code <= 0x110005) || (code >= 0x2300 && code <= 0x2bff) || (code >= 0x1f000 && code <= 0x1faff))) return nullptr;
     auto inserted = cache().try_emplace(code);
     auto& asset = inserted.first->second;
     if (inserted.second) {

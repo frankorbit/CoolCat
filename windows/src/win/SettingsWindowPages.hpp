@@ -792,6 +792,12 @@ inline PageSpec interactionPage(SettingsContext& ctx) {
                                   demo(SettingsDemo::knock)));
     page.sections.push_back(std::move(play));
 
+    Section arena = section("八角笼");
+    arena.rows.push_back(toggleRow("arenaGloveEffects", "正式赛拳套特效",
+        "下战书时拳套飞出，收到挑战时飞入并展开战书，应战后双方击拳。关闭后仍可从擂台或串门菜单应战。",
+        settings.arenaGloveEffects, [](bool on){ CatSettings::shared().setArenaGloveEffects(on); }));
+    page.sections.push_back(std::move(arena));
+
     Section visits = section("串门 🏠",
                              "局域网串门直接连接；登录「公网社交」后也可与异地好友互访。公网互动和带话经小聚 HTTPS 转发。"
                              "局域网首次连接可能需要允许 Windows 防火墙的「专用网络」访问");

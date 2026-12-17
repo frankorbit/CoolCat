@@ -7,6 +7,7 @@ struct SiameseSitArt: SiameseInk {
     let g: CGContext
     let p: SiameseSit
     var response = SiameseResponse()
+    private var skin: VectorCatSkin { response.skin }
     private let ink = 0x964633
 
     func draw() {
@@ -32,7 +33,7 @@ struct SiameseSitArt: SiameseInk {
         let arm = foreShape(p.front, far: false)
         let thigh = hindShape(p.rear, far: false)
         for part in [back, arm, thigh] { stroke(part, ink, 3.0) }
-        shade(back, [0xffedc5, 0xf6b88e, 0xffdab1, 0xc17b61], s.x + 95, s.y - 65, s.x + 42, f * 105 + s.y + 74)
+        shade(back, skin.ramp(.coat, [0xffedc5, 0xf6b88e, 0xffdab1, 0xc17b61]), s.x + 95, s.y - 65, s.x + 42, f * 105 + s.y + 74)
         inside(back) {
             g.saveGState()
             g.clip(to: CGRect(x: 0, y: 0, width: 768, height: h.y + 26))
@@ -51,6 +52,11 @@ struct SiameseSitArt: SiameseInk {
             glow(h.x - 11, h.y - 20, 86, 60, 0xffdab1, 0.46)
         }
         inside(back) {
+            if skin == .tiger {
+                glow(h.x, h.y - 12, 121, 115, 0xff9222, 0.95)
+                glow(s.x + 15, s.y - 7, 103, 99, 0xffa230, 0.95)
+            }
+            skin.flank(in: g, shoulder: s, hip: h, depth: 80)
             let light = SiameseLight(g)
             light.round(h.x, h.y, 84, 87, 0.99)
             light.round(s.x, s.y + 20, 66, 85, 0.77)
@@ -91,7 +97,7 @@ struct SiameseSitArt: SiameseInk {
         let b = toe.y
         if far { stroke(shape, 0x803c2e, 3) }
         let colors = far ? [0xd68c68, 0xba7652, 0x884a31, 0x55271d] : [0xffe8c0, 0xffcc9f, 0xc57b55, 0x8b4a32, 0x613124]
-        shade(shape, colors, a - 8, 244, a + 18, b + 10)
+        shade(shape, skin.ramp(far ? .farLeg : .coat, colors), a - 8, 244, a + 18, b + 10)
         inside(shape) {
             if !far {
                 let s = p.shoulder
@@ -133,7 +139,7 @@ struct SiameseSitArt: SiameseInk {
         let k = leg.knee
         if far { stroke(shape, 0x834330, 3) }
         let colors = far ? [0xaa5a3f, 0xe19c75, 0x9b5238, 0x613020] : [0xffe2b9, 0xffcba0, 0xe5a378, 0x9e593c, 0x6e3727]
-        shade(shape, colors, w.x, h.y - 19, d.x, d.y + 8)
+        shade(shape, skin.ramp(far ? .farLeg : .coat, colors), w.x, h.y - 19, d.x, d.y + 8)
         inside(shape) {
             if !far {
                 glow(h.x - 12, h.y - 10, 81, 73, 0xffeccd, 0.9)
@@ -150,6 +156,10 @@ struct SiameseSitArt: SiameseInk {
 
     private func toes(_ paw: CGPoint) {
         glow(paw.x - 12, paw.y - 3, 33, 22, 0xbd7652, 0.7)
+        if skin == .tiger {
+            glow(paw.x, paw.y, 51, 46, 0xfff4de, 1)
+            glow(paw.x-10, paw.y+3, 41, 37, 0xfffdf0, 0.99)
+        }
         for x in [paw.x - 17, paw.x - 7] {
             stroke(path(x + 6, paw.y - 12).q(x - 6, paw.y - 8, x, paw.y + 13), 0x451b19, 1.55)
             stroke(path(x + 7, paw.y - 11).q(x, paw.y - 9, x, paw.y - 4), 0xffcf87, 1.6)
@@ -168,7 +178,7 @@ struct SiameseSitArt: SiameseInk {
             .q(-27, 54, -15, 50).c(-49, 24, -4, -9, 18, -47)
             .q(32, -68, -17, -104)
         stroke(mane, 0xc17450, 2.6)
-        shade(mane, [0xac6456, 0xffd7ac, 0xffefcb, 0xffc99a], -50, -88, -59, 53)
+        shade(mane, skin.ramp(skin.bib, [0xac6456, 0xffd7ac, 0xffefcb, 0xffc99a]), -50, -88, -59, 53)
         inside(mane) {
             stroke(mane, 0xffe9ac, 5, 0.67)
             fill(path(-43, 50).q(-72, 21, -45, -20).q(-63, 27, -18, 56), 0xb55746, 0.25)
@@ -178,7 +188,7 @@ struct SiameseSitArt: SiameseInk {
 
     private func tail(front: Bool) {
         let nodes = p.tail
-        let start = front ? 2 : 0
+        let start = front && skin != .tiger ? 2 : 0
         let line = path(nodes[start].x, nodes[start].y)
         for i in start..<(nodes.count - 1) {
             let a = nodes[max(0, i - 1)]
@@ -199,8 +209,9 @@ struct SiameseSitArt: SiameseInk {
         }
         let y = nodes.last!.y
         stroke(line, 0x65281a, 38)
-        shade(shape, [0xa35d48, 0x814432, 0x6b3729, 0x5f2e22], nodes[6].x, y - 25, nodes[6].x + 13, y + 57)
+        shade(shape, skin.ramp(.tail, [0xa35d48, 0x814432, 0x6b3729, 0x5f2e22]), nodes[6].x, y - 25, nodes[6].x + 13, y + 57)
         inside(shape) {
+            skin.tailRings(g, line: line, radius: 20)
             g.translateBy(x: 0, y: -15)
             stroke(line, 0xffc779, 3.0, 0.80)
         }

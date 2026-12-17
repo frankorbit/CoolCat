@@ -1,28 +1,70 @@
 #pragma once
 #include "ArenaMatch.hpp"
 #include "ArenaRise.hpp"
-#include "SiamesePlayback.hpp"
+#include "VectorCat.hpp"
 #include "FightBrawlFX.hpp"
 namespace coolcat { namespace animation {
 struct ArenaPlayback {
     using Side=ArenaScript::Side;
+    // Order matches the freestanding SiameseArena.Move raw values.
+    enum class TigerMove { none, dodge, claws, moon, counter, finale };
     struct Cue {
         Pack::Ptr pack;
         const Skill* skill=nullptr;
         Side side=Side::challenger;
         double start=0,hit=0,end=0;
+        int nativeMove=0;
+        TigerMove tiger = TigerMove::none;
+        bool opening() const {
+            return nativeMove==XHStep || tiger==TigerMove::dodge || (skill && skill->slot=="opening");
+        }
+        std::string title() const {
+            if(tiger!=TigerMove::none) {
+                static const char* names[]={"","灵巧闪避","幻影连爪","月牙突袭","极限反击","星夜狂舞"};
+                return names[int(tiger)];
+            }
+            return nativeMove ? xhTitle(nativeMove) : skill->title;
+        }
     };
     std::vector<Cue> plan;
     std::array<Pack::Ptr,2> packs;
     void prepare(const ArenaMatch& m) {
         plan.clear();
         auto identify=[](const CatProfile& p){return p.petSpec?p.petSpec->id:p.petID.value_or("");};
-        packs[int(m.mySide)]=library.get(2,m.homeCard()?identify(*m.homeCard()):CatSettings::shared().customPetID.value_or(""));
-        packs[1-int(m.mySide)]=library.get(2,identify(m.opponent));
+        std::array<std::string,2> pets;
+        pets[int(m.mySide)]=m.homeCard()?identify(*m.homeCard()):CatSettings::shared().customPetID.value_or("");
+        pets[1-int(m.mySide)]=identify(m.opponent);
+        for(int i=0;i<2;++i) packs[i]=library.get(2,pets[i]);
         const auto& script=m.script;
         auto cue=[&](Side side,double a,double hit,double b,const std::string& slot,size_t index,const std::string& id="") {
             auto pack=packs[int(side)];
-            if(!pack||a>=hit||b<=hit) return;
+            if(a>=hit||b<=hit) return;
+            if(xhPet(pets[int(side)].c_str())) {
+                const int rotation[]={XHShadows,XHPalm,XHBell};
+                int move=script.ranked()?xhMove(id.c_str()):slot=="opening"?XHStep:
+                         slot=="finish"?XHDragon:rotation[index%3];
+                if(!move)return;
+                if(!plan.empty())plan.back().end=std::min(plan.back().end,a);
+                plan.push_back({{},nullptr,side,a,hit,b,move});
+                return;
+            }
+            if(!pack && pets[int(side)]=="tiger-v2" && vectorPet(pets[int(side)])) {
+                using T=TigerMove;
+                constexpr T rotation[]={T::claws,T::moon,T::counter};
+                T move=T::none;
+                if(script.ranked()) {
+                    if(id=="dodge") move=T::dodge;
+                    else if(id=="claws") move=T::claws;
+                    else if(id=="moon") move=T::moon;
+                    else if(id=="counter") move=T::counter;
+                    else if(id=="finale") move=T::finale;
+                    else return;
+                } else move=slot=="opening"?T::dodge:slot=="finish"?T::finale:rotation[index%3];
+                if(!plan.empty()) plan.back().end=std::min(plan.back().end,a);
+                plan.push_back({{},nullptr,side,a,hit,b,0,move});
+                return;
+            }
+            if(!pack) return;
             std::vector<const Skill*> pool;
             for(const auto& s:pack->skills)
                 if(id.empty()?s.slot==slot:s.id==id) pool.push_back(&s);
@@ -61,9 +103,7 @@ struct ArenaPlayback {
         for(const auto& q:plan) if(t>=q.start&&t<q.end) return &q;
         return nullptr;
     }
-    static void gear(Canvas& c,const ArenaMatch& m,const Cue& q,size_t idx) {
-        auto local=library.get(3);
-        if(!local || q.pack->id!="siamese-v2" || idx>=q.skill->anchors.size()) return;
+    static void applyLook(VectorFrame& frame,const ArenaMatch& m,const Cue& q) {
         const CatProfile* profile=q.side==m.mySide?(m.homeCard()?&*m.homeCard():nullptr):&m.opponent;
         Wounds wounds;
         CatAccessory accessory=CatAccessory::none;
@@ -74,18 +114,45 @@ struct ArenaPlayback {
         } else {
             wounds=MyInjuries::shared().state.current(now()); accessory=CatSettings::shared().accessory;
         }
+        frame.look(wounds,accessory,profile && profile->siameseSanta.value_or(false));
+    }
+    static void gear(Canvas& c,const ArenaMatch& m,const Cue& q,size_t idx,double t) {
+        if(!vectorPet(q.pack->id) || idx>=q.skill->anchors.size()) return;
         auto& v=q.skill->anchors[idx];
-        float k=v[8]/1000.f;
-        auto rig=Affine{}.translated(v[0]/10.f,v[1]/10.f).scaled(-k,k).rotated(v[9]/1000.f).scaled(.5f,.5f).translated(-397,-374);
-        Frame pose;
-        pose.marks["head"]=rig.translated(366,283).scaled(-4.1f,4.1f);
-        pose.marks["neck"]=rig.translated(405,399).rotated(-.27f).scaled(-4.1f,4.1f);
-        pose.marks["hip"]=Affine{}.translated(v[2]/10.f,v[3]/10.f).scaled(.66f*k,.66f*k);
-        pose.marks["wrist"]=Affine{}.translated(v[4]/10.f,v[5]/10.f).rotated(std::atan2(float(v[6]-v[4]),float(v[5]-v[7]))).scaled(k,k);
-        bool santa=profile && profile->siameseSanta.value_or(false);
-        dress(c,*local,pose,true,wounds,accessory,santa,santa);
+        VectorFrame frame(c);
+        frame.mode=2; frame.time=t;
+        applyLook(frame,m,q);
+        std::copy(v.begin(),v.end(),frame.extra);
+        frame.render();
     }
     static bool draw(Canvas& c,const ArenaMatch& m,const Cue& q,double t,Pt center,float unit,bool back) {
+        if(q.tiger!=TigerMove::none) {
+            VectorFrame f(c);
+            f.mode=4; f.skinIndex=2; f.time=t; f.facing=q.side==m.mySide?1:-1;
+            f.extra[0]=int(q.tiger); f.extra[1]=q.start; f.extra[2]=q.hit;
+            f.extra[3]=q.end; f.extra[4]=back;
+            applyLook(f,m,q);
+            c.saveGState();
+            c.translateBy(center.x,center.y);
+            c.scaleBy(unit,unit);
+            const bool ok=f.render();
+            c.restoreGState();
+            return ok;
+        }
+        if(q.nativeMove) {
+            const double age=t-q.hit,u=age/(age<0?q.hit-q.start:q.end-q.hit);
+            const auto& parts=m.script.contacts;
+            int count=int(std::count_if(parts.begin(),parts.end(),[&](const auto& part){
+                return part.ms/1000.>q.start && part.ms/1000.<=q.hit;
+            }));
+            ArenaRise::Paint paint{c};
+            c.saveGState();
+            c.translateBy(center.x,center.y);
+            c.scaleBy(q.side==m.mySide?unit:-unit,unit);
+            xhDraw(paint.brush(),q.nativeMove,u,age,count,!back);
+            c.restoreGState();
+            return true;
+        }
         auto& skill=*q.skill;
         const auto& name=back?skill.back:skill.front;
         if(name.empty()) return false;
@@ -97,13 +164,8 @@ struct ArenaPlayback {
         c.translateBy(center.x,center.y);
         c.scaleBy((q.side==m.mySide?1:-1)*unit,unit);
         bool ok=q.pack->paint(c,q.pack->frame(name,progress),{-300,-348,600,420});
-        if(!back&&ok) gear(c,m,q,size_t(std::round(progress*n)));
+        if(!back&&ok) gear(c,m,q,size_t(std::round(progress*n)),t);
         c.restoreGState();
-        if(!back&&ok&&!ArenaRise::available()) {
-            const Font font{14,0.6f};
-            auto label=c.measureText(skill.title,font);
-            c.drawText(skill.title,font,{1,.9f,.54f,1},{center.x-label.width/2,center.y-251});
-        }
         return ok;
     }
 };

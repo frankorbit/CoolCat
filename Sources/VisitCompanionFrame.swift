@@ -174,6 +174,9 @@ extension VisitCompanion {
     private func stepVisitor(_ index: Int, dt: CGFloat, host: RoamWorld, home: VisitHostCat,
                              time: CGFloat, coop: VisitCoopContext) -> [RoamEvent] {
         var current = visitors[index]
+        let petID = current.profile.petSpec?.id ?? current.profile.petID
+        current.roam.artMagnification = CatRenderer.desktopMagnification(for: petID)
+        let artUnit = host.scale * current.roam.artMagnification
         let before = current.roam.pos
         let unit = host.scale
         let floor = host.floor
@@ -264,8 +267,8 @@ extension VisitCompanion {
         if events.contains(.greeted) || look != nil || current.reply != nil {
             current.bubbleRevealed = true
         }
-        let anchorX = look.map { (current.leash?.stake.x ?? current.roam.pos.x) + $0.offset.x * unit } ?? current.roam.pos.x
-        let edgeAlpha = Self.edgeFadeAlpha(x: anchorX, minX: host.floor.minX, maxX: host.floor.maxX, unit: unit)
+        let anchorX = look.map { (current.leash?.stake.x ?? current.roam.pos.x) + $0.offset.x * artUnit } ?? current.roam.pos.x
+        let edgeAlpha = Self.edgeFadeAlpha(x: anchorX, minX: host.floor.minX, maxX: host.floor.maxX, unit: artUnit)
         if !current.bubbleRevealed && current.letter != nil && !current.bubbleDismissed && !current.overlayClosed {
             if edgeAlpha >= 0.6 {
                 current.onScreenAge += Double(dt)
@@ -300,7 +303,7 @@ extension VisitCompanion {
             base: fightLook != nil ? fight?.guestFeet : current.leash?.stake,
             tagSuffix: tag,
             clickable: !current.leaving && fightLook == nil && !current.roam.isCarried,
-            santaHat: coop.santaHat || (current.profile.siameseSanta == true && ArenaLibrary.pet(current.profile) == SiamesePet.id),
+            santaHat: coop.santaHat || (current.profile.siameseSanta == true && VectorCatSkin.supports(ArenaLibrary.pet(current.profile))),
             pawSnow: current.pawSnow,
             kickTime: current.roam.kickPose?.t ?? 0,
             kickAngle: current.roam.kickPose?.angle ?? 0,
@@ -310,7 +313,7 @@ extension VisitCompanion {
             headphones: coop.headphones,
             injuries: current.injuries
         )
-        current.window.show(current.roam, as: current.profile, petScale: CatSettings.shared.scale, time: time,
+        current.window.show(current.roam, as: current.profile, petScale: CatSettings.shared.scale * current.roam.artMagnification, time: time,
                             decor: decor)
         updateVisitorBubble(&current, dt: dt, host: host, look: look, edgeAlpha: edgeAlpha, screenBounds: coop.screenBounds)
         updateVisitorOverlay(&current, dt: dt)
@@ -327,7 +330,7 @@ extension VisitCompanion {
             current.petStrokeAccum = 0
             return
         }
-        let unit = CatSettings.shared.scale * CatRenderer.walkerArtScale
+        let unit = CatSettings.shared.scale * CatRenderer.walkerArtScale * current.roam.artMagnification
         let canvasHeadX = CatRenderer.walkerFeet.x + current.roam.facing * 16
         let canvasHeadY: CGFloat
         switch current.roam.pose {
@@ -368,7 +371,7 @@ extension VisitCompanion {
             bubble.setOpenProgress(0)
             return
         }
-        let unit = CatSettings.shared.scale * CatRenderer.walkerArtScale
+        let unit = CatSettings.shared.scale * CatRenderer.walkerArtScale * current.roam.artMagnification
         if current.reply == nil && (current.bubbleAge < Self.bubbleRevealTotal
             || (!bubble.isHovered && replyingToVisitorID != current.id)) {
             current.bubbleAge += Double(dt)

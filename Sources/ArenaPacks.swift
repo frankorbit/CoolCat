@@ -7,7 +7,7 @@ final class ArenaLibrary {
         remote: CloudVisitClient.website.appendingPathComponent("static/arena-packs/v1"),
         bundled: Bundle.main.resourceURL?.appendingPathComponent("ArenaPacks"),
         directory: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("ai.today.coolcat/arena-packs/v1"), kind: .arena))
+            .appendingPathComponent("ai.today.coolcat/arena-packs/v1"), kind: .arena, provider: NativePackArt.frame))
     let store: VisitPackStore
     private let available = NSCache<NSString, VisitPack>()
 
@@ -38,8 +38,7 @@ final class ArenaLibrary {
               let data = try? Data(contentsOf: dir.appendingPathComponent("index.json")),
               let entries = try? JSONDecoder().decode([String: VisitPack.Entry].self, from: data),
               let entry = entries[id], entry.valid,
-              let bytes = try? Data(contentsOf: dir.appendingPathComponent(entry.sha256 + ".ccpack")),
-              let pack = VisitPack(id: id, entry: entry, data: bytes, kind: .arena) else { return }
+              let pack = VisitPack.bundled(in: dir, id: id, entry: entry, kind: .arena, provider: NativePackArt.frame) else { return }
         available.setObject(pack, forKey: id as NSString)
     }
 
@@ -84,7 +83,8 @@ final class ArenaPlayback {
         let resources = packs.values.sorted { $0.id < $1.id }.map {
             ArenaSkillPlan.Resource(pet: $0.id, revision: $0.entry.revision, sha256: $0.entry.sha256)
         }
-        let casts = SiameseArena(match, packs: packs).cues.compactMap { cue -> ArenaSkillPlan.Cast? in
+        // Native choreography needs no asset reference. Keep legacy peers' pack plans identical.
+        let casts = SiameseArena(match, packs: packs, nativeEffects: false).cues.compactMap { cue -> ArenaSkillPlan.Cast? in
             guard let clip = cue.clip else { return nil }
             return .init(challenger: cue.side == .challenger, id: clip.id,
                          hitMS: Int((cue.hit * 1000).rounded()), damageWeight: clip.damageWeight)

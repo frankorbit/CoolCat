@@ -110,6 +110,8 @@ struct SiameseSit {
         g.translateBy(x: -Self.stage.width / 2, y: -Self.stage.height + Self.topInset)
         g.setLineCap(.round)
         g.setLineJoin(.round)
+        var response = response
+        response.mirrored = facing >= 0
         SiameseSitArt(g: g, p: self, response: response).draw()
     }
 }

@@ -49,7 +49,35 @@ public:
         prepare(match);
         const double intro=match.script.openingTime(rawTime);
         const bool opening=intro<ArenaScript::openingEnd && ArenaRise::available();
-        const bool shown=opening && ArenaRise::draw(ctx,match,intro);
+        int dodge=0;
+        std::function<void(double)> nativeDodge;
+        if(opening && !match.script.ranked() && !playback_.plan.empty()) {
+            const auto& first=playback_.plan.front();
+            if(first.nativeMove==XHStep || first.tiger==animation::ArenaPlayback::TigerMove::dodge)
+                dodge=first.side==match.mySide?1:-1;
+            // The cinematic owns the camera. Draw both layers in its local
+            // coordinates instead of playing a different fighter's dodge.
+            if(first.tiger==animation::ArenaPlayback::TigerMove::dodge) {
+                nativeDodge=[&](double u) {
+                    const auto& q=playback_.plan.front();
+                    const double at=q.hit+u*(u<0?q.hit-q.start:q.end-q.hit);
+                    // The intro is already zoomed. Cancel the arena close-up
+                    // at the feet and leave space for the vault below the HUD.
+                    const auto camera=riseTigerDodge(intro,u,dodge);
+                    const float k=float(camera.scale);
+                    const Pt ground{float(camera.x),486};
+                    animation::ArenaPlayback::draw(ctx,match,q,at,ground,k,true);
+                    const Pt vault{ground.x,float(ground.y+camera.lift)};
+                    animation::ArenaPlayback::draw(ctx,match,q,at,vault,k,false);
+                };
+            }
+        }
+        const bool shown=opening && ArenaRise::draw(ctx,match,intro,dodge,nativeDodge);
+        if(shown && !match.script.ranked() && !playback_.plan.empty()) {
+            const auto& first=playback_.plan.front();
+            if(first.opening())
+                ArenaRise::drawTitle(ctx,first.title(),intro-10.13,10.94-intro,first.side==match.mySide);
+        }
         if (!shown) drawAll(ctx,match,match.script.playbackTime(rawTime));
         if (const auto left = match.script.prepRemaining(rawTime)) {
             ctx.saveGState();
@@ -112,11 +140,18 @@ public:
 
     /// 一只猫：和客人猫一个画法（RoamView），自家猫照自己的样子画，对手照名片画
     static void drawCat(Canvas& ctx, ArenaScript::Side side, const ArenaMatch& match, double time,
-                        const std::optional<CatProfile>& profile, float scale=1, float reaction=0) {
-        const ArenaScript::Fighter fighter = match.script.fighter(side, time);
+                        const std::optional<CatProfile>& profile, float scale=1, float reaction=0,
+                        const animation::ArenaPlayback::Cue* cue=nullptr) {
+        auto fighter = match.script.fighter(side, time);
         if (fighter.hidden || match.script.phase(time) == ArenaScript::Phase::over) return;
-        Pt foot = feet(side, match, time);
+        if(cue && cue->nativeMove==XHDragon && !match.script.ranked() && time>cue->hit) {
+            float t=float(std::min(1.,(time-cue->hit)/(ArenaScript::roundsEnd+.55-cue->hit)));
+            fighter.x=(side==ArenaScript::Side::challenger?-1:1)*(ArenaScript::stance+.36f*t*(2-t));
+            fighter.lift=.16f*4*t*(1-t);
+            if(t<1) fighter.pose=RoamPose::air;
+        }
         const auto mat=layout(time,match.script.awardEnd());
+        Pt foot=mat.feet(fighter.x*match.mirror(),fighter.lift);
         foot.x=mat.center.x+(foot.x-mat.center.x)*scale;
         foot.y=mat.center.y+(foot.y-mat.center.y)*scale;
         foot.x+=(side==match.mySide?-1:1)*43*reaction;
@@ -155,7 +190,9 @@ public:
         ctx.scaleBy(scale,scale);
         ctx.translateBy(-CatRenderer::walkerFeet.x,-CatRenderer::walkerFeet.y);
         VisitorEffectArt::drawEffects(ctx, pose, look.effects, false);
-        CatRenderer::drawing(profile, [&] { CatRenderer::drawWalker(ctx, pose); });
+        if(ArenaRise::isXiaohei(profile))
+            ArenaRise::stance(ctx,time,pose.facing,fighter.pose==RoamPose::air,fighter.crouch,fighter.shake,0);
+        else CatRenderer::drawing(profile, [&] { CatRenderer::drawWalker(ctx, pose); });
         VisitorEffectArt::drawEffects(ctx, pose, look.effects, true);
         if(leaving)ctx.endTransparencyLayer();
         ctx.restoreGState();
@@ -170,23 +207,23 @@ public:
         ctx.setAlpha(fade(time,script.awardEnd()+0.8));
         const auto cue=playback_.active(time);
         const bool live=ArenaRise::available();
-        const auto title=cue ? cue->skill->title : std::string();
+        const auto title=cue ? cue->title() : std::string();
         if(live){
             ctx.clipTo(Rect{0,82.5f,600,337.5f});
             ArenaRise::live(ctx,match,time,title);
         } else ArenaArt::drawBack(ctx, cage);
         float scale=1, reaction=0;
-        if(live && cue && cue->skill->closeUp) {
+        if(live && cue && (cue->tiger!=animation::ArenaPlayback::TigerMove::none || (cue->skill && cue->skill->closeUp))) {
             double u=(time-cue->hit)/(time<cue->hit?cue->hit-cue->start:cue->end-cue->hit);
-            scale=float(riseActionScale(u,cue->skill->slot=="finish"));
+            scale=float(riseActionScale(u,cue->tiger==animation::ArenaPlayback::TigerMove::finale || (cue->skill && cue->skill->slot=="finish")));
             reaction=float(riseEase((u+1)/.62)*(1-riseEase((u-.32)/.68)));
         }
         if(cue) animation::ArenaPlayback::draw(ctx,match,*cue,time,cage.center,scale,true);
-        if(!cue || cue->side!=mine) drawCat(ctx, mine, match, time, match.homeCard(),scale,reaction);
-        if(!cue || cue->side!=them) drawCat(ctx, them, match, time, match.opponent,scale,reaction);
+        if(!cue || cue->side!=mine) drawCat(ctx, mine, match, time, match.homeCard(),scale,reaction,cue);
+        if(!cue || cue->side!=them) drawCat(ctx, them, match, time, match.opponent,scale,reaction,cue);
         if(cue && !animation::ArenaPlayback::draw(ctx,match,*cue,time,cage.center,scale,false))
             drawCat(ctx,cue->side,match,time,cue->side==mine?match.homeCard():std::optional<CatProfile>(match.opponent));
-        if (!live) ArenaArt::drawFront(ctx, cage);
+        if (!live && !(cue && cue->nativeMove)) ArenaArt::drawFront(ctx, cage);
         std::pair<ArenaArt::Plate,ArenaArt::Plate> plates;
         if (phase >= ArenaScript::Phase::intro && phase < ArenaScript::Phase::lift) {
             const float plateAlpha = static_cast<float>(std::min(1.0, (time - ArenaScript::entranceEnd) / 0.3));
@@ -246,13 +283,16 @@ public:
             case ArenaScript::Phase::over: break;
         }
         if(live && phase<ArenaScript::Phase::lift) ArenaRise::live(ctx,match,time,title,&plates);
+        if(cue && (phase==ArenaScript::Phase::rounds || phase==ArenaScript::Phase::faceOff))
+            ArenaRise::drawTitle(ctx,title,time-cue->start,std::min(cue->end,script.fightEnd())-time,
+                                 cue->side==mine, cue->tiger==animation::ArenaPlayback::TigerMove::finale);
         ctx.restoreGState();
     }
 
     /// 回合里：回合牌、看得见的每一拳、连击数；烟尘回合整团滚来滚去
     void drawRounds(Canvas& ctx, const ArenaMatch& match, const ArenaArt::Layout& cage, double time) {
         const ArenaScript& script = match.script;
-        if (const auto round = script.round(time); round && !ArenaRise::available()) {
+        if (const auto round = script.round(time); round && !ArenaRise::available() && !playback_.active(time)) {
             static const char* titles[] = {"第 1 回合", "第 2 回合", "决胜回合"};
             const std::string label = script.ranked() ? (round->index==5 ? "加赛" : "第 " + std::to_string(round->index+1) + " 回合")
                                                       : titles[std::min(round->index, 2)];
@@ -276,11 +316,15 @@ public:
         for (const auto& impact : script.impacts(time)) {
             if (ArenaRise::available() && !script.ranked() && playback_.active(impact.strike.time)) continue;
             const Pt target = head(ArenaScript::other(impact.strike.attacker), match, time);
+            auto label=impact.strike.label;
+            if(script.ranked() && impact.strike.damage>0 && label!="格挡" && playback_.active(impact.strike.time))
+                label=(label.rfind("暴击",0)==0 ? "暴击 −" : "−")+std::to_string(impact.strike.damage);
             FightFlourish::drawImpact(ctx, Pt{target.x, target.y + 14}, static_cast<float>(impact.age), 56,
-                                      impact.strike.heavy, impact.strike.label);
+                                      impact.strike.heavy, label);
         }
         const int count = script.strikeCount(time);
         if (count < 3 || ArenaRise::available()) return;
+        if (playback_.active(time)) return;
         const ArenaScript::Strike* last = nullptr;
         for (const auto& strike : script.strikes) {
             if (strike.time <= time) last = &strike;

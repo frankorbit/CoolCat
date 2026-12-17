@@ -24,6 +24,34 @@ static inline int riseValid(const uint8_t *data, size_t size) {
 }
 static inline double riseUnit(double x) { return fmax(0,fmin(1,x)); }
 static inline double riseEase(double x) { double u=riseUnit(x); return u*u*(3-2*u); }
+// Titles live in the unmirrored 600 x 420 ring, independent of camera zoom.
+enum { riseTitleCount=10, riseTitleWidth=800, riseTitleHeight=220 };
+typedef struct { int index; double x,y,width,height,alpha; } RiseTitle;
+static inline RiseTitle riseTitle(const char *name,double age,double remaining,int live,int left) {
+    static const char *const names[riseTitleCount]={
+        "凌波微步","影分身","如来神掌","金刚不坏","大威天龙",
+        "灵巧闪避","幻影连爪","月牙突袭","极限反击","星夜狂舞"
+    };
+    int index=-1;
+    for(int i=0;i<riseTitleCount;i++) if(!strcmp(name,names[i])) { index=i; break; }
+    double enter=riseEase(age/.095), settle=riseEase((age-.095)/.13);
+    // Airborne attacks cross the centre. Leave room for the real cat and its doubles.
+    int sideTitle=index<0 || index>=6;
+    double anchor=index==1?464:index==4?166:sideTitle?131:300;
+    double width=(index==4?218:sideTitle?188:202)*(.78+.26*enter-.04*settle);
+    double x=left?anchor:600-anchor;
+    RiseTitle result={index,x,live?175.:113.,width,width*riseTitleHeight/riseTitleWidth,
+                      riseEase(age/.055)*riseEase(remaining/.095)};
+    return result;
+}
+// Reserve the gap below both fighters while the tiger crosses the top rail.
+static inline RiseTitle riseTigerFinaleTitle(RiseTitle title) {
+    title.x=300;
+    title.y=334;
+    title.width*=.83;
+    title.height*=.83;
+    return title;
+}
 static inline double riseKick(double x) { return x<0 ? 0 : exp(-9*x); }
 
 typedef struct { double x,y,zoom,opacity; int frame; } RiseCamera;
@@ -56,6 +84,20 @@ static inline RiseActor riseActor(double t, int side) {
 static inline double riseScale(double t,int siamese) {
     double scale=siamese?2.73:2.20;
     return scale+(1280./(600*1.034)-scale)*riseEase((t-10.91)/.59);
+}
+
+// Map the tiger's combat pose into the opening shot on both platforms.
+// Compensate for the cinematic zoom and keep the vault below the scoreboard.
+typedef struct { double scale,x,lift; } RiseTigerDodge;
+static inline RiseTigerDodge riseTigerDodge(double t,double u,int facing) {
+    double focus=riseEase((u+1)/.62)*(1-riseEase((u-.32)/.68));
+    double jump=riseEase((u+.81)/.79)*(1-riseEase((u-.04)/.84));
+    double scale=riseScale(t,1)/(1+.88*focus);
+    RiseActor actor=riseActor(t,-facing);
+    // During the wind-up the tail extends 300 model units behind the hip.
+    double lead=riseEase((u+1)/.35)*(1-riseEase((u+.22)/.35));
+    RiseTigerDodge pose={scale,actor.x+facing*(105*scale-144*focus+136*lead),85*jump*scale};
+    return pose;
 }
 
 // Combat continues on the opening mat. These are independent of playback
@@ -186,7 +228,7 @@ static inline void riseTitles(RiseBrush b,RiseBeat f) {
         for(int j=-1;j<=1;j+=2)riseDiamond(b,640+j*391,y,25+7*sin(f.time*8),gold,a);
         return;
     }
-    if((!f.skill || f.roundAge<.32) && f.roundAge>=0 && f.roundAge<.65) {
+    if(!f.skill && f.roundAge>=0 && f.roundAge<.65) {
         double a=riseEase(f.roundAge/.14)*(1-riseEase((f.roundAge-.41)/.24));
         double y=171-29*(1-a);
         riseRibbon(b,640,y,302,68,0xffcb49,a);
@@ -195,10 +237,6 @@ static inline void riseTitles(RiseBrush b,RiseBeat f) {
         double a=1-riseEase((f.hitAge-.32)/.23);
         riseRibbon(b,640,161,218,49,0xff9235,a);
         b.label(b.ctx,10,640,161,193,29,0xffdf62,a);
-    }
-    if(f.skill && f.koAge<0) {
-        riseRibbon(b,640,582,356,60,0x72e7ff,1);
-        b.label(b.ctx,4,640,582,309,31,0xf4fbff,1);
     }
 }
 #undef RISE_POLY

@@ -10,6 +10,7 @@ for file in Sources/*.swift; do
     if [[ "$file" != Sources/main.swift ]]; then sources+=("$file"); fi
 done
 cp Resources/Rise.ccr "$work/"
+cp -R Resources/ArenaTitles "$work/"
 swiftc -I shared/Arcade -j 6 -swift-version 5 -suppress-warnings -module-cache-path "$work/cache" \
     "${sources[@]}" tests/arena-pack/main.swift -o "$work/receiver" \
     -framework AppKit -framework CoreGraphics -framework QuartzCore -framework IOKit \

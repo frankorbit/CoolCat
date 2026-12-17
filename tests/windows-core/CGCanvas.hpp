@@ -9,8 +9,8 @@ namespace coolcat {
 
 class CGCanvas : public Canvas {
 public:
-    explicit CGCanvas(CGContextRef ctx) : ctx_(ctx) {
-        space_ = CGColorSpaceCreateWithName(kCGColorSpaceGenericRGB);
+    explicit CGCanvas(CGContextRef ctx, CFStringRef space = kCGColorSpaceGenericRGB) : ctx_(ctx) {
+        space_ = CGColorSpaceCreateWithName(space);
     }
 
     ~CGCanvas() override {

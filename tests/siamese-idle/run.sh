@@ -7,7 +7,7 @@ out="${1:?Choose an output directory for the review frames}"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 swiftc -swift-version 5 -module-cache-path "$work/cache" \
-    "$root/Sources/SiameseLight.swift" "$root/Sources/LimbSpan.swift" "$root/Sources/KeyMap.swift" "$root/Sources/SiameseTyping.swift" \
+    "$root/Sources/VectorCatSkin.swift" "$root/Sources/SiameseLight.swift" "$root/Sources/LimbSpan.swift" "$root/Sources/KeyMap.swift" "$root/Sources/SiameseTyping.swift" \
     "$root/Sources/SiameseIdleMotion.swift" \
     "$root/Sources/SiameseLickPaw.swift" \
     "$root/Sources/SiameseKnead.swift" \

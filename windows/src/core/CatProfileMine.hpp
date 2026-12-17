@@ -52,7 +52,7 @@ inline CatProfile CatProfileMine() {
     profile.accessory = rawValue(settings.accessory);
     profile.petSpec = pet;
     profile.injuries = CatProfileInjuriesOnCard();
-    if(profile.petID=="siamese-v2" && settings.holidayDecor && HolidaySeason::on(now()).christmas) profile.siameseSanta=true;
+    if((profile.petID=="siamese-v2" || profile.petID=="calico-v2" || profile.petID=="tiger-v2") && settings.holidayDecor && HolidaySeason::on(now()).christmas) profile.siameseSanta=true;
     // 战斗力、体力：同事那边算胜率、下战书前心里有数
     if (AccountCombat::shared().active()) profile.accountCombat = true;
     profile.power = MyCombatPower::shared().value();

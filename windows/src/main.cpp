@@ -3095,3 +3095,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     if (hMutex) CloseHandle(hMutex);
     return exitCode;
 }
+
+#ifdef COOLCAT_VECTOR
+#include "VectorCanvas.inc"
+#endif

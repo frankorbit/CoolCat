@@ -3,6 +3,11 @@ import AppKit
 // Offline export. The sender is the only part which needs the original Swift artwork.
 // No letters, names, signs, visit effects or personal preferences are baked into frames.
 typealias Pose = CatRenderer.WalkerPose
+let petID = CommandLine.arguments.dropFirst(2).first ?? VectorCatSkin.siamese.rawValue
+guard let skin = VectorCatSkin(rawValue: petID) else {
+    FileHandle.standardError.write(Data("Unsupported vector skin: \(petID)\n".utf8))
+    exit(2)
+}
 let root = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
 let size = 380
 func export(_ action: String, _ count: Int, _ kind: RoamPose, loop: Bool = false,
@@ -20,7 +25,7 @@ func export(_ action: String, _ count: Int, _ kind: RoamPose, loop: Bool = false
                                     bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
             context.translateBy(x: 0, y: CGFloat(size))
             context.scaleBy(x: CGFloat(size) / 190, y: -CGFloat(size) / 190)
-            SiamesePet.drawWalker(in: context, pose: p)
+            VectorCatRig.drawWalker(in: context, pose: p, skin: skin)
             let image = NSBitmapImageRep(cgImage: context.makeImage()!)
             let data = image.representation(using: .png, properties: [:])!
             try data.write(to: dir.appendingPathComponent(String(format: "%03d.png", i)))

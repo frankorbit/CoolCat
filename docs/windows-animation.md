@@ -1,25 +1,24 @@
-# Windows 动画与打包
+# Windows 实时绘制与打包
 
-Windows 使用 C++ 选择动作、计算播放时刻，并按身体、键盘、前爪及伤饰的位置合成图层。仅新版暹罗启用桌面分层资源。经典暹罗仍由原有画法绘制。
+新版暹罗、三花和小老虎的桌面、漫游、受伤及装扮共用 Mac 的 VectorCatRig 和 VectorCatSkin。构建时 prepare.py 在临时目录适配平台接口，保留 Sources 里的动作曲线和造型。Windows 通过 VectorFields.inc 传入物理状态，VectorCanvas.inc 把路径和渐变交给 GDI+。每个 CatPhysics 实例持有自己的动作状态。经典猫仍走原来的 C++ 画法。
 
-## 生成与复测
+## 构建与复测
 
-在 Mac 的项目根目录运行以下命令。导出工具需要 Swift、Homebrew 的 webp 和 Python 3。仅改动 C++ 播放器时可以沿用仓库内的动画资源。
+完整发布在 Mac 上使用 Swift.org 6.2.3 工具链（含 Embedded Swift）、Xcode clang、Zig 0.13.0 和 Python 3。测试另需 Homebrew webp。若 Xcode 自带 swift-frontend 缺少 embedded/Swift.swiftmodule，请将 SWIFT_FRONTEND 指向独立工具链的 usr/bin/swift-frontend。可用 ZIG 指定 Zig 路径，用 LIBWEBP_ARCHIVE 指定本机 libwebp 1.6.0 源码包。
 
 ```sh
-bash tools/windows-pack/build.sh Resources/Windows
 bash tests/windows-pack/run.sh /tmp/coolcat-win-frames
-bash scripts/check-windows-core.sh
-bash scripts/check-windows-combat.sh
-bash scripts/check-windows-cloud.sh
 bash scripts/package-windows.sh dist
 ```
 
-发布脚本使用 Zig 0.13.0 交叉编译 x64，支持用 ZIG 指定可执行文件，用 LIBWEBP_ARCHIVE 指定本机 libwebp 1.6.0 的源码压缩包。通过 SHA-256 校验后静态链接解码器。版本信息取自 Resources/Info.plist 和 Windows 入口。Windows 端请解压完整目录，保留 CoolCat.exe 同级的 Resources 和许可证。传统 build.bat、CMake 和旧版 CI 单文件产物没有启用 COOLCAT_WEBP，请使用上面的发布脚本生成完整包。
+build.sh 从 freestanding x64 Swift 模块生成 LLVM IR，再由 clang 按 Windows x64 调用约定生成 COFF。跨语言接口只传指针、双精度数和 32 位整数。更新编译器时请同时验证静态链接、对齐分配与释放、随机数和三套皮肤。图形指令编号和操作数分别在 Graphics.swift 与 VectorCanvas.inc 定义，变更需同步。
 
-## 数据范围
+如需单独供 Windows 本机开发使用，在 Mac 上执行 `bash tools/vector-cat/build.sh /tmp/coolcat-obj`，把生成的 VectorCat.obj 放到 windows/，再运行 build.bat 或重新配置 CMake。这两个开发入口缺少该文件时仍可构建经典猫，缺少完整的 WebP 支持。修改绘制源或接口后要重新生成此文件。发布和分发请使用上面的完整打包命令，解压整个 ZIP 后运行 CoolCat.exe。测试者无需安装 Swift。
 
-- Resources/Windows/Siamese.ccpack 为本地分层资源，包含 540 × 480 的透明 WebP、每帧的关节变换和绘制顺序。此文件随应用更新。
-- Resources/VisitPacks 和 Resources/ArenaPacks 共用 Mac 的公开索引格式。1.2.4 仅自动拉取 siamese-v2。启用串门后，Windows 在后台检查小聚的静态目录，不带登录凭据。更新校验长度、摘要、角色、版本、各帧和技能元数据，成功后缓存到用户本机。新对局使用新技能，已在播放的对局保留当前资源。
-- 排位战报决定动作、命中时间和结果。自定义技能音频、图标和本地伤害权重分配没有在 Windows 播放器中启用。测试用的替代技能不会写回发行包。
-- Windows 公共绘制测试在 macOS 使用 CoreGraphics 画布，不能覆盖 GDI+ 窗口、实际输入监听和 WinHTTP。发版前仍需在 Windows 上实测。
+## 资源与验证范围
+
+- 桌面和本地主动漫游无需旧的 Resources/Windows/Siamese.ccpack 或 Calico.ccpack。旧导出器仅供历史对照，发布脚本不运行它。
+- 串门的普通访客和擂台技能保留与 Mac 共用的 VisitPacks、ArenaPacks。启用串门后仍检查小聚站点的两只猫索引，校验版本、长度、摘要和帧数据。实时交互和转身优先走骨骼绘制。擂台的装扮和受伤跟随帧锚点。
+- 本机测试以 CoreGraphics 承接 Windows 绘图指令。还需 Windows 真机检查 GDI+ 的裁剪、文字、按键光晕、帧率、输入监听和 WinHTTP。光晕用多层描边近似，键帽使用 Windows 字体。
+- 小老虎（tiger-v2）不依赖下载的擂台包。无包时，ArenaPlayback 按对战事件调度五招，VectorFrame 模式 4 使用 Mac 的动作骨架、命中时钟和前后景特效。开场闪避使用升台镜头。测试覆盖双方换位和排位事件，需启用 COOLCAT_VECTOR。
+- 排位战报决定技能时点和结果。Windows 播放器暂未启用自定义技能音频、图标和本地伤害权重分配。

@@ -3,5 +3,10 @@
     "bytes": 7723289,
     "revision": 1,
     "sha256": "728e8aabfd91a43b6a3271c908944c8dcd544886f9b9c48278ebd8c66597edc1"
+  },
+  "calico-v2": {
+    "bytes": 8381294,
+    "revision": 1,
+    "sha256": "13577db441e9aef12045a82c0402f563f4b53280774671b33fa875ac62c44711"
   }
 }

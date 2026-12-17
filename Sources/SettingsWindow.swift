@@ -728,6 +728,16 @@ private struct AppearancePane: View {
     }
 }
 
+private extension VectorCatSkin {
+    var trickTitle: String {
+        switch self {
+        case .siamese: return "暹罗特技"
+        case .calico: return "三花特技"
+        case .tiger: return "小老虎特技"
+        }
+    }
+}
+
 /// 可选的猫：4 只经典猫 + PetLibrary 里的新猫
 enum CoatOption: Hashable {
     case classic(CatCoatTheme)
@@ -737,6 +747,8 @@ enum CoatOption: Hashable {
         var options = CatCoatTheme.allCases.map(CoatOption.classic)
         for pet in PetLibrary.shared.all {
             if pet.id == SiamesePet.id, let index = options.firstIndex(of: .classic(.siamese)) {
+                options.insert(.pet(pet.id), at: index + 1)
+            } else if pet.id == VectorCatSkin.calico.rawValue, let index = options.firstIndex(of: .pet("calico")) {
                 options.insert(.pet(pet.id), at: index + 1)
             } else {
                 options.append(.pet(pet.id))
@@ -783,7 +795,9 @@ final class CoatThumbnails {
         let persist = settings.persistChanges
         settings.persistChanges = false
         defer { settings.persistChanges = persist }
-        let crop = option == .pet(SiamesePet.id) ? CGRect(x: 59, y: 0, width: 212, height: 224) : self.crop
+        let vector: Bool
+        if case .pet(let id) = option { vector = VectorCatSkin.supports(id) } else { vector = false }
+        let crop = vector ? CGRect(x: 59, y: 0, width: 212, height: 224) : self.crop
         let saved = (settings.coatTheme, settings.eyeTheme, settings.customPetID, settings.accessory)
         defer { (settings.coatTheme, settings.eyeTheme, settings.customPetID, settings.accessory) = saved }
         settings.accessory = .none
@@ -937,7 +951,7 @@ private struct InteractionPane: View {
                 }
                 RowDivider()
                 if store.settings.supportsRoamTricks {
-                    let title = store.settings.customPetID == SiamesePet.id ? "暹罗特技" : "小黑特技"
+                    let title = VectorCatSkin(petID: store.settings.customPetID)?.trickTitle ?? "小黑特技"
                     ActionRow(title: title, subtitle: "跳下键盘，依次表演后空翻、挥爪、连跳、弓背和扑蝶。", button: "表演") {
                         store.host.runDemo(.tricks)
                     }
@@ -960,6 +974,11 @@ private struct InteractionPane: View {
                 ActionRow(title: "推东西 😼", subtitle: "预览用：叼着一样小东西出门，跑到窗口边上把它推下去", button: "推吧") {
                     store.host.runDemo(.knock)
                 }
+            }
+            SettingsCard(title: "八角笼") {
+                ToggleRow(title: "正式赛拳套特效",
+                          subtitle: "下战书时拳套飞出，收到挑战时飞入并展开战书，应战后双方击拳。关闭后仍可从擂台或串门菜单应战。",
+                          isOn: store.binding(\.arenaGloveEffects))
             }
             SettingsCard(title: "串门 🏠",
                          footer: "同一局域网直接连接；登录小聚后，也能与双方同意的公网好友串门。只共享猫咪资料、互动和主动发送的带话或附图，不共享屏幕。首次局域网连接会请求「本地网络」权限") {

@@ -1,4 +1,5 @@
 import AppKit
+import ArcadeArt
 
 /// Choreography only. All events use the existing shared script clock and strike list.
 /// Canonical coordinates are relative to the mat center, facing right, with y down.
@@ -9,6 +10,16 @@ struct SiameseArena {
         case moon = "月牙突袭"
         case counter = "极限反击"
         case finale = "星夜狂舞"
+
+        var xiaoheiID: Int32 {
+            switch self {
+            case .dodge: return Int32(XHStep)
+            case .claws: return Int32(XHShadows)
+            case .moon: return Int32(XHPalm)
+            case .counter: return Int32(XHBell)
+            case .finale: return Int32(XHDragon)
+            }
+        }
     }
 
     struct Cue: Equatable {
@@ -18,12 +29,15 @@ struct SiameseArena {
         let start: Double
         var end: Double
         var clip: VisitPack.Skill?
-        var closeUp: Bool { clip == nil || clip?.closeUp == true }
+        var xiaohei = false
+        var parts = 1
+        var title: String { xiaohei ? String(cString: xhTitle(move.xiaoheiID)) : clip?.title ?? move.rawValue }
+        var closeUp: Bool { !xiaohei && (clip == nil || clip?.closeUp == true) }
     }
 
     let cues: [Cue]
 
-    init(_ match: ArenaMatch, packs: [String: VisitPack]? = nil) {
+    init(_ match: ArenaMatch, packs: [String: VisitPack]? = nil, nativeEffects: Bool = true) {
         let left = match.leftCat ?? match.localCard
         let script = match.script
         var plan = [Cue]()
@@ -35,13 +49,15 @@ struct SiameseArena {
                 let actor = event.miss ? event.target : event.actor
                 let side: ArenaScript.Side = actor == 0 ? .challenger : .challenged
                 let card = side == match.mySide ? left : match.opponent
-                guard let move = moves[key], let pet = card?.petID else { continue }
-                let clip = packs?[pet]?.skills.first { $0.id == key }
-                guard pet == SiamesePet.id || clip != nil else { continue }
+                guard let move = moves[key], let pet = ArenaLibrary.pet(card) else { continue }
+                let native = nativeEffects && xhPet(pet) != 0
+                let clip = native ? nil : packs?[pet]?.skills.first { $0.id == key }
+                guard native || VectorCatSkin.supports(pet) || clip != nil else { continue }
                 let hit = Double(event.contactMs) / 1000
                 let next = index+1 < report.events.count ? Double(report.events[index+1].startMs)/1000 : script.fightEnd
                 plan.append(Cue(move: move, side: side, hit: hit, start: Double(event.startMs)/1000,
-                                end: min(next, hit + 0.35), clip: clip))
+                                end: min(next, hit + 0.35), clip: clip,
+                                xiaohei: native, parts: event.parts.count))
             }
             cues = plan
             return
@@ -49,12 +65,23 @@ struct SiameseArena {
         func append(_ cue: Cue, slot: VisitPack.Skill.Slot, index: Int) {
             let card = cue.side == match.mySide ? left : match.opponent
             guard let pet = card?.petSpec?.id ?? card?.petID else { return }
-            // The exporter, offline preview and legacy duels use native artwork.
-            guard let packs else {
-                if pet == SiamesePet.id { plan.append(cue) }
+            if nativeEffects && xhPet(pet) != 0 {
+                var native = cue
+                native.xiaohei = true
+                plan.append(native)
                 return
             }
-            guard let pack = packs[pet] else { return }
+            // The exporter, offline preview and legacy duels use native artwork.
+            guard let packs else {
+                if VectorCatSkin.supports(pet) { plan.append(cue) }
+                return
+            }
+            guard let pack = packs[pet] else {
+                // A downloaded calico clip must participate in the same cast
+                // plan as on older receivers. Native motion is the fallback.
+                if nativeEffects && (pet == VectorCatSkin.calico.rawValue || pet == VectorCatSkin.tiger.rawValue) { plan.append(cue) }
+                return
+            }
             let choices = pack.skills.filter { $0.slot == slot }
             guard !choices.isEmpty else { return }
             // Preserve the original three-hit combo. Larger rotations and
@@ -154,7 +181,8 @@ struct SiameseArena {
                 // One continuous flight across the round/KO boundary.
                 let t = min(1, age / CGFloat(ArenaScript.roundsEnd + 0.55 - cue.hit))
                 target.x = side * (ArenaScript.stance + 0.36 * (1 - pow(1 - t, 2)))
-                target.lift = 0.43 * 4 * t * (1 - t)
+                // Keep the unscaled defender below the live health strip.
+                target.lift = (cue.xiaohei ? 0.16 : 0.43) * 4 * t * (1 - t)
                 if t < 1 { target.pose = .air }
             }
             return target
@@ -227,7 +255,7 @@ struct SiameseArena {
             var f = SiameseActionFrame(action: .stalk, time: CGFloat(time))
             var x: CGFloat = -105
             var y: CGFloat = 0
-            let base = SiamesePet.walkerScale / SiameseRun.units
+            let base = VectorCatRig.walkerScale / SiameseRun.units
             var scale = base + (0.435 - base) * focus
             let compress = bump(-1, -0.73, -0.61, -0.17)
             f.spine(

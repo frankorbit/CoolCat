@@ -60,7 +60,7 @@ sources=("$out/src/ClaudeBridge.swift" "$out/src/MeetingMonitor.swift" "$out/src
 for file in "$root"/Sources/*.swift; do
     case "$(basename "$file")" in main.swift|ClaudeBridge.swift|MeetingMonitor.swift|FileKick.swift) ;; *) sources+=("$file") ;; esac
 done
-swiftc -swift-version 5 -suppress-warnings -module-cache-path "$out/cache" "${sources[@]}" "$here/main.swift" \
+swiftc -I "$root/shared/Arcade" -swift-version 5 -suppress-warnings -module-cache-path "$out/cache" "${sources[@]}" "$here/main.swift" \
     -o "$out/agents-swift" \
     -framework AppKit -framework CoreGraphics -framework QuartzCore -framework IOKit -framework CoreAudio \
     -framework CoreMediaIO -framework Accelerate -framework ApplicationServices -framework SwiftUI \

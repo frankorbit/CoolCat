@@ -33,7 +33,7 @@ extension CatProfile {
                           injuries: injuriesOnCard,
                           power: MyCombatPower.shared.value,
                           stamina: MyStamina.shared.value)
-        if pet?.id == SiamesePet.id && settings.holidayDecor && HolidaySeason.on(Date()).christmas {
+        if VectorCatSkin.supports(pet?.id) && settings.holidayDecor && HolidaySeason.on(Date()).christmas {
             card.siameseSanta = true
         }
         if AccountCombat.shared.active { card.accountCombat = true }

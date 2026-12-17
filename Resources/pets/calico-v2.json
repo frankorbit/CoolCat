@@ -1,0 +1,12 @@
+{
+  "id": "calico-v2",
+  "name": "新版三花猫",
+  "style": "bicolor",
+  "tricolor": true,
+  "main": "#E98838",
+  "secondary": "#FFF9ED",
+  "accent": "#393344",
+  "innerEar": "#ED998C",
+  "eye": "#F4AF36",
+  "nose": "#DD7974"
+}
