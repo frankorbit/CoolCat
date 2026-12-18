@@ -1093,6 +1093,7 @@ public:
     /// 断了（对方关了 App、网络断了、我们自己关的）：只回调一次
     std::function<void()> onClose;
     /// 连上过：去串门时没连上就断了，说明对方的电脑连不进去（防火墙、网络挡住了）
+    bool usesRelay() const { return bool(relay_); }
     bool didConnect() const { return didConnect_; }
 
     void start() {

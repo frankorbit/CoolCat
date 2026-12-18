@@ -18,7 +18,7 @@ void VisitCompanionT<P>::tick(double now) {
         const double waited = now - current.since;
         switch (current.state) {
             case TripState::knocking:
-                if (waited > (current.answering ? answerTimeout : knockTimeout)) {
+                if (waited > (current.answering ? answerTimeout : knockTimeout) + (current.link->usesRelay() ? 16 : 0)) {
                     if (!current.link->didConnect()) {
                         tripEnded(unreachableNotice(current.hostName));
                     } else {

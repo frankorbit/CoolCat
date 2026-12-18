@@ -96,7 +96,7 @@ function breakerCommand(array $d,array $b,float $now): never {
         } else {
             if (!query("UPDATE battle_matches SET phase='carOpen',header=?,report=?,accepted=?,day=?,deadline=?
                 WHERE id=? AND phase='carInvite' AND deadline>?",
-                [$header,battleJson($out['result']),$now,battleDay($now),$now+30,$id,$now])->rowCount()) fail('战书已失效',409);
+                [$header,battleJson($out['result']),$now,battleDay($now),$now+45,$id,$now])->rowCount()) fail('战书已失效',409);
         }
     } elseif ($action==='decline') {
         if (!query("UPDATE battle_matches SET phase='carDecline' WHERE id=? AND (a=? OR b=?) AND phase='carInvite'",

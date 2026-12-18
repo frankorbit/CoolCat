@@ -10,6 +10,15 @@ func wait(_ label: String, seconds: Double = 12, until condition: () -> Bool) {
     if !condition() { print("DEBUG:", a.status, b.status, "guestClosed", closed, "hostClosed", incomingClosed, "aFriends", a.friends.count, "bFriends", b.friends.count) }
     check(condition(), label)
 }
+let clockSample = Date(timeIntervalSince1970: 3600)
+func delay(_ header: String?, _ body: String) -> Int {
+    Int(CloudVisitClient.cooldown(header, text: body, now: clockSample).timeIntervalSince(clockSample))
+}
+check(delay("17", "busy")==17 && delay(nil, "busy")==60, "edge retry delay")
+check(delay("Thu, 01 Jan 1970 01:00:45 GMT", "busy")==45, "HTTP date retry delay")
+check(delay(nil, "error code: 1027")==82800 && delay("5", "<title>Error 1027</title>")==82800,
+      "Workers quota waits for UTC midnight")
+check(delay("33", "error code: 10270")==33, "unrelated status")
 let base = URL(string: CommandLine.arguments[1])!
 let a = CloudVisitClient(baseURL: base, persists: false)
 let b = CloudVisitClient(baseURL: base, persists: false)

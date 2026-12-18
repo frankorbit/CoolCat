@@ -830,6 +830,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         do {
             stopDesktopHome()
             let window = try homeWindow ?? HomeWindow(store: localHome())
+            CloudVisitClient.shared.refresh()
             homeWindow = window
             window.canPlay = { [weak self] in self?.homeAvailable == true }
             try window.present()
@@ -1396,6 +1397,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         AccountCombat.shared.onPowerChange = { [weak self] in self?.visits.network.refreshAdvertisement() }
         CloudVisitClient.shared.battleCard = { [weak self] in (.mine, self?.roam.isHome == false) }
         let cloud = CloudVisitClient.shared
+        cloud.isRoaming = { [weak self] in self?.roam.isHome == false }
+        cloud.panelInterval = { [weak self] in
+            guard let self else { return nil }
+            if self.arcadeDock.socialVisible || self.breakerWindow?.isVisible == true { return 5 }
+            if self.pawShop?.isVisible == true || self.homeWindow?.isVisible == true { return 10 }
+            return nil
+        }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification,
+                                                           object: nil, queue: .main) { [weak cloud] _ in cloud?.refresh() }
         cloud.onPawLogout = { [weak self] in self?.changeWallet(nil) }
         ranked.openFish = { [weak self] in self?.pawShop?.show(1) }
         cloud.onBattle = { [weak self,weak cloud] state in

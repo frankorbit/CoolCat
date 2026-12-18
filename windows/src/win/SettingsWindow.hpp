@@ -189,6 +189,7 @@ private:
     }
 
     void switchTo(SettingsPane pane) {
+        if (pane==SettingsPane::social || pane==SettingsPane::interaction) cloudVisitClient().refreshSocial();
         if (pane_ == SettingsPane::music && pane != SettingsPane::music) ctx_.beat.cancel();
         pane_ = pane;
         const auto& all = settingsui::SettingsPaneAllCases();

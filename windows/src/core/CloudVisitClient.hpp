@@ -4,7 +4,10 @@
 #include "Json.hpp"
 #include "CombatPower.hpp"
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <ctime>
+#include <cctype>
 #include <condition_variable>
 #include <deque>
 #include <functional>
@@ -49,7 +52,20 @@ class CloudVisitClient {
         int code = 0;
         std::string body;
         std::string error;
+        double retryAfter = -1;
     };
+    static double cooldown(const Response& r, std::time_t now) {
+        if (r.code != 429) return 0;
+        auto text = r.body.substr(0,32768);
+        std::transform(text.begin(),text.end(),text.begin(),[](unsigned char c){ return char(std::tolower(c)); });
+        const auto code = text.find("1027");
+        const auto start = text.rfind("error",code);
+        if (start != std::string::npos && code != std::string::npos && code-start < 256 &&
+            (code+4==text.size() || !std::isdigit(static_cast<unsigned char>(text[code+4]))))
+            return std::max(r.retryAfter, double(86400-now%86400));
+        return r.retryAfter < 0 ? 60 : std::max(1.0,r.retryAfter);
+    }
+
     using HTTP = std::function<Response(const std::string&, const std::string&, const std::string&)>;
     struct User {
         int64_t id = 0;
@@ -84,12 +100,22 @@ class CloudVisitClient {
     Json battle;
     AccountCombat* combat = nullptr;
     std::function<void(Json&)> battleCard;
+    std::function<bool()> isRoaming;
+    std::function<double()> panelInterval;
+    void refresh() {
+        standingsSince_ = 0;
+        urgent_ = true;
+    }
+    void refreshSocial() {
+        warmUntil_ = cloudjson::clock()+15;
+        refresh();
+    }
     std::function<void(const Json&)> onBattle;
     void battleCommand(const Json& body, std::function<void(const Json&)> completion = {}) {
         if (!connected || !battle.isObject()) return;
         submit("battle",body,token_,[this,completion,paw=cloudjson::text(body,"op")=="paw"](const Response& response) {
             auto data = decode(response);
-            nextPoll_ = 0;
+            urgent_ = true;
             if (paw && (response.code==400 || response.code==409) && completion) {
                 completion(Json::object().set("declined",true));
             } else if (completion) completion(data.value_or(Json{}));
@@ -116,17 +142,18 @@ class CloudVisitClient {
         token_ = token;
         loggedIn = !token.empty();
         if (combat && loggedIn) combat->restore();
-        if (loggedIn) status = "正在连接小聚…";
+        if (loggedIn) { status = "正在连接小聚…"; refreshSocial(); }
     }
     void configure(bool enabled, const std::string& peerID, const std::string& name, const std::string& door,
                    int version) {
+        if (enabled_==enabled && peerID_==peerID && name_==name && door_==door && version_==version) return;
         enabled_ = enabled;
         peerID_ = peerID;
         name_ = name;
         door_ = door;
         version_ = version;
         if (!enabled) closeAll();
-        nextPoll_ = 0;
+        urgent_ = true;
     }
     void login(const std::string& username, const std::string& password) {
         if (busy || loggedIn) return;
@@ -148,7 +175,7 @@ class CloudVisitClient {
             user = parseUser(*account);
             loggedIn = true;
             if (combat) combat->signIn(user.id);
-            nextPoll_ = 0;
+            refreshSocial();
             cursor_ = 0;
             status = "正在同步好友…";
             if (saveToken && !saveToken(token_)) status = "已登录，但凭据保存失败；重启后需重新登录";
@@ -230,14 +257,17 @@ class CloudVisitClient {
                 changed();
             }
         const auto now = cloudjson::clock();
-        if (loggedIn && connected && now - lastSuccess_ > 30) {
+        if (loggedIn && connected && (now - lastSuccess_ > (enabled_ ? 35 : 65) || blockedUntil_.load() > std::time(nullptr)+30)) {
             connected = false;
             closeAll();
             friends.clear();
             directory.clear();
+            peopleStamp_.clear();
             changed();
         }
-        if (loggedIn && !polling_ && now >= nextPoll_) poll();
+        if (!loggedIn || polling_ || now < retryAt_ || blockedUntil_.load() > std::time(nullptr)) return;
+        if (urgent_ || (isRoaming && isRoaming()!=wasRoaming_) || pendingEffort()!=lastEffort_ ||
+            now-lastDispatch_ >= interval(now)) poll();
     }
 
    private:
@@ -268,7 +298,34 @@ class CloudVisitClient {
     bool enabled_ = false, polling_ = false;
     int version_ = 7, pendingSends_ = 0;
     int64_t cursor_ = 0;
-    double nextPoll_ = 0, lastSuccess_ = 0;
+    bool urgent_ = true;
+    double lastSuccess_ = 0, lastDispatch_ = 0, retryAt_ = 0, warmUntil_ = 0;
+    std::atomic<double> blockedUntil_{0};
+    int failures_ = 0;
+    bool wasRoaming_ = false;
+    double standingsSince_ = 0;
+    double battleInterval_ = 30;
+    std::string lastEffort_, peopleStamp_;
+    std::string pendingEffort() const {
+        if (!combat || combat->pending().empty()) return {};
+        return cloudjson::text(combat->pending().front(),"event");
+    }
+    double interval(double now) const {
+        if (!channels_.empty() || pendingSends_) return 1;
+        double delay = enabled_ ? 12 : 30;
+        if (enabled_ && std::any_of(friends.begin(),friends.end(),[](const auto& f){return f.online;})) delay = 10;
+        if (now < warmUntil_) delay = 5;
+        if (panelInterval) delay = std::min(delay,panelInterval());
+        if (wasRoaming_) delay=std::min(delay,cloudjson::integer(battle,"roamLease")==20 ? 15.0 : 2.0);
+        return std::min(delay,battleInterval_);
+    }
+    void pollFailed() {
+        static constexpr double seconds[] = {5,15,30,60};
+        if (loggedIn && blockedUntil_.load() <= std::time(nullptr)) {
+            retryAt_ = cloudjson::clock()+seconds[failures_];
+            failures_ = std::min(failures_+1,3);
+        }
+    }
     std::map<std::string, Channel> channels_;
     void changed() {
         if (onChanged) onChanged();
@@ -296,7 +353,18 @@ class CloudVisitClient {
             }
             Response response;
             try {
-                response = http_(job.path, job.body, job.token);
+                // Stop even jobs queued before the first edge rejection. A PHP
+                // per-action JSON limit must not stall unrelated visit traffic.
+                if (blockedUntil_.load() > std::time(nullptr)) {
+                    response.error = "小聚请求受限，稍后自动恢复";
+                } else {
+                    response = http_(job.path, job.body, job.token);
+                    if (response.code==429 && (job.path=="poll" || !Json::parse(response.body))) {
+                        auto now = std::time(nullptr);
+                        blockedUntil_ = now + cooldown(response,now);
+                        response.error = "小聚请求受限，稍后自动恢复";
+                    }
+                }
             } catch (...) {
                 response.error = "网络请求失败，请稍后重试";
             }
@@ -323,19 +391,22 @@ class CloudVisitClient {
         if (busy || !connected) return;
         busy = true;
         ++revision_;
+        peopleStamp_.clear();
         submit(path, body, token_, [this, success, complete](const Response& response) {
             busy = false;
             ++revision_;
             if (decode(response)) {
                 status = success;
                 complete();
-                nextPoll_ = 0;
+                refreshSocial();
             }
         });
     }
     void poll() {
         polling_ = true;
-        nextPoll_ = cloudjson::clock() + 1;
+        lastDispatch_ = cloudjson::clock();
+        urgent_ = false;
+        lastEffort_ = pendingEffort();
         const auto revision = revision_;
         Json body = Json::object();
         body.set("peer_id", peerID_)
@@ -343,11 +414,15 @@ class CloudVisitClient {
             .set("door", door_)
             .set("version", version_)
             .set("enabled", enabled_)
+            .set("peopleStamp", peopleStamp_)
             .set("after", cursor_);
         if (arenaPower) body.set("arena", true);
         if (arenaPower && !battleCard) body.set("power", arenaPower());
         if (battleCard) {
             battleCard(body);
+            body.set("adaptiveSync",1);
+            wasRoaming_ = cloudjson::boolean(body,"roaming");
+            if (standingsSince_>0 && battle.find("leaders")) body.set("standingsSince",standingsSince_);
             if (combat && user.id > 0 && combat->uid() == user.id && !combat->pending().empty()) {
                 const auto& list = combat->pending();
                 body.set("efforts", Json::Array(list.begin(), list.begin() + std::min<size_t>(8, list.size())));
@@ -357,58 +432,88 @@ class CloudVisitClient {
         submit("poll", body, token_, [this, revision](const Response& response) {
             polling_ = false;
             if (revision != revision_) {
-                nextPoll_ = 0;
+                urgent_ = true;
                 return;
             }
             auto data = decode(response);
-            if (!data) return;
-            if (!data->find("friends") || !data->find("events") || !data->find("user")) {
+            if (!data) { pollFailed(); return; }
+            auto stamp = cloudjson::text(*data,"peopleStamp");
+            const bool reusePeople = cloudjson::boolean(*data,"reusePeople") && !stamp.empty() && stamp==peopleStamp_;
+            if ((!reusePeople && !data->find("friends")) || !data->find("events") || !data->find("user")) {
+                peopleStamp_.clear();
+                pollFailed();
                 status = "同步响应不正确";
                 return;
             }
+            failures_ = 0;
+            retryAt_ = 0;
             const bool reconnect = !connected;
             connected = true;
             lastSuccess_ = cloudjson::clock();
             if (reconnect) status = "已连接小聚";
             user = parseUser(*data->find("user"));
-            battle = data->find("battle") ? *data->find("battle") : Json{};
+            auto snapshot = data->find("battle") ? *data->find("battle") : Json{};
+            if (cloudjson::boolean(snapshot,"reuseStandings")) {
+                for (auto field : {"leaders","myRank","betBoard","championPeer","bulletins"})
+                    if (auto value=battle.find(field)) snapshot.set(field,*value);
+            } else if (!urgent_) {
+                auto stamp=snapshot.find("now");
+                standingsSince_ = stamp ? stamp->asDouble().value_or(0) : 0;
+            }
+            battle = std::move(snapshot);
+            battleInterval_ = 30;
+            for (const auto& m : cloudjson::array(battle,"matches")) {
+                const auto phase=cloudjson::text(m,"phase");
+                if (phase=="invite") battleInterval_=std::min(battleInterval_,2.0);
+                if (phase=="sealed" || (phase=="done" && m.find("endsAt") && !m.find("winnerSide"))) battleInterval_=1;
+            }
+            if (auto breaker=battle.find("breaker"))
+                for (const auto& m : cloudjson::array(*breaker,"matches")) {
+                    const auto phase=cloudjson::text(m,"phase");
+                    if (phase=="carInvite") battleInterval_=std::min(battleInterval_,2.0);
+                    if (phase=="carOpen" || phase=="carLive") battleInterval_=1;
+                }
             if (combat) {
                 combat->signIn(user.id);
                 combat->receive(user.id, battle);
             }
             if (battle.isObject() && onBattle) onBattle(battle);
-            friends.clear();
-            directory.clear();
-            supportsVisibility = data->find("visibility") != nullptr;
-            visibility = cloudjson::text(*data, "visibility") == "public" ? "public" : "private";
-            std::set<int64_t> allowed;
-            for (const auto& item : cloudjson::array(*data, "friends")) {
-                Friend f;
-                static_cast<User&>(f) = parseUser(item);
-                f.status = cloudjson::text(item, "status");
-                f.incoming = cloudjson::boolean(item, "incoming");
-                f.online = cloudjson::boolean(item, "online");
-                f.peerID = cloudjson::text(item, "peer_id");
-                f.name = cloudjson::text(item, "name");
-                f.door = cloudjson::text(item, "door");
-                f.version = static_cast<int>(cloudjson::integer(item, "version"));
-                f.ranked = cloudjson::boolean(item,"ranked");
-                f.arena = cloudjson::boolean(item, "arena");
-                f.claw = cloudjson::boolean(item, "claw");
-                if (const auto* s = item.find("stamina"); s && s->asInt())
-                    f.stamina = Stamina::clamp(*s->asInt());
-                if (const auto* power = item.find("power"); f.arena && power && power->asInt64())
-                    f.power = static_cast<int>(std::clamp<int64_t>(*power->asInt64(), 1, 100));
-                if (f.online && f.status == "accepted") allowed.insert(f.id);
-                friends.push_back(std::move(f));
-            }
-            if (visibility == "public")
-                for (const auto& item : cloudjson::array(*data, "directory")) {
-                    DirectoryUser u;
-                    static_cast<User&>(u) = parseUser(item);
-                    u.online = cloudjson::boolean(item, "online");
-                    directory.push_back(std::move(u));
+            peopleStamp_ = std::move(stamp);
+            if (!reusePeople) {
+                friends.clear();
+                directory.clear();
+                supportsVisibility = data->find("visibility") != nullptr;
+                visibility = cloudjson::text(*data, "visibility") == "public" ? "public" : "private";
+                for (const auto& item : cloudjson::array(*data, "friends")) {
+                    Friend f;
+                    static_cast<User&>(f) = parseUser(item);
+                    f.status = cloudjson::text(item, "status");
+                    f.incoming = cloudjson::boolean(item, "incoming");
+                    f.online = cloudjson::boolean(item, "online");
+                    f.peerID = cloudjson::text(item, "peer_id");
+                    f.name = cloudjson::text(item, "name");
+                    f.door = cloudjson::text(item, "door");
+                    f.version = static_cast<int>(cloudjson::integer(item, "version"));
+                    f.ranked = cloudjson::boolean(item,"ranked");
+                    f.arena = cloudjson::boolean(item, "arena");
+                    f.claw = cloudjson::boolean(item, "claw");
+                    if (const auto* s = item.find("stamina"); s && s->asInt())
+                        f.stamina = Stamina::clamp(*s->asInt());
+                    if (const auto* power = item.find("power"); f.arena && power && power->asInt64())
+                        f.power = static_cast<int>(std::clamp<int64_t>(*power->asInt64(), 1, 100));
+                    friends.push_back(std::move(f));
                 }
+                if (visibility == "public")
+                    for (const auto& item : cloudjson::array(*data, "directory")) {
+                        DirectoryUser u;
+                        static_cast<User&>(u) = parseUser(item);
+                        u.online = cloudjson::boolean(item, "online");
+                        directory.push_back(std::move(u));
+                    }
+            }
+            std::set<int64_t> allowed;
+            for (const auto& f : friends)
+                if (f.online && f.status == "accepted") allowed.insert(f.id);
             std::vector<std::string> stale;
             for (const auto& c : channels_)
                 if (!allowed.count(c.second.peer)) stale.push_back(c.first);
@@ -467,7 +572,13 @@ class CloudVisitClient {
         connected = false;
         busy = false;
         polling_ = false;
-        pendingSends_ = 0;
+        pendingSends_ = failures_ = 0;
+        retryAt_ = warmUntil_ = standingsSince_ = 0;
+        urgent_ = true;
+        battleInterval_ = 30;
+        lastEffort_.clear();
+        peopleStamp_.clear();
+        wasRoaming_ = false;
         cursor_ = 0;
         battle = {};
         user = {};

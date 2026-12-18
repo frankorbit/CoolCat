@@ -293,7 +293,7 @@ extension VisitCompanion {
     /// 推一帧八角笼；告诉 AppDelegate 自家猫这一帧摆在哪
     func stepArena(now: CFTimeInterval, screen: NSScreen, unit: CGFloat) -> ArenaCatControl {
         // 战书等太久：算了
-        if let current = arenaChallenge, now - current.since > Self.challengeTimeout {
+        if let current = arenaChallenge, now - current.since > Self.challengeTimeout + (current.link.usesRelay ? 16 : 0) {
             dropChallengeLink()
             onNotice?("🥊 「\(current.peerName)」一直没回战书")
         }

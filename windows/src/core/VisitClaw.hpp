@@ -221,7 +221,7 @@ struct ClawGrabPlan {
     /// 飞出去以后最多等多久对方拎起猫（对方那边飞爪下降、合爪、拎走要两秒多，加上网络）
     static constexpr double fishTimeout = 9;
     /// 公网好友：两头各约 1 秒同步，再加对方那边拎猫的两秒多
-    static constexpr double relayFishTimeout = 16;
+    static constexpr double relayFishTimeout = 24;
     /// 这一趟最多等多久对方拎起猫
     double fishPatience() const { return relayed ? relayFishTimeout : fishTimeout; }
     /// 飞出去以后这么久还没连上对方的电脑：当作被防火墙挡了

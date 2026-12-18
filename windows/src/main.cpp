@@ -1243,6 +1243,12 @@ void setupVisits(AppState& app) {
     };
     auto& client = cloudVisitClient();
     AccountCombat::shared().onPowerChange = [&app] { if (app.visits) app.visits->network.refreshAdvertisement(); };
+    client.isRoaming = [&app]{return !app.roamShell.roam.isHome;};
+    client.panelInterval = [&app]{
+        if ((app.arcadeDock && app.arcadeDock->socialVisible()) || (app.breaker && app.breaker->visible())) return 5.0;
+        if (app.desktopHome && (app.desktopHome->shopVisible() || app.desktopHome->roomVisible())) return 10.0;
+        return 30.0;
+    };
     client.battleCard = [&app](Json& body) {
         const auto p = CatProfileMine();
         auto card=Json::object();
@@ -2522,6 +2528,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_POWERBROADCAST:
             if (app && hwnd == app->hwnd &&
                 (wParam == PBT_APMRESUMEAUTOMATIC || wParam == PBT_APMRESUMESUSPEND)) {
+                cloudVisitClient().refresh();
                 recoverAfterSystemEvent(*app);
             }
             return TRUE;

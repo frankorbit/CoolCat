@@ -48,7 +48,10 @@ class HTTPTests(unittest.TestCase):
         mid = r.json['id']
         self.assertEqual(self.post(a, '/api/messages/2', {'body': '你好 <script>alert(1)</script>', 'client_id': 'test-message-0001'}).json['id'], mid)
         self.assertEqual(len(a.get('/api/messages/2').json['messages']), 1)
-        self.assertEqual(len(b.get('/api/messages/1').json['messages']), 1)
+        combined = b.get('/api/messages/1?users=1').json
+        self.assertEqual(len(combined['messages']), 1)
+        self.assertEqual(next(u for u in combined['users'] if u['id']==1)['unread'], 1)
+        self.assertNotIn('users', b.get('/api/messages/1').json)
         self.assertEqual(c.get('/api/messages/1').json['messages'], [])
         self.assertEqual(c.get('/api/messages/2').json['messages'], [])
         self.assertEqual(next((u for u in b.get('/api/users').json['users'] if u['id'] == 1))['unread'], 1)
@@ -287,6 +290,33 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(response.status_code, code, response.json)
         return response.json.get('match', response.json)
 
+    def test_compact_poll(self):
+        self.accept()
+        first = self.ready(0, pawVersion=1)
+        self.assertIn('betBoard', first)
+        fast = self.ready(0, pawVersion=1, standingsSince=first['now'])
+        self.assertTrue(fast['reuseStandings'])
+        self.assertNotIn('betBoard', fast)
+        self.assertIn('matches', fast)
+        self.assertEqual(fast['wallet'], first['wallet'])
+        self.assertIn('leaders', self.ready(0, standingsSince=first['now']-11))
+        self.assertIn('leaders', self.ready(0, standingsSince=first['now']+60))
+        self.assertEqual(self.ready(0, roaming=True)['roamLease'], 5)
+        self.assertEqual(self.ready(0, roaming=True, adaptiveSync=1)['roamLease'], 20)
+        self.ready(0, roaming=False, adaptiveSync=1)
+        self.assertEqual(sql('SELECT roam_until FROM battle_accounts WHERE uid=1'), '0')
+        self.poll(1)
+        full = self.poll(0, peopleStamp='')
+        delta = self.poll(0, peopleStamp=full['peopleStamp'])
+        self.assertTrue(delta['reusePeople'])
+        self.assertNotIn('friends', delta)
+        self.assertIn('events', delta)
+        self.poll(1, enabled=False)
+        changed = self.poll(0, peopleStamp=full['peopleStamp'])
+        self.assertFalse(changed['friends'][0]['online'])
+        self.assertNotEqual(full['peopleStamp'], changed['peopleStamp'])
+        self.assertIn('friends', self.poll(0))
+
     def test_breaker_shared_pool(self):
         self.accept()
         def state(i):
@@ -317,7 +347,7 @@ class HTTPTests(unittest.TestCase):
         act(1,'accept',id=key,car=car)
         self.assertEqual(self.ready(2,pawVersion=1)['matches'],[])
         m=state(2)
-        self.assertTrue(25<m['matches'][0]['deadline']-m['now']<=30)
+        self.assertTrue(40<m['matches'][0]['deadline']-m['now']<=45)
         self.assertNotIn('result',m['matches'][0])
         self.assertNotIn('cars',m['matches'][0])
         act(2,'replay',409,id=key)
@@ -620,7 +650,7 @@ class HTTPTests(unittest.TestCase):
         state = self.ready(2,enabled=False)
         ticket = state['matches'][0]
         self.assertEqual(ticket['id'],key)
-        self.assertTrue(25 < ticket['deadline']-state['now'] <= 30)
+        self.assertTrue(40 < ticket['deadline']-state['now'] <= 45)
         self.assertNotIn('report',ticket)
         self.assertEqual([c['uid'] for c in ticket['fighters']],[-1,-2])
         self.assertNotIn('private-cat',json.dumps(ticket))

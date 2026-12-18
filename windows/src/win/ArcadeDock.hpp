@@ -268,6 +268,7 @@ class ArcadeDock {
     int pages() const { return std::max(1,(int(rows.size())+2)/3); }
     int count() const { return std::min(3,int(rows.size())-page*3); }
     void select(Key key) {
+        if(key==visit || key==arena) cloud.refreshSocial();
         rankedArena.glove.offer=0;
         autoInvite.clear();
         closeLetter();
@@ -633,6 +634,7 @@ public:
         }
     }
     Action showTools,showNest,showShop,showBreaker;
+    bool socialVisible() const { return selected==visit || selected==arena; }
     void openStandings() {
         select(arena);
         podium=arenaFromMenu=true;
@@ -690,6 +692,7 @@ public:
             if(autoInvite.empty() && selected==arena && p.x>=186 && p.x<=272 && p.y<43) {
                 autoInvite.clear();
                 podium=!podium;
+                if(podium) cloud.refresh();
                 showingBets=false;
                 page=0;
                 refresh=0;

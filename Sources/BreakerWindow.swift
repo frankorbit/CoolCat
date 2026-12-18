@@ -37,6 +37,7 @@ final class BreakerWindow: NSWindow, WKNavigationDelegate, WKUIDelegate, WKScrip
     }
 
     func present() {
+        cloud.refreshSocial()
         if isMiniaturized { deminiaturize(nil) }
         makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)

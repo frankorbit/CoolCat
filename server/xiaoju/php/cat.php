@@ -112,9 +112,12 @@ function poll(array $d, array $b, float $now): never {
         || ($power!==null && (!is_int($power) || $power<1 || $power>100))) fail('猫咪信息不正确');
     if (!is_int($after) || $after<0 || !is_bool($b['enabled'])) fail('同步参数不正确');
     if ($d['peer_id']!=='' && ($d['peer_id']!==$peerID || ($d['enabled'] && !$b['enabled']))) sever($key);
+    if (($b['battleVersion'] ?? 0)===2) $power = $d['power'];
     query('UPDATE cat_devices SET seen=?,enabled=?,peer_id=?,name=?,door=?,version=?,arena=?,power=?,claw=? WHERE token=?',
         [$now,(int)$b['enabled'],$peerID,$b['name'],$b['door'],$b['version'],(int)$b['arena'],$b['arena']?$power:null,(int)$b['claw'],$key]);
     $battle = battlePoll($d,$b,$now);
+    if ($battle !== null && $b['arena'] && $power !== $battle['power'])
+        query('UPDATE cat_devices SET power=? WHERE token=?',[$battle['power'],$key]);
     if ($after) query('DELETE FROM cat_events WHERE recipient=? AND id<=?',[$key,$after]);
     $contacts = $allowed = [];
     $friends = query('SELECT f.status,f.requester,u.id,u.username,u.nickname,d.peer_id,d.name,d.door,
@@ -162,8 +165,16 @@ function poll(array $d, array $b, float $now): never {
         $events[] = ['id'=>$r['id'],'sender'=>$r['user_id'],'peer_id'=>$r['peer_id'],'name'=>$r['name'],
             'channel'=>$r['link_id'],'message'=>$r['message'],'closing'=>(bool)$r['closing']];
     }
-    respond(['battle'=>$battle,'user'=>publicUser($d),'friends'=>$contacts,'events'=>$events,
-             'active_channels'=>array_values(array_unique($active)),'visibility'=>$visibility,'directory'=>$directory]);
+    // Recheck membership and visibility before deciding whether the client
+    // may reuse its list. Online state and stamina are part of the fingerprint.
+    $people = ['friends'=>$contacts,'directory'=>$directory];
+    if (is_string($b['peopleStamp'] ?? null)) {
+        $stamp = hash('sha256', battleJson([$uid,$visibility,$contacts,$directory]));
+        if ($b['peopleStamp']===$stamp) $people = ['reusePeople'=>true];
+        $people['peopleStamp'] = $stamp;
+    }
+    respond($people + ['battle'=>$battle,'user'=>publicUser($d),'events'=>$events,
+             'active_channels'=>array_values(array_unique($active)),'visibility'=>$visibility]);
 }
 
 function sendEvent(array $d, array $b, float $now): never {

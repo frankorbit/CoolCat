@@ -635,6 +635,7 @@ public:
         else showShop();
     }
     void showShop(int tab=0) {
+        cloud.refresh();
         if(cloud.loggedIn && !cloud.user.id) {
             MessageBoxW(nullptr,L"正在恢复小聚账号，稍后再试。",L"商店",MB_OK);
             return;
@@ -648,6 +649,7 @@ public:
     }
     ~DesktopHome() { if(window) DestroyWindow(window); }
     void show() {
+        cloud.refresh();
         if(cloud.loggedIn && !cloud.user.id) { MessageBoxW(nullptr,L"正在恢复小聚账号，稍后再试。",L"我的小窝",MB_OK); return; }
         next=0;
         update(mediaTime());

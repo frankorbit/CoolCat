@@ -369,6 +369,11 @@ static void interoperability(const std::string& base) {
 }
 int main(int argc, char** argv) {
     check(argc == 3, "usage: check URL accounts|interop");
+    check(CloudVisitClient::cooldown({429,"busy","",17},3600)==17,"edge retry delay");
+    check(CloudVisitClient::cooldown({429,"busy",""},3600)==60,"fallback retry delay");
+    check(CloudVisitClient::cooldown({429,"error code: 1027",""},3600)==82800,"UTC day limit");
+    check(CloudVisitClient::cooldown({429,"<title>Error 1027</title>","",5},3600)==82800,"edge HTML");
+    check(CloudVisitClient::cooldown({429,"error code: 10270","",33},3600)==33,"unrelated status");
     curl_global_init(CURL_GLOBAL_DEFAULT);
     if (std::string(argv[2]) == "accounts")
         accountTests(argv[1]);

@@ -9,7 +9,7 @@ extension VisitCompanion {
     private func checkTripTimeout(_ current: Trip, now: CFTimeInterval) {
         let waited = now - current.since
         switch current.state {
-        case .knocking where waited > (current.answering ? Self.answerTimeout : Self.knockTimeout):
+        case .knocking where waited > (current.answering ? Self.answerTimeout : Self.knockTimeout) + (current.link.usesRelay ? 16 : 0):
             if !current.link.didConnect {
                 tripEnded(notice: Self.unreachableNotice(host: current.hostName))
             } else {

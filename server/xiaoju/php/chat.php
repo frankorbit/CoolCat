@@ -23,6 +23,21 @@ function registerUser(array $b): array {
     return ['id'=>(int)$db->lastInsertId(),'username'=>$username,'nickname'=>$nickname];
 }
 
+function chatUsers(int $uid,float $now): array {
+    query('UPDATE users SET seen=? WHERE id=? AND seen<?',[$now,$uid,$now-10]);
+    $users = query('SELECT u.id,u.username,u.nickname,u.seen,
+      (SELECT COUNT(*) FROM messages m WHERE m.sender=u.id AND m.recipient=? AND m.id>COALESCE(r.last_id,0)) unread,
+      (SELECT MAX(created) FROM messages m WHERE (m.sender=? AND m.recipient=u.id)
+         OR (m.sender=u.id AND m.recipient=?)) last_message
+      FROM users u LEFT JOIN chat_reads r ON r.user_id=? AND r.peer_id=u.id
+      WHERE u.id<>? ORDER BY last_message DESC,u.created DESC',[$uid,$uid,$uid,$uid,$uid])->fetchAll();
+    foreach ($users as &$u) {
+        $u['online'] = $now-$u['seen']<35;
+        unset($u['seen']);
+    }
+    return $users;
+}
+
 function chat(string $method, string $path, array $b): never {
     global $secure;
     $cookie = ['path'=>'/', 'secure'=>$secure, 'httponly'=>true, 'samesite'=>'Lax'];
@@ -49,18 +64,7 @@ function chat(string $method, string $path, array $b): never {
     $uid = $user['id'];
     if ($method === 'GET' && $path === '/api/me') respond(['user'=>$user]);
     if ($method === 'GET' && $path === '/api/users') {
-        query('UPDATE users SET seen=? WHERE id=? AND seen<?',[$now,$uid,$now-2]);
-        $users = query('SELECT u.id,u.username,u.nickname,u.seen,
-          (SELECT COUNT(*) FROM messages m WHERE m.sender=u.id AND m.recipient=? AND m.id>COALESCE(r.last_id,0)) unread,
-          (SELECT MAX(created) FROM messages m WHERE (m.sender=? AND m.recipient=u.id)
-             OR (m.sender=u.id AND m.recipient=?)) last_message
-          FROM users u LEFT JOIN chat_reads r ON r.user_id=? AND r.peer_id=u.id
-          WHERE u.id<>? ORDER BY last_message DESC,u.created DESC',[$uid,$uid,$uid,$uid,$uid])->fetchAll();
-        foreach ($users as &$u) {
-            $u['online'] = $now-$u['seen']<35;
-            unset($u['seen']);
-        }
-        respond(['users'=>$users]);
+        respond(['users'=>chatUsers($uid,$now)]);
     }
     if (!preg_match('~^/api/(messages|read)/([0-9]+)$~D',$path,$m)) fail('接口不存在',404);
     $peer = (int)$m[2];
@@ -69,7 +73,7 @@ function chat(string $method, string $path, array $b): never {
         $last = $b['last_id'] ?? null;
         if (!is_int($last) || $last<0) fail('消息标识不正确');
         $actual = value('SELECT COALESCE(MAX(id),0) FROM messages WHERE sender=? AND recipient=? AND id<=?',[$peer,$uid,$last]);
-        query('INSERT INTO chat_reads VALUES(?,?,?) ON DUPLICATE KEY UPDATE last_id=GREATEST(last_id,VALUES(last_id))',[$uid,$peer,$actual]);
+        if ($actual>0) query('INSERT INTO chat_reads VALUES(?,?,?) ON DUPLICATE KEY UPDATE last_id=GREATEST(last_id,VALUES(last_id))',[$uid,$peer,$actual]);
         respond(['ok'=>true]);
     }
     if ($m[1] === 'messages' && $method === 'GET') {
@@ -88,7 +92,8 @@ function chat(string $method, string $path, array $b): never {
         $order = $asc ? 'ASC' : 'DESC';
         $rows = query("SELECT * FROM messages WHERE $where ORDER BY id $order LIMIT 101",$args)->fetchAll();
         $items = array_slice($rows,0,100);
-        respond(['messages'=>$asc ? $items : array_reverse($items),'has_more'=>count($rows)>100]);
+        $extra = ($_GET['users'] ?? '')==='1' ? ['users'=>chatUsers($uid,$now)] : [];
+        respond($extra+['messages'=>$asc ? $items : array_reverse($items),'has_more'=>count($rows)>100]);
     }
     if ($m[1] === 'messages' && $method === 'POST') {
         $text = clean($b['body'] ?? '');

@@ -43,7 +43,9 @@ final class CloudVisitClient: ObservableObject {
     }
     private struct Poll: Decodable {
         let user: User
-        let friends: [Friend]
+        let friends: [Friend]?
+        let peopleStamp: String?
+        let reusePeople: Bool?
         let events: [Event]
         let active_channels: [String]
         let visibility: Visibility?
@@ -88,6 +90,8 @@ final class CloudVisitClient: ObservableObject {
         return nil
     }
 
+    var isRoaming: (() -> Bool)?
+    var panelInterval: (() -> TimeInterval?)?
     var battleCard: (() -> (CatProfile, Bool))?
     var onPawLogout: (() -> Void)?
     var onBattle: ((BattleState) -> Void)?
@@ -108,6 +112,17 @@ final class CloudVisitClient: ObservableObject {
     private var cursor = 0
     private var timer: Timer?
     private var polling = false
+    private var urgent = false
+    private var lastDispatch = Date.distantPast
+    private var warmUntil = Date.distantPast
+    private var blockedUntil = Date.distantPast
+    private var retryAt = Date.distantPast
+    private var failures = 0
+    private var lastEffort: String?
+    private var wasRoaming = false
+    private var standingsSince: Double?
+    private var peopleStamp = ""
+
     private var sending = false
     private var queue: [Outgoing] = []
     private var channels: [String: Channel] = [:]
@@ -135,13 +150,17 @@ final class CloudVisitClient: ObservableObject {
             token = saved
             self.combat?.restore()
             loggedIn = true
+            warmUntil = Date().addingTimeInterval(15)
             status = "正在连接小聚…"
         }
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.poll() }
+        let clock = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
+        timer = clock
+        RunLoop.main.add(clock, forMode: .common)
     }
     deinit { timer?.invalidate(); session.invalidateAndCancel() }
 
     func configure(enabled: Bool, peerID: String, name: String, door: VisitDoorMode) {
+        guard self.enabled != enabled || self.peerID != peerID || self.name != String(name.prefix(40)) || self.door != door else { return }
         self.enabled = enabled; self.peerID = peerID; self.name = String(name.prefix(40)); self.door = door
         if !enabled { closeAll() }
         poll()
@@ -218,7 +237,7 @@ final class CloudVisitClient: ObservableObject {
                     self.status = "已登录，但钥匙串保存失败；退出应用后需重新登录"
                 }
                 completion(true)
-                self.poll()
+                self.refreshSocial()
             case .failure(let error): self.status = error.localizedDescription; completion(false)
             }
         }
@@ -253,13 +272,14 @@ final class CloudVisitClient: ObservableObject {
         guard !busy, token != nil else { return }
         busy = true
         socialRevision += 1
+        peopleStamp = ""
         let epoch = generation
         request(path, body: body) { [weak self] result in
             guard let self, self.generation == epoch else { return }
             self.busy = false
             self.socialRevision += 1
             switch result {
-            case .success: self.status = success; completion(true); self.poll()
+            case .success: self.status = success; completion(true); self.refreshSocial()
             case .failure(let error): self.status = error.localizedDescription; completion(false)
             }
         }
@@ -298,14 +318,55 @@ final class CloudVisitClient: ObservableObject {
             self.flush()
         }
     }
+    func refreshSocial() {
+        warmUntil = Date().addingTimeInterval(15)
+        refresh()
+    }
+
+    func refresh() {
+        standingsSince = nil
+        poll()
+    }
+
+    private func interval(_ now: Date) -> TimeInterval {
+        if !channels.isEmpty || sending { return 1 }
+        var delay: TimeInterval = enabled ? (friends.contains { $0.online } ? 10 : 12) : 30
+        if wasRoaming { delay = min(delay, battle?.roamLease == 20 ? 15 : 2) }
+        if now < warmUntil { delay = min(delay, 5) }
+        if let panel = panelInterval?() { delay = min(delay, panel) }
+        for match in battle?.matches ?? [] {
+            if match.phase == "invite" { delay = min(delay, 2) }
+            if match.phase == "sealed" || (match.phase == "done" && match.endsAt != nil && match.winnerSide == nil) { return 1 }
+        }
+        for match in breaker?["matches"] as? [[String: Any]] ?? [] {
+            switch match["phase"] as? String {
+            case "carInvite": delay = min(delay, 2)
+            case "carOpen", "carLive": return 1
+            default: break
+            }
+        }
+        return delay
+    }
+
     private func poll() {
-        guard token != nil, !polling else { return }
+        urgent = true
+        tick()
+    }
+
+    private func tick() {
+        let now = Date()
+        guard token != nil, !polling, now >= blockedUntil, now >= retryAt else { return }
+        let changed = (isRoaming?() ?? wasRoaming) != wasRoaming || combat?.pending.first?.event != lastEffort
+        guard urgent || changed || now.timeIntervalSince(lastDispatch) + 0.05 >= interval(now) else { return }
         polling = true
+        urgent = false
+        lastDispatch = now
+        lastEffort = combat?.pending.first?.event
         let revision = socialRevision
         let epoch = generation
         var body: [String: Any] = ["peer_id": peerID, "name": name, "door": door.rawValue,
                                "version": VisitService.protocolVersion, "enabled": enabled, "after": cursor,
-                               "arena": true, "claw": true]
+                               "arena": true, "claw": true, "peopleStamp": peopleStamp]
         if let (card, roaming) = battleCard?() {
             // 恢复凭据后的首轮先核对身份，避免把旧账号的记录发给新账号。
             if let combat, let user, combat.uid == user.id, !combat.pending.isEmpty {
@@ -315,9 +376,12 @@ final class CloudVisitClient: ObservableObject {
                     return item
                 }
             }
+            wasRoaming = roaming
+            if let standingsSince, battle?.leaders != nil { body["standingsSince"] = standingsSince }
             body["battleVersion"] = 2
             body["pawVersion"] = 1
             body["breakerVersion"] = 1
+            body["adaptiveSync"] = 1
             body["roaming"] = roaming
             var appearance: [String: Any] = ["breed": card.breed, "coat": card.coat, "eye": card.eye,
                 "petID": card.petID ?? "", "accessory": card.accessory,
@@ -331,31 +395,55 @@ final class CloudVisitClient: ObservableObject {
         }
         request("poll", body: body) { [weak self] result in
             guard let self, self.generation == epoch else { return }
-            self.polling = false
+            defer {
+                self.polling = false
+                if self.urgent { self.tick() }
+            }
             // A pre-mutation snapshot must not restore removed friends or the old visibility.
-            guard self.socialRevision == revision else { self.poll(); return }
+            guard self.socialRevision == revision else { self.urgent = true; return }
             switch result {
             case .success(let data):
                 guard let poll = try? JSONDecoder().decode(Poll.self, from: data) else {
                     self.connectionFailed("同步响应不正确，请稍后重试"); return
                 }
-                self.lastSuccess = Date()
+                guard Date() >= self.blockedUntil else { return }
                 let wasConnected = self.connected
-                self.connected = true; self.user = poll.user; self.friends = poll.friends
-                self.battle = poll.battle
+                let reusePeople = poll.reusePeople == true && !self.peopleStamp.isEmpty && poll.peopleStamp == self.peopleStamp
+                guard reusePeople || poll.friends != nil else {
+                    self.peopleStamp = ""
+                    self.connectionFailed("好友列表同步失败，请稍后重试")
+                    return
+                }
+                self.failures = 0
+                self.retryAt = .distantPast
+                self.lastSuccess = Date()
+                self.peopleStamp = poll.peopleStamp ?? ""
+                self.connected = true; self.user = poll.user
+                if let friends = poll.friends { self.friends = friends }
+                var snapshot = poll.battle
+                if snapshot?.reuseStandings == true, let previous = self.battle {
+                    snapshot?.leaders = previous.leaders
+                    snapshot?.myRank = previous.myRank
+                    snapshot?.betBoard = previous.betBoard
+                    snapshot?.championPeer = previous.championPeer
+                    snapshot?.bulletins = previous.bulletins
+                } else if !self.urgent {
+                    self.standingsSince = snapshot?.now
+                }
+                self.battle = snapshot
                 let reply = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
                 self.breaker = (reply?["battle"] as? [String: Any])?["breaker"] as? [String: Any]
                 self.combat?.signIn(poll.user.id)
-                if let state = poll.battle {
+                if let state = snapshot {
                     self.combat?.receive(uid: poll.user.id, power: state.power, stamina: state.stamina,
                                          ack: state.effortAck ?? [], fedToday: state.fedToday)
                     self.onBattle?(state)
                 }
                 self.supportsVisibility = poll.visibility != nil
                 self.visibility = poll.visibility ?? .private
-                self.directory = self.visibility == .public ? (poll.directory ?? []) : []
+                if !reusePeople { self.directory = self.visibility == .public ? (poll.directory ?? []) : [] }
                 if !wasConnected { self.status = "已连接小聚" }
-                let allowed = Set(poll.friends.filter { $0.online && $0.status == "accepted" }.map(\.id))
+                let allowed = Set(self.friends.filter { $0.online && $0.status == "accepted" }.map(\.id))
                 self.closeChannels(except: allowed)
                 if self.enabled {
                     for event in poll.events {
@@ -393,8 +481,13 @@ final class CloudVisitClient: ObservableObject {
     }
     private func connectionFailed(_ message: String) {
         status = message
-        if Date().timeIntervalSince(lastSuccess) > 30 {
+        if Date() >= blockedUntil {
+            retryAt = Date().addingTimeInterval([5.0, 15, 30, 60][failures])
+            failures = min(failures + 1, 3)
+        }
+        if blockedUntil.timeIntervalSinceNow > 30 || Date().timeIntervalSince(lastSuccess) > (enabled ? 35 : 65) {
             breaker = nil
+            peopleStamp = ""
             connected = false; closeAll(); friends = []; directory = []; onPeersChanged?()
         }
     }
@@ -413,6 +506,9 @@ final class CloudVisitClient: ObservableObject {
         combat?.signOut()
         generation += 1; token = nil; loggedIn = false; connected = false
         polling = false; sending = false; busy = false; cursor = 0
+        failures = 0; retryAt = .distantPast; warmUntil = .distantPast
+        peopleStamp = ""
+        urgent = false; standingsSince = nil; lastEffort = nil; wasRoaming = false
         battle = nil
         breaker = nil
         onPawLogout?()
@@ -425,8 +521,31 @@ final class CloudVisitClient: ObservableObject {
                          completion: @escaping (Result<Data, Error>) -> Void) {
         post("api/cat/" + path, body: body, authenticated: authenticated, completion: completion)
     }
+    static func cooldown(_ header: String?, text: String, now: Date) -> Date {
+        var until = now.addingTimeInterval(60)
+        if let value = header {
+            let format = DateFormatter()
+            format.locale = Locale(identifier: "en_US_POSIX")
+            format.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+            if let seconds = Int(value), seconds >= 0 {
+                until = now.addingTimeInterval(Double(max(1, seconds)))
+            } else if let date = format.date(from: value) {
+                until = max(date, now.addingTimeInterval(1))
+            }
+        }
+        if text.range(of: #"(?is)error.{0,200}?\b1027\b"#, options: .regularExpression) != nil {
+            let midnight = (floor(now.timeIntervalSince1970 / 86400) + 1) * 86400
+            return max(header == nil ? now : until, Date(timeIntervalSince1970: midnight))
+        }
+        return until
+    }
+
     private func post(_ path: String, body: [String: Any], authenticated: Bool,
                       completion: @escaping (Result<Data, Error>) -> Void) {
+        if Date() < blockedUntil {
+            DispatchQueue.main.async { completion(.failure(Self.error("小聚请求受限，稍后自动恢复"))) }
+            return
+        }
         var req = URLRequest(url: baseURL.appendingPathComponent(path))
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -442,6 +561,16 @@ final class CloudVisitClient: ObservableObject {
                 }
                 if (200..<300).contains(response.statusCode) { completion(.success(data)); return }
                 let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+                if response.statusCode == 429, let self, self.generation == epoch,
+                   json == nil || path == "api/cat/poll" {
+                    let until = Self.cooldown(response.value(forHTTPHeaderField: "Retry-After"),
+                                              text: String(decoding: data.prefix(32768), as: UTF8.self), now: Date())
+                    self.blockedUntil = max(self.blockedUntil, until)
+                    let reason = "小聚请求受限，将在 " + DateFormatter.localizedString(from: self.blockedUntil, dateStyle: .short, timeStyle: .short) + " 自动恢复"
+                    if path != "api/cat/poll" { self.connectionFailed(reason) }
+                    completion(.failure(Self.error(reason)))
+                    return
+                }
                 let message = json?["error"] as? String ?? "服务暂时不可用（\(response.statusCode)）"
                 if response.statusCode == 401 && authenticated, let self, self.generation == epoch {
                     self.reset(); self.status = message

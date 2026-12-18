@@ -205,6 +205,7 @@ public:
     void hide(){ if(hwnd) ShowWindow(hwnd,SW_HIDE);layout(); }
     void toggle(){ if(visible()) hide();else show(); }
     void show(){
+        client.refreshSocial();
         if(!hwnd) {
             WNDCLASSW wc{};
             wc.lpszClassName=L"CoolCatBreaker";wc.lpfnWndProc=proc;wc.hInstance=GetModuleHandleW(nullptr);

@@ -412,6 +412,7 @@ final class PawShop: NSObject, NSWindowDelegate {
         render()
     }
     func show(_ tab: Int) {
+        cloud.refresh()
         guard Self.titles.indices.contains(tab) else { return }
         if window == nil {
             let w = ShopPanel(contentRect:NSRect(x:0,y:0,width:764,height:562),

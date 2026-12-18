@@ -14,8 +14,12 @@ function battleBook(int $uid,string $kind,string $ref,float $now,int $xp=0,int $
     query('INSERT INTO battle_ledger VALUES(?,?,?,?,?,?,?)',[$uid,$kind,$ref,battleDay($now),$now,$xp,$fish]);
 }
 
-function battleAccount(int $uid,float $now): array {
+function battleAccount(int $uid,float $now,bool $create=false): array {
     $p = row('SELECT * FROM battle_accounts WHERE uid=? FOR UPDATE',[$uid]);
+    if (!$p && $create) {
+        query('INSERT INTO battle_accounts(uid,updated) VALUES(?,?)',[$uid,$now]);
+        $p = row('SELECT * FROM battle_accounts WHERE uid=? FOR UPDATE',[$uid]);
+    }
     if (!$p) fail('请先连接新版小聚',409);
     $elapsed = max(0,$now-$p['updated']);
     $roam = max(0,min($now,$p['roam_until'])-$p['updated']);
@@ -426,16 +430,20 @@ function battlePoll(array $d,array $b,float $now): ?array {
     $wounds = $b['card']->injuries ?? [];
     $card['injuries'] = is_array($wounds) ? array_values(array_filter(array_slice($wounds,0,8),
         fn($w) => is_string($w) && strlen($w) <= 48)) : [];
-    query('INSERT IGNORE INTO battle_accounts(uid,updated) VALUES(?,?)',[$uid,$now]);
-    $p = battleAccount($uid,$now);
+    $p = battleAccount($uid,$now,true);
     $effortAck = battleEfforts($p,$b['efforts'] ?? [],$now);
     $breaker=($b['breakerVersion']??null)===1 && ($b['pawVersion']??0)===1 && breakerNode()!==null;
     if ($breaker) $card['breaker']=1;
     $p['card'] = battleJson($card);
-    $p['roam_until'] = ($b['roaming'] ?? false)===true ? $now+5 : 0;
+    // Local desktop wandering has no relay channel. New clients signal both
+    // transitions immediately and renew within 15 s. Bound a lost stop signal.
+    $lease = ($b['adaptiveSync'] ?? null)===1 ? 20 : 5;
+    $p['roam_until'] = ($b['roaming'] ?? false)===true ? $now+$lease : 0;
     $ready = $b['enabled'] && $b['arena'] && $b['door']!=='antisocial';
-    query('UPDATE battle_accounts SET token=?,ready=?,card=? WHERE uid=?',[$d['token'],(int)$ready,$p['card'],$uid]);
-    battleSave($p);
+    // Persist the heartbeat and regenerated stamina together. The device power
+    // is published by poll() after all growth/settlement has completed.
+    query('UPDATE battle_accounts SET token=?,ready=?,card=?,stamina=?,updated=?,roam_until=? WHERE uid=?',
+        [$d['token'],(int)$ready,$p['card'],$p['stamina'],$p['updated'],$p['roam_until'],$uid]);
     // First online meeting, including after a day rollover.
     $meeting = 'meeting_'.battleDay($now);
     if (!value("SELECT 1 FROM battle_ledger WHERE uid=? AND kind='visit' AND ref=?",[$uid,$meeting])) {
@@ -485,7 +493,14 @@ function battlePoll(array $d,array $b,float $now): ?array {
     }
     $last = value("SELECT id FROM battle_matches WHERE (a=? OR b=?) AND phase='done' ORDER BY accepted DESC LIMIT 1",[$uid,$uid]);
     $fed = (int)value("SELECT COUNT(*) FROM battle_ledger WHERE uid=? AND day=? AND kind='feed'",[$uid,battleDay($now)]);
-    return battleStats($p) + battleStandings($uid,$now) + ['wallet'=>$wallet,'breaker'=>$breaker?breakerPoll($uid,$w,$pairs,$p['fish'],$now):null,'effortAck'=>$effortAck,'fedToday'=>$fed,
+    // Only reuse a short-lived snapshot from this viewer. Any newly published
+    // fight or race must invalidate it even during rapid spectator polling.
+    $since = $b['standingsSince'] ?? null;
+    $reuse = (is_int($since) || is_float($since)) && $since>$now-10 && $since<$now
+        && !value('SELECT 1 FROM battle_bulletins WHERE published>=? LIMIT 1',[$since])
+        && !value("SELECT 1 FROM battle_matches WHERE phase='carDone' AND deadline>=? LIMIT 1",[$since]);
+    $standings = $reuse ? ['reuseStandings'=>true] : battleStandings($uid,$now);
+    return battleStats($p) + $standings + ['roamLease'=>$lease,'wallet'=>$wallet,'breaker'=>$breaker?breakerPoll($uid,$w,$pairs,$p['fish'],$now):null,'effortAck'=>$effortAck,'fedToday'=>$fed,
         'xp'=>$p['xp'],'need'=>BattleRules::threshold($p['power']),'fish'=>$p['fish'],
         'wins'=>$p['wins'],'losses'=>$p['losses'],'matches'=>$matches,'last'=>$last ?: null,'now'=>$now,'source'=>$p['source']];
 }
@@ -550,7 +565,7 @@ function battleCommand(array $d,array $b,float $now): never {
                     [$a,$uid,$now-35,$now]);
                 $report = BattleRules::fight($header['fighters']);
                 query("UPDATE battle_matches SET phase='sealed',header=?,report=?,accepted=?,day=?,deadline=? WHERE id=?",
-                    [battleJson($header),battleJson($report),$now,battleDay($now),$now+($watchers ? 30 : 0),$id]);
+                    [battleJson($header),battleJson($report),$now,battleDay($now),$now+($watchers ? 45 : 0),$id]);
                 if (!$watchers) battleTick($now);
             }
         } elseif ($op==='bet') {

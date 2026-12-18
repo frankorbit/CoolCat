@@ -34,6 +34,7 @@ struct CloudVisitSection: View {
                 .font(.system(size: 11)).foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
+        .onAppear { cloud.refreshSocial() }
         .alert(isPresented: $confirmRemoval) {
             Alert(title: Text("解除好友关系？"),
                   message: Text("将与「\(removing?.nickname ?? "这位好友")」解除好友关系，并立即结束双方的公网串门。重新成为好友需要再次申请并同意。"),

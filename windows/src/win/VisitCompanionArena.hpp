@@ -287,7 +287,7 @@ void VisitCompanionT<P>::startArena(const ArenaMatch& match, PowerChange stamina
 template <class P>
 ArenaCatControl VisitCompanionT<P>::stepArena(double at, const Rect& visible, float unit) {
     // 战书等太久：算了
-    if (arenaChallenge && at - arenaChallenge->since > challengeTimeout) {
+    if (arenaChallenge && at - arenaChallenge->since > challengeTimeout + (arenaChallenge->link->usesRelay() ? 16 : 0)) {
         const std::string peerName = arenaChallenge->peerName;
         dropChallengeLink();
         postNotice("🥊 「" + peerName + "」一直没回战书");

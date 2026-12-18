@@ -443,6 +443,7 @@ final class ArcadeDock {
             if !self.menu.inviteCard, self.menu.selection == .arena, p.x >= 186, p.x <= 272, p.y < 43 {
                 self.autoInvite = nil
                 self.menu.podium.toggle()
+                if self.menu.podium { self.visits.network.cloud.refresh() }
                 self.menu.showingBets = false
                 self.menu.page = 0
                 self.nextRefresh = 0
@@ -469,7 +470,9 @@ final class ArcadeDock {
     }
     deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
 
+    var socialVisible: Bool { rail.selection == .visit || rail.selection == .arena }
     private func select(_ key: ArcadeKey?) {
+        if key == .visit || key == .arena { visits.network.cloud.refreshSocial() }
         ranked.glove.offer = 0
         closeLetter()
         menu.podium = false

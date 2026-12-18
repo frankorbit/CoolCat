@@ -11,6 +11,7 @@ final class VisitLink {
     var onClose: (() -> Void)?
     /// 连上过：去串门时没连上就断了，说明对方的电脑连不进去（防火墙、网络挡住了）
     private(set) var didConnect = false
+    var usesRelay: Bool { relay != nil || routedLink?.usesRelay == true }
     private var relay: ((Data?, Bool) -> Void)?
     private var buffer = Data()
     private var closed = false

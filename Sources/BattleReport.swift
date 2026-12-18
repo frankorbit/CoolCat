@@ -17,6 +17,8 @@ struct BattleState: Decodable {
     // Missing on servers predating the public standings.
     var fedToday: Int?
     var effortAck: [String]?
+    var roamLease: Int?
+    var reuseStandings: Bool?
     var leaders: [Standing]?
     var myRank: Int?
     var betBoard: BetBoard?

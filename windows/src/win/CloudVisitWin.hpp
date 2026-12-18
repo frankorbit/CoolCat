@@ -49,6 +49,23 @@ inline CloudVisitClient::Response request(const std::string& path, const std::st
     if (!WinHttpQueryHeaders(req.value, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                              WINHTTP_HEADER_NAME_BY_INDEX, &code, &size, WINHTTP_NO_HEADER_INDEX))
         return failed();
+    if (code==429) {
+        wchar_t header[128]{};
+        size=sizeof(header);
+        if (WinHttpQueryHeaders(req.value,WINHTTP_QUERY_CUSTOM,L"Retry-After",header,&size,WINHTTP_NO_HEADER_INDEX)) {
+            wchar_t* end=nullptr;
+            auto seconds=wcstoul(header,&end,10);
+            SYSTEMTIME date{};
+            FILETIME time{};
+            if (end!=header && !*end) out.retryAfter=seconds;
+            else if (WinHttpTimeToSystemTime(header,&date) && SystemTimeToFileTime(&date,&time)) {
+                ULARGE_INTEGER ticks{};
+                ticks.LowPart=time.dwLowDateTime;
+                ticks.HighPart=time.dwHighDateTime;
+                out.retryAfter=std::max(1.0,ticks.QuadPart/1e7-11644473600.0-std::time(nullptr));
+            }
+        }
+    }
     char buffer[16384];
     DWORD count = 0;
     const auto start = cloudjson::clock();
