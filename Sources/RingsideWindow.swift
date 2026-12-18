@@ -188,13 +188,14 @@ final class RingsideWindow: NSPanel {
         }
     }
 
-    /// 摆到这块屏幕右下角，画这一场第 time 秒（含准备时间）；unit：小笼子的画布单位
+    /// 摆到这块屏幕底部偏左，画这一场第 time 秒（含准备时间）；unit：小笼子的画布单位
     func show(match: ArenaMatch, time: Double, bar: RingsideBar, on screen: NSScreen, unit: CGFloat) {
         let cage = CGSize(width: ArenaArt.canvas.width * unit, height: ArenaArt.canvas.height * unit)
         let barHeight = RingsideArt.size.height * unit
         let margin: CGFloat = 12
         let visible = screen.visibleFrame
-        let frame = CGRect(x: visible.maxX - cage.width - margin, y: visible.minY + margin, width: cage.width,
+        let left = max(visible.minX,visible.midX - 2*cage.width - margin)
+        let frame = CGRect(x: left, y: visible.minY + margin, width: cage.width,
                            height: cage.height + barHeight).integral
         if frame != self.frame { setFrame(frame, display: false) }
         // 容器 y 朝上：押注栏在底下，笼子在上面

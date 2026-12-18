@@ -90,7 +90,7 @@ enum ShowcaseArt {
             }
             return cursor
         },
-        Scene(title: "🐟 喂小鱼干", subtitle: "双爪捧着啃、掉渣、打嗝，每天最多 6 条",
+        Scene(title: "🐟 喂小鱼干", subtitle: "双爪捧着啃、掉渣、打嗝，吃完还可以继续喂",
               coat: .classicBlack, eye: .neonChartreuse, accessory: .none,
               background: (rgb(0xFCF0D2), rgb(0xF6DFA6))) { p in
             p.feed()

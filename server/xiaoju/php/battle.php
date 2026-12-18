@@ -55,11 +55,12 @@ function battleGrow(array &$p,string $source,string $event,float $now): void {
     $summary = row("SELECT COUNT(IF(kind=?,1,NULL)) n, SUM(xp) total, MAX(IF(kind=?,ts,NULL)) last_ts
         FROM battle_ledger WHERE uid=? AND day=? AND kind IN ('visit','pet','catchToy','feed','music','claude','gift','focus')",
         [$source,$source,$uid,$day]);
-    if ($summary['n']*$award >= $cap || ($summary['total']>=60 && $source!=='feed')) return;
+    // Meals still count and restore stamina after the day's XP allowance runs out.
+    $points = max(0,min($award,$cap-$summary['n']*$award,60-(int)$summary['total']));
+    if (!$points && $source!=='feed') return;
     // Several meals in one poll share a timestamp. SQL round-tripping a DOUBLE
     // can otherwise turn a zero-length interval into a slightly negative one.
     if ($interval>0 && $summary['last_ts']!==null && $now-$summary['last_ts']<$interval) fail('互动过于频繁',429);
-    $points = min($award,60-(int)$summary['total']);
     $sealed = value("SELECT id FROM battle_matches WHERE phase='sealed' AND (a=? OR b=?) LIMIT 1",[$uid,$uid]);
     if ($sealed) {
         // Reserve the daily allowance and deduplicate immediately. Apply it after the result.
@@ -539,7 +540,7 @@ function battleCommand(array $d,array $b,float $now): never {
                     [$a,$uid,$now-35,$now]);
                 $report = BattleRules::fight($header['fighters']);
                 query("UPDATE battle_matches SET phase='sealed',header=?,report=?,accepted=?,day=?,deadline=? WHERE id=?",
-                    [battleJson($header),battleJson($report),$now,battleDay($now),$now+($watchers ? 10 : 0),$id]);
+                    [battleJson($header),battleJson($report),$now,battleDay($now),$now+($watchers ? 30 : 0),$id]);
                 if (!$watchers) battleTick($now);
             }
         } elseif ($op==='bet') {

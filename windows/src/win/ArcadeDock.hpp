@@ -12,7 +12,8 @@
 
 namespace coolcat {
 class ArcadeDock {
-    enum Key { none=-1, mail, arena, visit, tools, nest, shop };
+    // ccDrawKey uses fixed artwork IDs, independent of the visible row order.
+    enum Key { none=-1, mail=0, arena=1, visit=2, tools=3, nest=4, shop=5 };
     using Action = std::function<void()>;
     struct Row {
         std::string name, detail;
@@ -87,7 +88,7 @@ class ArcadeDock {
         if (announcement.render(rect,scale,[&](Canvas&){ paint(false,scale,true); }) && !announcement.isVisible())
             announcement.orderFront();
     }
-    void updateWatch(const RECT& area,float dpi,bool pass,double now) {
+    void updateWatch(const RECT& area,float dpi,float arenaUnit,bool pass,double now) {
         using namespace cloudjson;
         if (!cloud.loggedIn || !cloud.connected || !cloud.battle.isObject() ||
             (visits.busyReason && visits.busyReason()==VisitBusyReason::meeting)) return ringside.hide();
@@ -146,10 +147,11 @@ class ArcadeDock {
             next.resultFrame=ccWatchResultFrame(now-resultStart,animate);
         } else next.frame=ccWatchFrame(now,animate);
         const auto& s=CatSettings::shared();
-        const float scale=std::min({dpi*s.shortcutSize/100.f,(area.right-area.left)/float(CCWatchWidth),
-                                    (area.bottom-area.top)/float(CCWatchHeight)});
+        auto pos=ccPlaceWatch(area.right-area.left,area.bottom-area.top,
+            ArenaArt::canvas.width*arenaUnit,ArenaArt::canvas.height*arenaUnit,dpi*s.shortcutSize/100.f,12*dpi);
+        const float scale=float(pos.scale);
         LONG w=std::lround(CCWatchWidth*scale), h=std::lround(CCWatchHeight*scale);
-        LONG x=std::max(area.left,area.right-w-std::lround(16*dpi)), y=std::min(area.bottom-h,area.top+std::lround(16*dpi));
+        LONG x=area.left+std::lround(pos.left), y=area.bottom-h-std::lround(pos.bottom);
         RECT rect{x,y,x+w,y+h};
         POINT mouse{};
         GetCursorPos(&mouse);
@@ -193,6 +195,7 @@ class ArcadeDock {
         reader.reset();
     }
     std::vector<Key> keys;
+    Key homeKey=none;
     std::array<int,6> badges{};
     std::vector<Row> rows;
     std::string footer;
@@ -550,7 +553,12 @@ class ArcadeDock {
         if (!panel) {
             for (int i=0;i<int(keys.size());++i) {
                 const auto k=keys[i];
-                ccDrawKey(skin,i*44,k,k==selected,railHover==i,badges[k]);
+                ccDrawKey(skin,i*44,k,k==selected || k==homeKey,railHover==i,badges[k]);
+                if (railHover==i && (k==nest || k==shop || k==visit)) {
+                    auto colors=ccMarketColors(theme);
+                    ccRound(skin,3,i*44+6,33,26,7,colors.button,colors.ink,1);
+                    label(k==homeKey?"收起":k==nest?"小窝":k==shop?"商店":"串门",3,i*44+19,33,13,colors.buttonInk,true);
+                }
                 if (badges[k]) label(k==mail?std::to_string(badges[k]):"!",24,i*44+8,19,10,CCWhite,true);
             }
             return;
@@ -653,6 +661,7 @@ public:
             const int i=keyAt(p);
             if(i>=0 && (keys[i]==nest || keys[i]==shop)) {
                 auto action=keys[i]==nest ? showNest : showShop;
+                if(GetCapture()==rail.handle()) ReleaseCapture();
                 select(none);
                 if(action) action();
                 return;
@@ -707,7 +716,9 @@ public:
         rankedArena.shortcutVisible=false;
         if (rail.isVisible()) rail.hide();
     }
-    void update(RECT home,float scale,double now,const ShellSettings& shell) {
+    void update(RECT home,float scale,double now,const ShellSettings& shell,float arenaUnit,bool roomOpen,bool shopOpen) {
+        auto open=shopOpen?shop:roomOpen?nest:none;
+        if(homeKey!=open) { homeKey=open; railDirty=true; }
         const auto& s=CatSettings::shared();
         std::vector<Key> shown;
         if (s.showMailShortcut) shown.push_back(mail);
@@ -727,7 +738,7 @@ public:
             if (cloud.loggedIn && cloud.connected && cloudjson::integer(m,"rulesVersion")==2 &&
                 cloudjson::text(m,"phase")=="invite" && ranked::participant(m,cloud.user.id)==1)
                 invite=cloudjson::text(m,"id");
-        updateWatch(a,scale,pass,now);
+        updateWatch(a,scale,arenaUnit,pass,now);
         updateGlove(a,home,scale,now,invite,pass);
         if (reader && (GetAsyncKeyState(VK_ESCAPE)&0x8000)) closeLetter();
         if (reader) {

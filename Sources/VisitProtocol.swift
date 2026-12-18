@@ -155,7 +155,7 @@ enum VisitMessage: Codable, Equatable {
     /// 被抓的猫已经拎出屏幕：带上它的名片和协议版本，之后按客人走
     case grabbed(profile: CatProfile, version: Int? = nil)
     /// 下战书（第 8 版起，只发给认得约架的同事）：发起方的名片（带战斗力）、这次启动的编号；
-    /// ring：发起方认得围观（登记里写着 ring=1 的版本才带 true），对方可以开 10 秒准备时间让同事押注
+    /// ring：发起方认得围观（登记里写着 ring=1 的版本才带 true），对方可以开 30 秒准备时间让同事押注
     case challenge(profile: CatProfile, from: String? = nil, ring: Bool? = nil)
     /// 被挑战方点了应战：它的名片（带战斗力）、这一场的种子、谁赢、输的那只落下哪些伤（FightInjury 原始值）。
     /// 结果由被挑战方掷，两边照同一个种子演同一场；不应战回 busy。
@@ -349,7 +349,7 @@ enum VisitService {
     /// 认得围观八角笼（收得了 ringside、约架时开得了准备时间）
     static let ringKey = "ring"
     /// 约架的准备时间（押注时间）
-    static let ringPrep = 10.0
+    static let ringPrep = 30.0
     /// 现在的战斗力（同事菜单里算胜率用）
     static let powerKey = "pw"
     /// 门的模式变了以后过这么久各再登记一遍：组播会丢包，同事错过了第一次通告就会一直认缓存里的旧门

@@ -1,11 +1,29 @@
 #pragma once
 #include <stdio.h>
+#include <math.h>
 
 // One coordinate system for the neon arena on both desktops.
 enum { CCWatchWidth=384, CCWatchHeight=422, CCWatchRed=0, CCWatchBlue=1,
        CCWatchJoin=2, CCWatchClose=3, CCWatchAmount=4, CCWatchNext=9, CCWatchShop=10,
        CCWatchLeft=17, CCWatchRight=203, CCWatchPanel=164, CCWatchPanelY=176, CCWatchBetY=207,
        CCWatchChipX=147, CCWatchChipY=324, CCWatchChipStep=45, CCWatchJoinY=370 };
+// Relative to the bottom-left of the work area on the arena monitor.
+// Keep the card still from betting through playback, including on narrow screens.
+typedef struct { double left,bottom,scale; } CCWatchPlacement;
+static inline CCWatchPlacement ccPlaceWatch(double width,double height,double arenaWidth,double arenaHeight,
+                                          double preferred,double gap) {
+    const double side=(width-arenaWidth)*.5;
+    const double fit=fmin(preferred,fmin(width/CCWatchWidth,height/CCWatchHeight));
+    const double beside=(side-2*gap)/CCWatchWidth;
+    CCWatchPlacement result;
+    result.scale=beside>=fit*.78 ? fmin(fit,beside) : fit;
+    const double w=CCWatchWidth*result.scale,h=CCWatchHeight*result.scale;
+    result.left=fmax(0,fmin(width-w,fmax(gap,side-gap-w)));
+    result.bottom=fmax(0,fmin(height-h,gap));
+    if(result.left+w>side && height>=arenaHeight+h+gap)
+        result.bottom=arenaHeight+gap;
+    return result;
+}
 typedef struct {
     int seconds, odds, fish, amount, stake, side, watching, pending, multiple;
     int frame, hasSupport, redFans, blueFans, redFish, blueFish, participant;

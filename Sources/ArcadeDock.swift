@@ -40,6 +40,7 @@ final class ArcadeView: NSView {
     var keys: [ArcadeKey] = []
     var badges = Array(repeating:0,count:ArcadeKey.allCases.count)
     var podium = false
+    var homeKey: ArcadeKey?
     var showingBets = false
     var gloveFrame: CCGloveFrame?
     var inviteCard = false
@@ -218,7 +219,7 @@ final class ArcadeView: NSView {
         }
         for (i,k) in keys.enumerated() {
             let n = badges[k.rawValue]
-            ccDrawKey(skin, Int32(i*44), Int32(k.rawValue), selection == k ? 1 : 0, hover == i ? 1 : 0, Int32(n))
+            ccDrawKey(skin, Int32(i*44), Int32(k.rawValue), selection == k || homeKey == k ? 1 : 0, hover == i ? 1 : 0, Int32(n))
             if n > 0 { label(k == .mail ? String(n) : "!", 25, i*44+8, 17, 11, 0xffffff, center: true) }
         }
         guard keys.isEmpty, let selection else { return }
@@ -322,6 +323,8 @@ final class ArcadeDock {
     private var monitor: Any?
     var nestRows: (() -> [ArcadeRow])?
     var openShop: (() -> Void)?
+    var closeNest: (() -> Bool)?
+    var homeSelection: (() -> ArcadeKey?)?
     var makeMenu: (() -> NSMenu)?
     private var stack: [(title: String, items: [NSMenuItem], page: Int)] = []
     private var source: NSMenu?
@@ -420,6 +423,7 @@ final class ArcadeDock {
             let i = self.rail.hit(p)
             guard self.rail.keys.indices.contains(i) else { return }
             let key = self.rail.keys[i]
+            if key == .nest && self.closeNest?() == true { self.dismiss(); return }
             if key == .shop { self.dismiss(); self.openShop?(); return }
             if key == .tools && self.rail.selection != key { self.openTools() }
             else { self.select(self.rail.selection == key ? nil : key) }
@@ -593,9 +597,11 @@ final class ArcadeDock {
         spectator.watch = (m.id,m.fighters[0].card.displayName,m.fighters[1].card.displayName,card)
         let theme = Int32(CatSettings.shared.shortcutTheme)
         let size = NSSize(width:Int(CCWatchWidth),height:Int(CCWatchHeight))
-        let scale = min(CGFloat(CatSettings.shared.shortcutSize)/100,area.width/size.width,area.height/size.height)
-        let frame = NSRect(x:max(area.minX,area.maxX-size.width*scale-16),
-                           y:max(area.minY,area.maxY-size.height*scale-16),width:size.width*scale,height:size.height*scale)
+        let unit = CatSettings.shared.scale * CatRenderer.walkerArtScale
+        let placement = ccPlaceWatch(area.width,area.height,ArenaArt.canvas.width*unit,ArenaArt.canvas.height*unit,
+                                     Double(CatSettings.shared.shortcutSize)/100,12)
+        let frame = NSRect(x:area.minX+placement.left,y:area.minY+placement.bottom,
+                           width:size.width*placement.scale,height:size.height*placement.scale)
         if ringside.frame != frame {
             ringside.setFrame(frame,display:false)
             spectator.setBoundsSize(size)
@@ -688,7 +694,9 @@ final class ArcadeDock {
             (down & ~buttons != 0 && !strip.frame.contains(mouse) && !popup.frame.contains(mouse)) { dismiss() }
         buttons = down
         let badges = [visits.mailbox.unread, invite != nil ? 1 : 0, visits.knockRequest == nil ? 0 : 1,0,0,0]
-        if rail.keys != keys || rail.badges != badges {
+        let homeKey = homeSelection?()
+        if rail.keys != keys || rail.badges != badges || rail.homeKey != homeKey {
+            rail.homeKey = homeKey
             rail.keys = keys
             rail.badges = badges
             rail.needsDisplay = true

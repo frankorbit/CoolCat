@@ -839,8 +839,8 @@ func renderPlayPreviewSheet(to path: String) {
             p.feed()
             for _ in 0..<Int(2.3 * 60) { p.step(dt: 1.0 / 60, windowFrameInScreen: .zero, scripted: idleInput(now: 100)) }
         }),
-        ("吃不下：摇头", false, { p in
-            for _ in 0..<FeedLog.dailyLimit { p.feed(); for _ in 0..<Int(4.4 * 60) { p.step(dt: 1.0 / 60, windowFrameInScreen: .zero, scripted: idleInput(now: 100)) } }
+        ("第七条小鱼干", false, { p in
+            for _ in 0..<6 { p.feed(); for _ in 0..<Int(4.4 * 60) { p.step(dt: 1.0 / 60, windowFrameInScreen: .zero, scripted: idleInput(now: 100)) } }
             p.feed()
             for _ in 0..<20 { p.step(dt: 1.0 / 60, windowFrameInScreen: .zero, scripted: idleInput(now: 100)) }
         })

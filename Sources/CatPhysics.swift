@@ -1108,7 +1108,7 @@ final class CatPhysics {
 
     // MARK: - Feeding
 
-    /// 喂一条小鱼干；今天吃满 6 条就摇头
+    /// 喂一条小鱼干，吃完后可以继续喂
     func feed() {
         feedLog.roll(to: LifeCompanion.dayKey(Date(), calendar: .current))
         guard feedAge == nil, feedRefuseAge == nil else { return }
@@ -1119,16 +1119,11 @@ final class CatPhysics {
             return
         }
         feedingAccount = account.uid
-        if mealsToday >= FeedLog.dailyLimit {
-            feedRefuseAge = 0
-            toast = Toast(text: "吃不下啦，肚子圆滚滚～ 🐟×\(FeedLog.dailyLimit)", style: .habit)
-        } else {
-            feedAge = 0
-            fishBites = 0
-            // 吃一条回点体力
-            MyStamina.shared.feed()
-            toast = Toast(text: AccountCombat.shared.active ? "🐟 小鱼干来啦！" : "🐟 小鱼干来啦！⚡ 体力 \(MyStamina.shared.value)", style: .habit)
-        }
+        feedAge = 0
+        fishBites = 0
+        // 吃一条回点体力
+        MyStamina.shared.feed()
+        toast = Toast(text: AccountCombat.shared.active ? "🐟 小鱼干来啦！" : "🐟 小鱼干来啦！⚡ 体力 \(MyStamina.shared.value)", style: .habit)
     }
 
     /// 小鱼干此刻的位置：从上方掉下来，落进捧在胸前的两只爪子里

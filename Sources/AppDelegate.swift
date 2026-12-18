@@ -162,7 +162,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.openInputMonitoringSettings()
         }
         catView.physics.onHomeCare = { [weak self] in self?.recordHomeCare() }
-        arcadeDock.openShop = { [weak self] in self?.openShop() }
+        arcadeDock.openShop = { [weak self] in
+            guard let self else { return }
+            if self.pawShop?.isVisible == true { self.pawShop?.hideShop() }
+            else { self.openShop() }
+        }
+        arcadeDock.homeSelection = { [weak self] in
+            guard let self else { return nil }
+            if self.pawShop?.isVisible == true { return .shop }
+            return self.desktopHome != nil || self.homeWindow?.isVisible == true ? .nest : nil
+        }
+        arcadeDock.closeNest = { [weak self] in
+            guard let self else { return false }
+            self.pawShop?.hideShop()
+            if self.homeWindow?.isVisible == true { self.homeWindow?.close(); return true }
+            if self.desktopHome != nil { self.stopDesktopHome(); return true }
+            return false
+        }
         arcadeDock.nestRows = { [weak self] in self?.nestRows() ?? [] }
         arcadeDock.makeMenu = { [weak self] in self?.buildMenu() ?? NSMenu() }
         catView.onRightClickMenu = { [weak self] _ in self?.arcadeDock.openTools() }
@@ -529,8 +545,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let fed = physics.mealsToday
         let feedTitle = !visits.activeVisitors.isEmpty
-            ? "🐟 喂小鱼干（双猫同吃 · 今天 \(fed)/\(FeedLog.dailyLimit)）"
-            : "🐟 喂小鱼干（今天 \(fed)/\(FeedLog.dailyLimit)）"
+            ? "🐟 喂小鱼干（双猫同吃 · 今天已喂 \(fed) 条）"
+            : "🐟 喂小鱼干（今天已喂 \(fed) 条）"
         let feedItem = NSMenuItem(title: feedTitle, action: #selector(feedCat), keyEquivalent: "")
         feedItem.target = self
         menu.addItem(feedItem)
@@ -635,7 +651,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func feedCat() {
         let physics = overlayWindow.catView.physics
-        let hadFull = physics.mealsToday >= FeedLog.dailyLimit
         let wasBusy = physics.feedAge != nil || physics.feedRefuseAge != nil
         physics.feed()
         let fedGuests = visits.feedVisitors()
@@ -643,8 +658,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let guestLabel = fedGuests.count == 1 ? "「\(fedGuests[0])」" : "\(fedGuests.count) 只客人猫"
         if wasBusy {
             physics.showNotice("🐟 给\(guestLabel)也喂了一条小鱼干！")
-        } else if hadFull {
-            physics.showNotice("🐟 我吃不下啦，这条分给\(guestLabel)吃！")
         } else {
             physics.showNotice("🐟 小鱼干来啦，和\(guestLabel)一起吃！")
         }

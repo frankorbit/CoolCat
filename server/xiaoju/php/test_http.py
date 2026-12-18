@@ -245,7 +245,12 @@ class HTTPTests(unittest.TestCase):
         # Zero-cooldown events must tolerate clock/DB timestamp skew.
         sql("UPDATE battle_ledger SET ts=ts+2 WHERE uid=1 AND kind='feed'")
         p = self.ready(0,efforts=[dict(event='%032x'%n,kind='feed') for n in range(7)])
-        self.assertEqual((p['stamina'],p['fedToday'],p['xp']), (90,6,35))
+        self.assertEqual((p['stamina'],p['fedToday'],p['xp']), (100,8,35))
+        sql("UPDATE battle_accounts SET stamina=15 WHERE uid=1")
+        extra = dict(event='c'*32,kind='feed')
+        for _ in range(2):
+            p = self.ready(0,efforts=[extra])
+            self.assertEqual((p['stamina'],p['fedToday'],p['xp']), (30,9,35))
         self.assertEqual(self.ready(1)['fedToday'],0)
 
     def test_account_efforts(self):
@@ -543,7 +548,7 @@ class HTTPTests(unittest.TestCase):
         state = self.ready(2,enabled=False)
         ticket = state['matches'][0]
         self.assertEqual(ticket['id'],key)
-        self.assertTrue(0 < ticket['deadline']-state['now'] <= 10)
+        self.assertTrue(25 < ticket['deadline']-state['now'] <= 30)
         self.assertNotIn('report',ticket)
         self.assertEqual([c['uid'] for c in ticket['fighters']],[-1,-2])
         self.assertNotIn('private-cat',json.dumps(ticket))

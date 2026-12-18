@@ -1,5 +1,6 @@
 #pragma once
 #include "ArcadeSkin.hpp"
+#include "HomeWindow.hpp"
 #include <windowsx.h>
 #include <functional>
 
@@ -21,6 +22,7 @@ public:
         std::vector<Item> items;
     };
     std::function<Model(int)> snapshot;
+    Action openRoom;
     HWND hwnd=nullptr;
     bool visible() const { return hwnd && IsWindowVisible(hwnd); }
     void hide() { approve={}; hits.clear(); if(hwnd) ShowWindow(hwnd,SW_HIDE); }
@@ -43,36 +45,33 @@ public:
             cls.lpszClassName=L"CoolCat.PawMarket";
             cls.hCursor=LoadCursorW(nullptr,IDC_ARROW);
             RegisterClassW(&cls);
-            POINT pt{};
-            GetCursorPos(&pt);
-            MONITORINFO area{sizeof(area)};
-            GetMonitorInfoW(MonitorFromPoint(pt,MONITOR_DEFAULTTONEAREST),&area);
-            auto r=area.rcWork;
-            auto scale=std::min({GetDpiForSystem()/96.f,(r.right-r.left)/float(W),(r.bottom-r.top)/float(H)});
-            int width=int(W*scale),height=int(H*scale);
-            if(!CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_TOPMOST,cls.lpszClassName,L"小窝商店",WS_POPUP,
-                (r.left+r.right-width)/2,(r.top+r.bottom-height)/2,width,height,nullptr,nullptr,cls.hInstance,this)) return;
-            auto radius=CatSettings::shared().shortcutTheme?32:12;
-            auto mask=CreateRoundRectRgn(0,0,width+1,height+1,radius,radius);
-            if(mask && !SetWindowRgn(hwnd,mask,TRUE)) DeleteObject(mask);
+            if(!CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_TOPMOST,cls.lpszClassName,L"商店",WS_POPUP,
+                0,0,W,H,nullptr,nullptr,cls.hInstance,this)) {
+                home::creationError(L"商店");
+                return;
+            }
         }
-        ShowWindow(hwnd,SW_SHOW);
-        SetForegroundWindow(hwnd);
-        redraw();
+        cursor={-1,-1};
+        layout();
+        home::reveal(hwnd);
     }
 private:
-    static constexpr int W=764,H=562;
+    static constexpr int W=home::shop.width,H=home::shop.height;
+    void layout(const RECT* suggested=nullptr) {
+        home::position(hwnd,home::shop,suggested);
+        RECT r{};
+        GetClientRect(hwnd,&r);
+        int radius=MulDiv(CatSettings::shared().shortcutTheme?32:12,r.right,W);
+        auto mask=CreateRoundRectRgn(0,0,r.right+1,r.bottom+1,radius,radius);
+        if(mask && !SetWindowRgn(hwnd,mask,TRUE)) DeleteObject(mask);
+    }
     struct Hit { RECT rect; Action click; };
     std::vector<Hit> hits;
     int tab=0,page=0,pages=1,cost=0;
     string purchase;
     Action approve;
     POINT cursor{-1,-1};
-    POINT point(LPARAM l) const {
-        RECT rect{};
-        GetClientRect(hwnd,&rect);
-        return {GET_X_LPARAM(l)*W/std::max(1L,rect.right),GET_Y_LPARAM(l)*H/std::max(1L,rect.bottom)};
-    }
+    POINT point(LPARAM l) const { return home::mouse(hwnd,l,home::shop); }
     Action hit(POINT p) {
         for(auto& h:hits) if(PtInRect(&h.rect,p)) return h.click;
         return {};
@@ -128,7 +127,7 @@ private:
             auto num=[](int n){return std::to_string(n);};
             ccMarketPanel(s,W,H,0);
             ccMarketHeader(s,m.earned,m.stamps);
-            text("小窝商店",110,52,200,25,ink);
+            text("商店",110,52,200,25,ink);
             text(m.account,111,80,208,13,ink);
             text(num(m.balance)+" 爪币",363,62,91,m.balance<10000?15:12,ink);
             text("今日 "+num(m.earned)+" / 24",475,53,108,13,ink);
@@ -146,6 +145,7 @@ private:
                 if(i==7) ccMarketCoin(s,33,y+5); else icon(icons[i],31,y+6,0.41f);
                 text(titles[i],69,y+18,66,15,tab==i&&!hot?c.buttonInk:c.ink);
             }
+            button({"我的小窝",openRoom},21,508,116,30,false);
             text(headings[tab],163,130,260,19,c.ink);
             int capacity=tab==0?6:4;
             pages=std::max(1,(int(m.items.size())+capacity-1)/capacity);
@@ -210,6 +210,10 @@ private:
             SetWindowLongPtrW(h,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(self));
         }
         if(self) switch(msg) {
+            case WM_DPICHANGED:
+                self->layout(reinterpret_cast<const RECT*>(l));
+                self->redraw();
+                return 0;
             case WM_ERASEBKGND:return 1;
             case WM_PAINT:self->paint();return 0;
             case WM_CLOSE:self->hide();return 0;

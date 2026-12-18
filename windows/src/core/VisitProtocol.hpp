@@ -203,7 +203,7 @@ struct VisitMessage {
     /// 这一场的种子、谁赢（injuries 是输的那只落下的伤）
     int64_t seed = 0;
     bool challengerWins = false;
-    /// challenge：发起方认得围观（ring=1 的版本才带 true），对方可以开 10 秒准备时间让同事押注
+    /// challenge：发起方认得围观（ring=1 的版本才带 true），对方可以开 30 秒准备时间让同事押注
     std::optional<bool> ring;
     /// duel：亮相后定格倒数几秒（发起方没带 ring 时不写）
     std::optional<double> prep;
@@ -272,7 +272,7 @@ struct VisitMessage {
     }
 
     /// 下战书（第 8 版起，只发给认得约架的同事）：发起方的名片（带战斗力）、这次启动的编号；
-    /// ring：发起方认得围观，对方可以开 10 秒准备时间让同事押注
+    /// ring：发起方认得围观，对方可以开 30 秒准备时间让同事押注
     static VisitMessage challenge(CatProfile profile, std::optional<std::string> from = std::nullopt,
                                   std::optional<bool> ring = std::nullopt) {
         VisitMessage m = of(Kind::challenge);
@@ -813,7 +813,7 @@ struct VisitService {
     /// 认得围观八角笼（收得了 ringside、约架时开得了准备时间）
     static constexpr const char* ringKey = "ring";
     /// 约架的准备时间（押注时间）
-    static constexpr double ringPrep = 10.0;
+    static constexpr double ringPrep = 30.0;
     /// 现在的战斗力（同事菜单里算胜率用）
     static constexpr const char* powerKey = "pw";
     /// 门的模式变了以后过这么久各再登记一遍：组播会丢包，同事错过了第一次的通告就会一直认缓存里的旧门

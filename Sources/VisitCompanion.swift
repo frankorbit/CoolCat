@@ -851,7 +851,7 @@ extension VisitCompanion {
         snatchWindow?.applyWindowLevelAndBehavior()
     }
 
-    /// 给在场且没在离开的客人猫也喂一条小鱼干（不额外扣主猫今天的 6 条上限）
+    /// 给在场且没在离开的客人猫也喂一条小鱼干（不计入主猫的喂食次数）
     @discardableResult
     func feedVisitors() -> [String] {
         var fedNames: [String] = []

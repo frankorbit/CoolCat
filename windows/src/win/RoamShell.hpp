@@ -28,10 +28,10 @@
 namespace coolcat {
 
 class RoamShell {
+public:
     static float desktopScale() {
         return CatRenderer::walkerArtScale * CatRenderer::desktopMagnification(CatSettings::shared().customPetID.value_or(""));
     }
-public:
     RoamDirector roam;
     TrinketPhysics trinkets;
     Snowpack snowpack;

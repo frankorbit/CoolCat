@@ -61,7 +61,22 @@ static void gloveTests() {
     puts("PASS: glove flights, invitation, cancellation and one bump per bout");
 }
 
+static void watchPlacementTests() {
+    for(double width:{640.,1024.,1280.,1366.,1440.,1920.,2560.,3840.})
+    for(double dpi:{1.,1.25,1.5,2.}) for(double pet:{.5,1.,1.5}) {
+        double height=width*9/16, arena=750*pet*dpi;
+        auto p=ccPlaceWatch(width,height,arena,arena*.7,dpi,12*dpi);
+        assert(p.left>=0 && p.bottom>=0 && p.scale>0);
+        assert(p.left+CCWatchWidth*p.scale<=width+.01);
+        assert(p.bottom+CCWatchHeight*p.scale<=height+.01);
+        if((width-arena)*.5>=(CCWatchWidth+24)*dpi)
+            assert(p.left+CCWatchWidth*p.scale<=(width-arena)*.5-12*dpi+.01);
+    }
+    auto p=ccPlaceWatch(1920,1040,750,525,1,12);
+    assert(p.left==189 && p.bottom==12 && p.scale==1);
+}
 int main(int argc,char**) {
+    watchPlacementTests();
     gloveTests();
     assert(ccStandingHit(47,22)==0 && ccStandingHit(113,22)==0 && ccStandingHit(114,22)==1);
     assert(ccStandingHit(180,38)==1 && ccStandingHit(190,22)==-1 && ccStandingHit(150,48)==-1);

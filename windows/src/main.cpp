@@ -1892,7 +1892,6 @@ void appendVisitMenu(AppState& app, HMENU menu, VisitMenuBuilder& builder) {
 /// 喂小鱼干：在场的客人猫也各喂一条（macOS 的 feedCat）
 void feedCat(AppState& app) {
     CatPhysics& physics = *app.physics;
-    const bool hadFull = physics.mealsToday() >= FeedLog::dailyLimit;
     const bool wasBusy = physics.feedAge.has_value() || physics.feedRefuseAge.has_value();
     physics.feed();
     const std::vector<std::string> fedGuests = app.visits->feedVisitors();
@@ -1901,8 +1900,6 @@ void feedCat(AppState& app) {
         fedGuests.size() == 1 ? "「" + fedGuests[0] + "」" : std::to_string(fedGuests.size()) + " 只客人猫";
     if (wasBusy) {
         physics.showNotice("🐟 给" + guestLabel + "也喂了一条小鱼干！");
-    } else if (hadFull) {
-        physics.showNotice("🐟 我吃不下啦，这条分给" + guestLabel + "吃！");
     } else {
         physics.showNotice("🐟 小鱼干来啦，和" + guestLabel + "一起吃！");
     }
@@ -2201,16 +2198,16 @@ void showContextMenu(AppState& app, POINT screenPt,bool themed=false) {
     AppendMenuW(menu, MF_STRING, CMD_TOGGLE_VISIBLE, app.isVisible ? L"隐藏小猫" : L"显示小猫");
     {
         const int fed = app.physics->mealsToday();
-        const std::wstring feedCount = std::to_wstring(fed) + L"/" + std::to_wstring(FeedLog::dailyLimit) + L"）";
-        const std::wstring feedTitle = !app.visits->activeVisitors().empty() ? L"🐟 喂小鱼干（双猫同吃 · 今天 " + feedCount
-                                                                              : L"🐟 喂小鱼干（今天 " + feedCount;
+        const std::wstring feedCount = std::to_wstring(fed) + L" 条）";
+        const std::wstring feedTitle = !app.visits->activeVisitors().empty() ? L"🐟 喂小鱼干（双猫同吃 · 今天已喂 " + feedCount
+                                                                              : L"🐟 喂小鱼干（今天已喂 " + feedCount;
         AppendMenuW(menu, MF_STRING, CMD_FEED, feedTitle.c_str());
     }
     AppendMenuW(menu, MF_STRING | (CatSettings::shared().focusMode ? MF_CHECKED : 0), CMD_FOCUS_MODE, L"🎯 专注模式");
     AppendMenuW(menu, MF_STRING | (app.meetingOn ? MF_CHECKED : 0), CMD_MEETING_MODE, L"🎧 会议模式");
     appendFocusMenu(app, menu, workMenu);
-    workMenu.add(menu,"桌面小家…",app.isVisible && app.desktopHome!=nullptr,[&app]{app.desktopHome->show();});
-    workMenu.add(menu,"小窝商店…",app.desktopHome!=nullptr,[&app]{app.desktopHome->showShop();});
+    workMenu.add(menu,"我的小窝…",app.isVisible && app.desktopHome!=nullptr,[&app]{app.desktopHome->show();});
+    workMenu.add(menu,"商店…",app.desktopHome!=nullptr,[&app]{app.desktopHome->showShop();});
     // macOS 的「小猫踢飞文件（移到废纸篓）…」；「发送到」里的快捷方式在「设置 → 通用 → Windows」
     workMenu.add(menu, "👟 小猫踢飞选中的文件（移到回收站）", !app.fileKick->isBusy(),
                  [&app] { kickExplorerSelectionFromMenu(app); });
@@ -2384,11 +2381,12 @@ void tickAndRender(AppState& app) {
             app.arcadeDock = std::make_unique<ArcadeDock>(*app.visits,*app.rankedArena,cloudVisitClient(),
                 [&app](SettingsPane pane){ openSettings(app,pane); },
                 [&app]{ CatSettings::shared().setVisits(true); applyVisitSettings(app); });
-            app.arcadeDock->showNest=[&app]{if(app.desktopHome) app.desktopHome->show();};
-            app.arcadeDock->showShop=[&app]{if(app.desktopHome) app.desktopHome->showShop();};
+            app.arcadeDock->showNest=[&app]{if(app.desktopHome) app.desktopHome->toggleNest();};
+            app.arcadeDock->showShop=[&app]{if(app.desktopHome) app.desktopHome->toggleShop();};
             app.arcadeDock->showTools=[&app]{ showContextMenu(app,{},true); };
         }
-        app.arcadeDock->update(wr,dpiScale(app.hwnd),now,app.settings);
+        app.arcadeDock->update(wr,dpiScale(app.hwnd),now,app.settings,pixelsPerPoint(app)*RoamShell::desktopScale(),
+            app.desktopHome && app.desktopHome->roomVisible(), app.desktopHome && app.desktopHome->shopVisible());
     }
     if (!physicsLooksSane(*app.physics)) {
         // A single non-finite value would otherwise make every later frame draw nothing (the cat

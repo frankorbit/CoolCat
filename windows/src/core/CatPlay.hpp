@@ -145,9 +145,9 @@ public:
 
 // MARK: - Feeding
 
-/// 喂小鱼干：每天最多 6 条，超过就摇头。按天持久化计数。
+/// 喂小鱼干：不限次数，按天持久化计数。
 struct FeedLog {
-    static constexpr int dailyLimit = 6;
+    static constexpr int dailyLimit = 0; // Agent state: zero means unlimited.
     /// Swift 是 private(set)：外部只读
     std::string day;
     int count = 0;
@@ -160,8 +160,6 @@ struct FeedLog {
     }
 
     explicit FeedLog(const std::string& today) : FeedLog(Defaults::standard(), today) {}
-
-    bool isFull() const { return count >= dailyLimit; }
 
     /// 新的一天自动清零
     void roll(const std::string& today) {

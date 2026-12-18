@@ -110,9 +110,9 @@ struct PlayDirector {
 
 // MARK: - Feeding
 
-/// 喂小鱼干：每天最多 6 条，超过就摇头。按天持久化计数。
+/// 喂小鱼干：不限次数，按天持久化计数。
 struct FeedLog {
-    static let dailyLimit = 6
+    static let dailyLimit = 0 // Agent state: zero means unlimited.
     private(set) var day: String
     private(set) var count: Int
 
@@ -121,8 +121,6 @@ struct FeedLog {
         day = today
         count = savedDay == today ? defaults.integer(forKey: "CoolCat.FeedCount") : 0
     }
-
-    var isFull: Bool { count >= Self.dailyLimit }
 
     /// 新的一天自动清零
     mutating func roll(to today: String) {

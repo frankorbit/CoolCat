@@ -856,7 +856,7 @@ public:
         if (snatchWindow) snatchWindow->applyWindowLevelAndBehavior();
     }
 
-    /// 给在场且没在离开的客人猫也喂一条小鱼干（不额外扣主猫今天的 6 条上限）
+    /// 给在场且没在离开的客人猫也喂一条小鱼干（不计入主猫的喂食次数）
     std::vector<std::string> feedVisitors() {
         std::vector<std::string> fedNames;
         for (Visitor& visitor : visitors) {

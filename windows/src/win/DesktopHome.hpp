@@ -14,7 +14,7 @@ class DesktopHome {
     using Graphics=Gdiplus::Graphics;
     using Bitmap=Gdiplus::Bitmap;
     using Ink=Gdiplus::Color;
-    static constexpr int W=516,H=390;
+    static constexpr int W=home::room.width,H=home::room.height;
     CloudVisitClient& cloud;
 
     home::State state;
@@ -131,7 +131,7 @@ class DesktopHome {
     void animate(const string& id) { action=id; started=now; }
     void interact(int index) {
         auto id=home::catalog[index].id;
-        if(!state.owns(id)) { showShop(); return; }
+        if(!state.owns(id)) { note=home::catalog[index].name+" 尚未拥有，可到商店选购"; return; }
         if(!state.visible(id)) { menu(); return; }
         auto t=std::time(nullptr);
         if(id=="tank" || id=="box") {
@@ -346,9 +346,13 @@ class DesktopHome {
     void paint() {
         PAINTSTRUCT ps{};
         auto dc=BeginPaint(window,&ps);
-        Bitmap surface(W,H);
+        RECT bounds{};
+        GetClientRect(window,&bounds);
+        Bitmap surface(bounds.right,bounds.bottom);
         {
             Graphics g(&surface);
+            g.ScaleTransform(bounds.right/float(W),bounds.bottom/float(H));
+            g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
             auto skin=arcadeSkin(g,CatSettings::shared().shortcutTheme);
             auto c=ccMarketColors(skin.theme);
             g.Clear(Ink(0xff000000|c.card));
@@ -359,7 +363,7 @@ class DesktopHome {
             ccMarketTile(skin,365,4,48,25,0,0,0);
             ccMarketTile(skin,421,4,87,25,1,0,0);
             label(g,"拍照",374,7,13,0xff000000|c.ink);
-            label(g,"小窝商店",435,7,13,0xff000000|c.buttonInk);
+            label(g,"商店",451,7,13,0xff000000|c.buttonInk);
             auto hint=bite && now>=bite?(action=="box"?"探头了！点击纸箱":"咬钩了！点击鱼缸"):note;
             label(g,hint.empty()?"点击家具互动，拖动换位，右键打开菜单":hint,11,333,13,0xff000000|c.ink);
             auto wish=state.str("wish");
@@ -368,7 +372,7 @@ class DesktopHome {
             if(!state.queue().empty()) info+="    待同步 "+number(state.queue().size());
             label(g,info,11,360,12,0xff000000|c.soft);
         }
-        { Graphics g(dc); g.DrawImage(&surface,0,0,W,H); }
+        { Graphics g(dc); g.DrawImage(&surface,0,0,bounds.right,bounds.bottom); }
         EndPaint(window,&ps);
     }
     double marketRefresh=0;
@@ -451,7 +455,7 @@ class DesktopHome {
                     auto apply=enabled("整套应用",[=]{ changeStyle("",id); });
                     rows.push_back({name,number(item.price)+" 爪币 · 全部家具适用",int(i==13?2:i==14?5:0),
                         state.owns(id)?apply:offer("buy",id,name,"购买"),enabled("试用 10 秒",[=]{
-                            if(!active()) show();
+                            show();
                             preview=id; previewUntil=now+10;
                         })});
                 }
@@ -485,14 +489,14 @@ class DesktopHome {
                 }
             }
         } else if(tab==5) {
-            rows.push_back({"小窝相册","最多保存 100 张",14,enabled("拍照",[this]{if(!active()) show();capture();}),
+            rows.push_back({"小窝相册","最多保存 100 张",14,enabled("拍照",[this]{show();capture();}),
                 enabled("收起相框",[this]{display("");})});
             int count=int(cloudjson::array(state.data,"photos").size());
             for(auto& v:cloudjson::array(state.data,"photos")) {
                 auto id=*v.asString();
                 bool framed=state.n("print."+id)!=0;
                 rows.push_back({"照片 "+number(count--),framed?"已冲印":"冲印后可展示",14,
-                    framed?enabled("展示",[=]{display(id);if(!active()) show();}):offer("print",id,"冲印照片","冲印 12 币"),
+                    framed?enabled("展示",[=]{display(id);show();}):offer("print",id,"冲印照片","冲印 12 币"),
                     enabled("查看照片",[=]{ShellExecuteW(market.hwnd,L"open",photo(id).c_str(),nullptr,nullptr,SW_SHOWNORMAL);})});
             }
         } else if(tab==6) {
@@ -504,7 +508,7 @@ class DesktopHome {
                 bool framed=home::contains(history,"frames",id),saved=home::contains(history,"saved",id);
                 auto displayReport=enabled("展示",[=]{
                     state.data.set("title.r"+id,winner).set("score.r"+id,score);
-                    display("r"+id);if(!active()) show();
+                    display("r"+id);show();
                 });
                 rows.push_back({winner,score+" · +"+number(cloudjson::integer(r,"coins"))+" 币",12,framed?displayReport:
                     saved?offer("frame",id,winner,"装裱 12 币"):offer("collect",id,winner,"收藏")});
@@ -533,7 +537,7 @@ class DesktopHome {
             AppendMenuW(parent,MF_POPUP,reinterpret_cast<UINT_PTR>(m),wide(name).c_str());
             return m;
         };
-        add(root,"小窝商店 · "+number(state.n("balance"))+" 爪币",[this]{showShop();});
+        add(root,"商店 · "+number(state.n("balance"))+" 爪币",[this]{showShop();});
         auto pieces=sub(root,"家具摆放与混搭");
         for(auto& item:home::catalog) {
             auto id=item.id;
@@ -586,6 +590,10 @@ class DesktopHome {
             SetWindowLongPtrW(wnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(self));
         }
         if(self) switch(msg) {
+            case WM_DPICHANGED:
+                home::position(wnd,home::room,reinterpret_cast<const RECT*>(l));
+                InvalidateRect(wnd,nullptr,FALSE);
+                return 0;
             case WM_ERASEBKGND:return 1;
             case WM_PAINT:self->paint();return 0;
             case WM_CLOSE: ShowWindow(wnd,SW_HIDE);return 0;
@@ -594,26 +602,41 @@ class DesktopHome {
             case WM_CAPTURECHANGED:self->drag=-1;return 0;
             case WM_LBUTTONDOWN: {
                 if(self->blocked || !self->current(self->generation)) return 0;
-                int x=GET_X_LPARAM(l),y=GET_Y_LPARAM(l);
-                if(y<36 && x>=370 && x<417) self->capture();
-                else if(y<36) self->showShop();
-                else if(y>=320) self->showShop(3);
-                else if((self->drag=self->hit(x,y))>=0) SetCapture(wnd);
+                auto p=home::mouse(wnd,l,home::room);
+                auto button=home::roomButton(p.x,p.y);
+                if(button==home::RoomButton::photo) self->capture();
+                else if(button==home::RoomButton::market) self->showShop();
+                else if((self->drag=self->hit(p.x,p.y))>=0) SetCapture(wnd);
                 return 0;
             }
             case WM_LBUTTONUP:
-                if(self->drag>=0) self->drop(self->hit(GET_X_LPARAM(l),GET_Y_LPARAM(l)));
+                if(self->drag>=0) {
+                    auto p=home::mouse(wnd,l,home::room);
+                    self->drop(self->hit(p.x,p.y));
+                }
                 return 0;
         }
         return DefWindowProcW(wnd,msg,w,l);
     }
 public:
     explicit DesktopHome(CloudVisitClient& c):cloud(c) {
+        market.openRoom=[this]{show();};
         market.snapshot=[this](int tab){return shopModel(tab);};
+    }
+    bool roomVisible() const { return active(); }
+    bool shopVisible() const { return market.visible(); }
+    // Only the rail toggles. An explicit menu command always brings the requested panel forward.
+    void toggleNest() {
+        if(active() && !market.visible()) ShowWindow(window,SW_HIDE);
+        else show();
+    }
+    void toggleShop() {
+        if(market.visible()) market.hide();
+        else showShop();
     }
     void showShop(int tab=0) {
         if(cloud.loggedIn && !cloud.user.id) {
-            MessageBoxW(nullptr,L"正在恢复小聚账号，稍后再试。",L"小窝商店",MB_OK);
+            MessageBoxW(nullptr,L"正在恢复小聚账号，稍后再试。",L"商店",MB_OK);
             return;
         }
         next=0;
@@ -625,7 +648,9 @@ public:
     }
     ~DesktopHome() { if(window) DestroyWindow(window); }
     void show() {
-        if(cloud.loggedIn && !cloud.user.id) { MessageBoxW(nullptr,L"正在恢复小聚账号，稍后再试。",L"桌面小家",MB_OK); return; }
+        if(cloud.loggedIn && !cloud.user.id) { MessageBoxW(nullptr,L"正在恢复小聚账号，稍后再试。",L"我的小窝",MB_OK); return; }
+        next=0;
+        update(mediaTime());
         if(!window) {
             WNDCLASSW cls{};
             cls.lpfnWndProc=proc;
@@ -635,13 +660,15 @@ public:
             RegisterClassW(&cls);
             DWORD style=WS_POPUP|WS_CAPTION|WS_SYSMENU;
             DWORD ex=WS_EX_TOOLWINDOW|WS_EX_TOPMOST;
-            RECT r{0,0,W,H};
-            AdjustWindowRectEx(&r,style,FALSE,ex);
-            if(!CreateWindowExW(ex,cls.lpszClassName,L"桌面小家",style,80,80,r.right-r.left,r.bottom-r.top,
-                                nullptr,nullptr,cls.hInstance,this)) return;
+            if(!CreateWindowExW(ex,cls.lpszClassName,L"我的小窝",style,0,0,W,H,
+                                nullptr,nullptr,cls.hInstance,this)) {
+                home::creationError(L"我的小窝");
+                return;
+            }
         }
-        ShowWindow(window,SW_SHOW);
-        SetForegroundWindow(window);
+        market.hide();
+        home::position(window,home::room);
+        home::reveal(window);
         next=0;
         update(mediaTime());
     }

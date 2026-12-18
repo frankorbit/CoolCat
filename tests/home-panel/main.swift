@@ -2,6 +2,23 @@ import AppKit
 
 // Exercise the native panel and actual actions without starting desktop services or networking.
 _ = NSApplication.shared
+do {
+    let cat = CatPhysics()
+    let initial = cat.mealsToday
+    var idle = ScriptedFrameInput(now:100,activeKeys:[],orderedKeys:[],mouseScreenPos:.zero,mouseVelocity:.zero,
+        leftMouseDown:false,rightMouseDown:false,lastMouseMoveTime:0,lastMouseClickTime:0,lastKeyActivityTime:0)
+    for i in 1...9 {
+        cat.feed()
+        precondition(cat.feedAge != nil && cat.feedRefuseAge == nil)
+        cat.feed() // A second click while chewing must not count twice.
+        for _ in 0..<270 {
+            idle.now += 1.0/60
+            cat.step(dt:1.0/60,windowFrameInScreen:.zero,scripted:idle)
+        }
+        precondition(cat.feedAge == nil && cat.mealsToday == initial+i)
+    }
+    print("Nine consecutive meals passed")
+}
 let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 defer { try? FileManager.default.removeItem(at: base) }
 let store = try HomeStore(directory: base)

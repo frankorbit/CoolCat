@@ -9,7 +9,7 @@ import Foundation
 ///     3.4  对峙                  4.4  三个回合：第 1、3 回合一拳一拳对打，第 2 回合滚成一团烟尘
 ///     12.2 K.O.（输的被打飞）    13.8 结果（涨跌）        17.0 笼子升走          17.8 散场
 ///
-/// 准备时间（prep，两边都认得围观时 10 秒）：亮相演完先定格在亮相上，倒数 prep 秒给同事们押注，之后整条时间线往后挪 prep 秒。
+/// 准备时间（prep，两边都认得围观时 30 秒）：亮相演完先定格在亮相上，倒数 prep 秒给同事们押注，之后整条时间线往后挪 prep 秒。
 /// 剧本里的时间都按没有准备时间算：客户端先用 playbackTime 把开场时间换成剧本时间
 ///
 /// 坐标：x 是笼子地面上的位置（−1 左边笼壁 … 1 右边笼壁，发起方在左），lift 是离地多高（笼子地面宽的一半为 1）
@@ -79,7 +79,7 @@ struct ArenaScript: Equatable {
     private static let labels = ["啪！", "砰！", "喵！", "嗷！", "嘭！", "咚！"]
 
     /// 押注的准备时间上限（对方发来的再长也只认这么多）
-    static let maxPrep = 15.0
+    static let maxPrep = 30.0
 
     let seed: Int
     let challengerWins: Bool

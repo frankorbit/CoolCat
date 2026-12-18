@@ -1110,7 +1110,7 @@ private struct BondPane: View {
                 .padding(12)
             }
             SettingsCard(title: "喂食", footer: "摸摸、逗猫、喂鱼、一起听歌、陪 Claude Code 干完活都会加亲密度；每种每天有上限，不理它也不会掉分。") {
-                SettingsRow(title: "🐟 喂一条小鱼干", subtitle: "今天 \(physics.mealsToday) / \(FeedLog.dailyLimit) 条，吃饱了会摇头") {
+                SettingsRow(title: "🐟 喂一条小鱼干", subtitle: "今天已喂 \(physics.mealsToday) 条，吃完可继续喂") {
                     Button("喂") { store.host.feedPet(); store.refresh() }
                 }
             }

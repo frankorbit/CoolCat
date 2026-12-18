@@ -198,9 +198,13 @@ final class PawShop: NSObject, NSWindowDelegate {
             }
         }
     }
-    func close() {
+    var isVisible: Bool { window?.isVisible == true }
+    func hideShop() {
         if let sheet = window?.attachedSheet { window?.endSheet(sheet,returnCode:.cancel) }
         window?.close()
+    }
+    func close() {
+        hideShop()
         display?.close()
     }
     func receive(_ state: BattleState) {

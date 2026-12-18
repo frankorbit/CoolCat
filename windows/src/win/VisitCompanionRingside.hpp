@@ -2,7 +2,7 @@
 // Sources/VisitCompanionRingside.swift：围观八角笼、押小鱼干。
 //
 //     被挑战方应战（两边都认得围观）→ 给局域网里其他认得围观的同事各发一条 ringside（两边名片、胜率、准备时间）
-//     同事那边屏幕右下角弹出一个小笼子：两只猫亮相、定格倒数 10 秒，下面两个筹码「押红方 / 押蓝方」，点一下押 1 条
+//     同事那边屏幕左下方弹出一个小笼子：两只猫亮相、定格倒数 30 秒，下面两个筹码「押红方 / 押蓝方」，点一下押 1 条
 //     倒数完被挑战方在同一条连接上发 ringResult（种子、谁赢）就关；围观的照它演后半场，押中了按赔率拿回鱼干
 //     没等到结果连接就断了（对方关了 App、藏起来了）：这场没打成，押的鱼干退回去
 // 只由 VisitCompanion.hpp 末尾 include（模板成员的定义）。小笼子窗口是平台的：P::RingsideWin。
@@ -88,7 +88,7 @@ void VisitCompanionT<P>::receivedRingside(const VisitMessage& invitation, const 
                        ringside->nameOf(ArenaScript::Side::challenged) + "」那一场没打成");
     };
     postNotice("🥊 「" + invitation.profile.displayName() + "」和「" + invitation.opponent.displayName() +
-               "」在八角笼开打了！右下角押小鱼干");
+               "」在八角笼开打了！左下方押小鱼干");
 }
 
 /// 围观不了的原因（nullopt = 弹小笼子）
@@ -155,7 +155,7 @@ void VisitCompanionT<P>::cancelRingside(const std::optional<std::string>& notice
     postNotice(notice.value_or("🥊 不看了") + "，押的 " + std::to_string(watch.stake) + " 条小鱼干退回鱼干罐");
 }
 
-/// 推一帧围观的小笼子（摆在这块屏幕右下角）
+/// 推一帧围观的小笼子（摆在这块屏幕左下方）
 template <class P>
 void VisitCompanionT<P>::stepRingside(double at, const Rect& visible, float unit) {
     if (!ringside) return;
