@@ -26,6 +26,8 @@ final class PawShop: NSObject, NSWindowDelegate {
             case "fish": return "购买正式鱼干 ×\(item)"
             case "stamp": return "集齐五枚爪印"
             case "arena": return "八角笼 · " + item.prefix(6)
+            case "race": return "破坏赛 · 参赛与首胜"
+            case "raceBet": return "破坏赛押注 · " + item.prefix(6)
             case "frame": return "装裱战报"
             case "collect": return "收藏战报"
             default: return ["open":"初次打开小家","care":"照顾小猫","catch":"钓鱼","play":"陪玩",

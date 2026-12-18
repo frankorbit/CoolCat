@@ -10,6 +10,7 @@ RES_DIR="$CONTENTS/Resources"
 
 echo "==> Building ${APP_NAME}.app..."
 mkdir -p "$MACOS_DIR" "$RES_DIR"
+python3 "$ROOT/tools/bundle-breaker.py" "$RES_DIR/Breaker/index.html"
 
 cp "$ROOT/Resources/Rise.ccr" "$ROOT/Resources/Rise.wav" "$RES_DIR/"
 cp -R "$ROOT/Resources/ArenaTitles" "$RES_DIR/"
@@ -248,6 +249,7 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/SiameseActionArt.swift"
     "$ROOT/Sources/OverlayWindow.swift"
     "$ROOT/Sources/ArcadeDock.swift"
+    "$ROOT/Sources/BreakerWindow.swift"
     "$ROOT/Sources/HomeRules.swift"
     "$ROOT/Sources/HomeStore.swift"
     "$ROOT/Sources/HomeSky.swift"
@@ -299,6 +301,7 @@ COMMON_FLAGS=(
     -O
     -framework Security
     -framework AppKit
+    -framework WebKit
     -framework CoreGraphics
     -framework QuartzCore
     -framework IOKit

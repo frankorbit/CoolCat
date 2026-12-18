@@ -719,6 +719,8 @@ inline PageSpec appearancePage(SettingsContext& ctx) {
     }));
     shortcuts.rows.push_back(toggleRow("showNestShortcut","小窝","",settings.showNestShortcut,
         [](bool on){ CatSettings::shared().setShowNestShortcut(on); }));
+    shortcuts.rows.push_back(toggleRow("showBreakerShortcut","桌面破坏赛","",settings.showBreakerShortcut,
+        [](bool on){ CatSettings::shared().setShowBreakerShortcut(on); }));
     shortcuts.rows.push_back(toggleRow("showShopShortcut","商店","",settings.showShopShortcut,
         [](bool on){ CatSettings::shared().setShowShopShortcut(on); }));
     shortcuts.rows.push_back(toggleRow("showToolsShortcut","常用操作（也可右键小猫）","",settings.showToolsShortcut,

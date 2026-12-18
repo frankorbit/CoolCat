@@ -35,7 +35,11 @@ jobs:
           name: CoolCat-Windows-x64
           # 发完版就用不着了：7 天后自动删
           retention-days: 7
-          path: windows/CoolCat.exe
+          path: |
+            windows/CoolCat.exe
+            windows/WebView2Loader.dll
+            windows/WebView2-*.txt
+            windows/Breaker/index.html
 
   build-macos:
     runs-on: macos-latest

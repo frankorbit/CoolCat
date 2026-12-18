@@ -30,3 +30,15 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/VectorCat.obj")
 else()
     message(STATUS "Classic-only developer build. See docs/windows-animation.md for the live rig.")
 endif()
+
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(GARAGE_DIR "${CMAKE_CURRENT_BINARY_DIR}/garage-runtime")
+add_custom_target(BreakerResources
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../tools/windows-pack/breaker.py" "${GARAGE_DIR}"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:CoolCat>/Breaker"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${GARAGE_DIR}/Breaker/index.html" "$<TARGET_FILE_DIR:CoolCat>/Breaker/"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${GARAGE_DIR}/WebView2Loader.dll"
+        "${GARAGE_DIR}/WebView2-LICENSE.txt" "${GARAGE_DIR}/WebView2-NOTICE.txt" "$<TARGET_FILE_DIR:CoolCat>/"
+    VERBATIM)
+add_dependencies(CoolCat BreakerResources)
+target_include_directories(CoolCat PRIVATE "${GARAGE_DIR}/WebView2SDK")

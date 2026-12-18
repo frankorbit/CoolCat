@@ -173,6 +173,15 @@ static inline void ccDrawKey(CCSkin s,int y,int key,int active,int hover,int bad
         (active?0xffca78:hover?0xffefd4:0xffe6c1):(active?0xff68c1:hover?0x99eaff:0x9a8fff);
     ccRound(s,1,y+1,37,35,9,paper,s.theme==2?0xfff7de:ink,2);
     if(key==4 || key==5) ccMarketKey(s,4,y+2,key==5);
+    else if(key==6) {
+        ccRound(s,10,y+9,17,13,4,0x99eee2,ink,2);
+        ccRound(s,5,y+16,29,10,4,0xffaa3d,ink,2);
+        ccRound(s,25,y+12,10,5,2,0xee6752,ink,1);
+        for(int i=0;i<2;i++) {
+            ccRound(s,8+i*14,y+21,10,10,5,ink,0,0);
+            ccRound(s,11+i*14,y+24,4,4,2,CCWhite,0,0);
+        }
+    }
     else ccIcon(s,4,y+2,key==3?7:key);
     if(badge) ccRound(s,25,y+1,16,15,7,key==2?0x029651:comic?0xff1226:0xe14f24,CCWhite,1);
 }

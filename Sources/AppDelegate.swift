@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var notebookWindow: NotebookWindow?
     private var homeStore: HomeStore?
     private var pawShop: PawShop?
+    private var breakerWindow: BreakerWindow?
     private var pawOwner: Int?
     private var homeWindow: HomeWindow?
     private var desktopHome: DesktopHomeController?
@@ -162,6 +163,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.openInputMonitoringSettings()
         }
         catView.physics.onHomeCare = { [weak self] in self?.recordHomeCare() }
+        arcadeDock.openBreaker = { [weak self] in
+            guard let self else { return }
+            if self.breakerWindow?.isVisible == true { self.breakerWindow?.orderOut(nil) }
+            else { self.openBreaker() }
+        }
         arcadeDock.openShop = { [weak self] in
             guard let self else { return }
             if self.pawShop?.isVisible == true { self.pawShop?.hideShop() }
@@ -169,6 +175,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         arcadeDock.homeSelection = { [weak self] in
             guard let self else { return nil }
+            if self.breakerWindow?.isVisible == true { return .breaker }
             if self.pawShop?.isVisible == true { return .shop }
             return self.desktopHome != nil || self.homeWindow?.isVisible == true ? .nest : nil
         }
@@ -542,6 +549,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let shop = menu.addItem(withTitle: "小窝商店…", action:#selector(openShop),keyEquivalent:"")
         shop.target = self
         shop.isEnabled = true
+        menu.addItem(withTitle: "桌面破坏赛…", action: #selector(openBreaker), keyEquivalent: "").target = self
 
         let fed = physics.mealsToday
         let feedTitle = !visits.activeVisitors.isEmpty
@@ -762,6 +770,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let home = desktopHome else { return }
         home.menuNeedsUpdate(home.menu)
         home.menu.popUp(positioning:nil,at:NSEvent.mouseLocation,in:nil)
+    }
+
+    @objc private func openBreaker() {
+        if breakerWindow == nil {
+            breakerWindow = BreakerWindow(cloud: .shared) { [weak self] in
+                self?.ranked.openFish?()
+            }
+        }
+        breakerWindow?.present()
     }
 
     @objc private func openShop() {

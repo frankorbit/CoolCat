@@ -55,6 +55,7 @@
 #include "core/RankedArena.hpp"
 #include "win/ArcadeDock.hpp"
 #include "win/DesktopHome.hpp"
+#include "win/BreakerWindow.hpp"
 #ifdef COOLCAT_WEBP
 #include "win/AnimationStore.hpp"
 #endif
@@ -157,6 +158,7 @@ struct AppState {
     std::unique_ptr<RankedArena> rankedArena;
     std::unique_ptr<DesktopHome> desktopHome;
     std::unique_ptr<ArcadeDock> arcadeDock;
+    std::shared_ptr<BreakerWindow> breaker;
     /// 写带话 / 给客人回话的输入框、小猫的小本本（用到时才建）
     std::unique_ptr<VisitComposeController> visitCompose;
     std::unique_ptr<NotebookWindow> notebookWindow;
@@ -1251,7 +1253,7 @@ void setupVisits(AppState& app) {
             auto spec=p.petSpec->encode();
             if (auto json=spec.dump(); json && json->size()<=4096) card.set("petSpec",spec);
         }
-        body.set("battleVersion",2).set("pawVersion",1).set("roaming",!app.roamShell.roam.isHome).set("card",card);
+        body.set("battleVersion",2).set("pawVersion",1).set("breakerVersion",1).set("roaming",!app.roamShell.roam.isHome).set("card",card);
     };
     app.physics->onBondEvent = [&app](BondSource source) {
         if (source!=BondSource::visit && app.desktopHome) app.desktopHome->care();
@@ -1268,6 +1270,9 @@ void setupVisits(AppState& app) {
             else v.rankedReplay = std::move(bout);
         });
     app.desktopHome=std::make_unique<DesktopHome>(client);
+    app.breaker=std::make_shared<BreakerWindow>(client,[&app]{
+        if(app.desktopHome) app.desktopHome->showShop(4);
+    });
     app.rankedArena->openFish = [&app] {
         if(app.desktopHome) app.desktopHome->showShop(4);
     };
@@ -2207,6 +2212,7 @@ void showContextMenu(AppState& app, POINT screenPt,bool themed=false) {
     AppendMenuW(menu, MF_STRING | (app.meetingOn ? MF_CHECKED : 0), CMD_MEETING_MODE, L"🎧 会议模式");
     appendFocusMenu(app, menu, workMenu);
     workMenu.add(menu,"我的小窝…",app.isVisible && app.desktopHome!=nullptr,[&app]{app.desktopHome->show();});
+    workMenu.add(menu,"桌面破坏赛…",app.breaker!=nullptr,[&app]{app.breaker->show();});
     workMenu.add(menu,"商店…",app.desktopHome!=nullptr,[&app]{app.desktopHome->showShop();});
     // macOS 的「小猫踢飞文件（移到废纸篓）…」；「发送到」里的快捷方式在「设置 → 通用 → Windows」
     workMenu.add(menu, "👟 小猫踢飞选中的文件（移到回收站）", !app.fileKick->isBusy(),
@@ -2374,6 +2380,7 @@ void tickAndRender(AppState& app) {
     app.physics->step(dt, toMacScreen(wr));
     // 公共层里按「点」算大小的地方（踢文件图标、举牌边距）跟着小猫所在屏幕的 DPI
     screenPixelsPerPoint() = dpiScale(app.hwnd);
+    if (app.breaker) app.breaker->sync();
     if (app.desktopHome) app.desktopHome->update(now);
     app.roamShell.update(dt, now, *app.physics, toMacScreen(wr), pixelsPerPoint(app), app.isVisible, *app.visits);
     if (app.rankedArena) {
@@ -2382,11 +2389,13 @@ void tickAndRender(AppState& app) {
                 [&app](SettingsPane pane){ openSettings(app,pane); },
                 [&app]{ CatSettings::shared().setVisits(true); applyVisitSettings(app); });
             app.arcadeDock->showNest=[&app]{if(app.desktopHome) app.desktopHome->toggleNest();};
+            app.arcadeDock->showBreaker=[&app]{if(app.breaker) app.breaker->toggle();};
             app.arcadeDock->showShop=[&app]{if(app.desktopHome) app.desktopHome->toggleShop();};
             app.arcadeDock->showTools=[&app]{ showContextMenu(app,{},true); };
         }
         app.arcadeDock->update(wr,dpiScale(app.hwnd),now,app.settings,pixelsPerPoint(app)*RoamShell::desktopScale(),
-            app.desktopHome && app.desktopHome->roomVisible(), app.desktopHome && app.desktopHome->shopVisible());
+            app.desktopHome && app.desktopHome->roomVisible(), app.desktopHome && app.desktopHome->shopVisible(),
+            app.breaker && app.breaker->visible());
     }
     if (!physicsLooksSane(*app.physics)) {
         // A single non-finite value would otherwise make every later frame draw nothing (the cat
@@ -3095,6 +3104,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     app.settingsWindow.reset();
     app.settingsHost.reset();
     VisitImageViewer::shared().close();
+    app.breaker.reset();
     app.arcadeDock.reset();
     app.notebookWindow.reset();
     app.visitCompose.reset();

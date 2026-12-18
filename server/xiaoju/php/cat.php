@@ -45,7 +45,7 @@ function relay(string $action, array $b): never {
     if ($action === 'send' || $action === 'friends/request' || $action === 'battle') {
         $uid = value('SELECT user_id FROM cat_devices WHERE token=? AND expires>?',[$key,microtime(true)]);
         if (!$uid) fail('请重新登录小聚账号',401);
-        if ($action === 'battle' && ($b['op'] ?? '')==='challenge' && limited('battle-invite:'.$uid,20,60))
+        if ($action === 'battle' && (($b['op'] ?? '')==='challenge' || (($b['op']??'')==='breaker' && in_array($b['action']??null,['invite','accept'],true))) && limited('battle-invite:'.$uid,20,60))
             fail('下战书过于频繁',429);
         if ($action === 'send' && limited('cat-send:'.$uid,240,60)) fail('互动过于频繁',429);
         if ($action === 'friends/request' && limited('cat-friend:'.$uid,20,3600)) fail('申请过于频繁，请稍后重试',429);
@@ -118,13 +118,16 @@ function poll(array $d, array $b, float $now): never {
     if ($after) query('DELETE FROM cat_events WHERE recipient=? AND id<=?',[$key,$after]);
     $contacts = $allowed = [];
     $friends = query('SELECT f.status,f.requester,u.id,u.username,u.nickname,d.peer_id,d.name,d.door,
-        d.version,d.arena,d.power,d.claw,
+        d.version,d.arena,d.power,d.claw,v.card,
         IF(v.token=d.token AND v.ready=1,FLOOR(v.stamina),NULL) AS stamina,(v.token=d.token AND v.ready=1) AS ranked,d.seen,d.enabled,d.expires
         FROM cat_friends f JOIN users u ON u.id=IF(f.low_id=?,f.high_id,f.low_id)
         LEFT JOIN cat_devices d ON d.user_id=u.id LEFT JOIN battle_accounts v ON v.uid=u.id WHERE f.low_id=? OR f.high_id=? ORDER BY u.username',[$uid,$uid,$uid]);
+    if (isset($battle['breaker'])) $battle['breaker']['ready']=$b['enabled'] && $b['door']!=='antisocial';
     foreach ($friends as $r) {
         $accepted = $r['status']==='accepted';
         $online = $accepted && $r['enabled'] && $r['seen']>$now-35 && $r['expires']>$now;
+        if (isset($battle['breaker']) && $online && $r['ranked'] && !empty(battleRead($r['card'])['breaker']))
+            $battle['breaker']['friends'][]=['id'=>$r['id'],'name'=>$r['name']?:$r['nickname']];
         if ($online) $allowed[$r['id']] = true;
         // Pending requests carry account information only.
         $device = $accepted ? $r : [];

@@ -2,8 +2,8 @@ import AppKit
 import ArcadeArt
 
 enum ArcadeKey: Int, CaseIterable {
-    case mail, arena, visit, tools, nest, shop
-    var title: String { ["小猫信箱", "小猫擂台", "小猫串门", "常用操作", "小窝", "商店"][rawValue] }
+    case mail, arena, visit, tools, nest, shop, breaker
+    var title: String { ["小猫信箱", "小猫擂台", "小猫串门", "常用操作", "小窝", "商店", "桌面破坏赛"][rawValue] }
     var enabled: Bool {
         let s = CatSettings.shared
         switch self {
@@ -13,6 +13,7 @@ enum ArcadeKey: Int, CaseIterable {
         case .tools: return s.showToolsShortcut
         case .nest: return s.showNestShortcut
         case .shop: return s.showShopShortcut
+        case .breaker: return s.showBreakerShortcut
         }
     }
 }
@@ -323,6 +324,7 @@ final class ArcadeDock {
     private var monitor: Any?
     var nestRows: (() -> [ArcadeRow])?
     var openShop: (() -> Void)?
+    var openBreaker: (() -> Void)?
     var closeNest: (() -> Bool)?
     var homeSelection: (() -> ArcadeKey?)?
     var makeMenu: (() -> NSMenu)?
@@ -425,6 +427,7 @@ final class ArcadeDock {
             let key = self.rail.keys[i]
             if key == .nest && self.closeNest?() == true { self.dismiss(); return }
             if key == .shop { self.dismiss(); self.openShop?(); return }
+            if key == .breaker { self.dismiss(); self.openBreaker?(); return }
             if key == .tools && self.rail.selection != key { self.openTools() }
             else { self.select(self.rail.selection == key ? nil : key) }
         }
@@ -669,7 +672,7 @@ final class ArcadeDock {
     }
 
     func update(home: NSWindow, now: Double) {
-        let keys = [ArcadeKey.mail,.arena,.visit,.nest,.shop,.tools].filter(\.enabled)
+        let keys = [ArcadeKey.mail,.arena,.visit,.nest,.shop,.breaker,.tools].filter(\.enabled)
         guard home.isVisible, let area = home.screen?.visibleFrame else { hide(); return }
         if let reader {
             reader.setOpenProgress(min(1,max(0,(now-openedAt-VisitCompanion.bubbleClosedHold)/VisitCompanion.bubbleOpenDuration)))
@@ -693,7 +696,7 @@ final class ArcadeDock {
         if let active = rail.selection, pass || (active != .tools && !arenaFromMenu && !keys.contains(active)) ||
             (down & ~buttons != 0 && !strip.frame.contains(mouse) && !popup.frame.contains(mouse)) { dismiss() }
         buttons = down
-        let badges = [visits.mailbox.unread, invite != nil ? 1 : 0, visits.knockRequest == nil ? 0 : 1,0,0,0]
+        let badges = [visits.mailbox.unread, invite != nil ? 1 : 0, visits.knockRequest == nil ? 0 : 1,0,0,0,cloud.breakerAlert ? 1 : 0]
         let homeKey = homeSelection?()
         if rail.keys != keys || rail.badges != badges || rail.homeKey != homeKey {
             rail.homeKey = homeKey
@@ -788,7 +791,7 @@ final class ArcadeDock {
         var rows = [ArcadeRow]()
         let social = { [settings] in settings(.social) }
         switch key {
-        case .tools, .nest, .shop: return []
+        case .tools, .nest, .shop, .breaker: return []
         case .mail:
             visits.mailbox.markRead()
             menu.footer = "最近的带话与回信"

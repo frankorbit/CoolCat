@@ -51,7 +51,9 @@ function pawView(array $w,?array $pairs=null): array {
 }
 function pawActivity(array &$w,string $action): int {
     $i=$w['actions'][$action] ?? 0;
-    $amount=min(24-$w['earned'],PAW_ACTIVITIES[$action][$i] ?? 0);
+    // Server-issued race rewards cannot be requested as wallet activities.
+    $limits=PAW_ACTIVITIES+['raced'=>[4],'raceWin'=>[4]];
+    $amount=min(24-$w['earned'],$limits[$action][$i] ?? 0);
     if ($amount>0) {
         $w['actions'][$action]=$i+1;
         $w['earned']+=$amount;
@@ -71,13 +73,13 @@ function pawReserve(array $m,int $uid,int $side,float $now): void {
     query('INSERT INTO paw_bets(bout,uid,day,pair_key,bonus) VALUES(?,?,?,?,?)',
         [$m['id'],$uid,battleDay($now),$m['pair_key'],pawBonus($side===0?$red:10000-$red)]);
 }
-function pawPublish(string $id,float $now): void {
+function pawPublish(string $id,float $now,string $kind): void {
     $bets=query('SELECT p.uid,p.bonus,s.payout FROM paw_bets p JOIN battle_seats s USING(bout,uid)
         WHERE p.bout=? AND p.award IS NULL',[$id])->fetchAll();
     foreach ($bets as $bet) {
         $w=pawLoad($bet['uid'],$now);
         $amount=2+($bet['payout']>0?$bet['bonus']:0);
-        pawPost($w,'bout:'.$id,'arena',$id,$amount,$now);
+        pawPost($w,'bout:'.$id,$kind,$id,$amount,$now);
         pawSave($w);
         query('UPDATE paw_bets SET award=? WHERE bout=? AND uid=?',[$amount,$id,$bet['uid']]);
     }
@@ -194,10 +196,15 @@ function pawCommand(int $uid,array $b,float $now): never {
     } else fail('不支持的钱包操作');
     pawPost($w,$event,$kind,$item,$delta,$now);
     $receipt=['kind'=>$kind,'item'=>$item,'delta'=>$delta,'balance'=>$w['balance']];
+    pawFinishActivity($w,$before,$now);
+    respond(['wallet'=>pawView($w),'receipt'=>$receipt]);
+}
+
+function pawFinishActivity(array &$w,int $before,float $now): void {
+    $uid=$w['uid'];
     if ($before<10 && $w['earned']>=10 && ++$w['stamps']===5) {
         $w['stamps']=0;
         pawPost($w,'stamp:'.$w['day'],'stamp','',20,$now);
     }
     pawSave($w);
-    respond(['wallet'=>pawView($w),'receipt'=>$receipt]);
 }

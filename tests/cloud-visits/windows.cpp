@@ -208,7 +208,7 @@ static void interoperability(const std::string& base) {
     c.combat = &stats;
     c.configure(true, "device-cpp-bobby", "小白", "open", 7);
     c.battleCard = [](Json& body){
-        body.set("battleVersion",2).set("card",Json::object().set("petID","siamese-v2")
+        body.set("battleVersion",2).set("pawVersion",1).set("breakerVersion",1).set("card",Json::object().set("petID","siamese-v2")
             .set("siameseSanta",true).set("coat","siamese").set("accessory","none"));
     };
     c.arenaPower = [] { return 33; };
@@ -323,6 +323,21 @@ static void interoperability(const std::string& base) {
         replayed=true;
     });
     waitFor("C++ report playback",{&c},[&]{ return replayed; });
+    std::string race;
+    waitFor("Swift invites Windows to race",{&c},[&]{
+        auto state=c.battle.find("breaker");
+        if(!state) return false;
+        for(auto& m:cloudjson::array(*state,"matches"))
+            if(cloudjson::text(m,"phase")=="carInvite" && cloudjson::integer(m,"mine")==1)
+                race=cloudjson::text(m,"id");
+        return !race.empty();
+    });
+    auto car=Json::parse(R"({"hull":"courier","kit":[{"k":"tire","x":-72,"y":36,"a":0},{"k":"tire","x":64,"y":36,"a":0},{"k":"saw","x":89,"y":20,"a":0},{"k":"axe","x":57,"y":-28,"a":-7},{"k":"pin","x":49,"y":3,"a":0}]})");
+    bool racing=false;
+    c.battleCommand(Json::object().set("op","breaker").set("action","accept").set("id",race).set("car",*car),
+        [&](const Json& reply){ racing=cloudjson::text(reply,"id")==race; });
+    waitFor("C++ accepts race",{&c},[&]{ return racing; });
+    std::cout<<"PASS: C++ accepted Swift's Breaker invitation"<<std::endl;
     waitFor("Swift visits C++", {&c}, [&] { return hostDone; }, 25);
     CatProfile profile{"小白", "大橘", "orange", "amber", std::nullopt, "none"};
     guest = c.connect(c.friends[0].id);

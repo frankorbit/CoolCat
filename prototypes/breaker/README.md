@@ -20,3 +20,12 @@ node --test tests/*.test.mjs
 - `simulation/` 负责装配规则、刚体碰撞、武器和竞技结算。轮轴在 `axles.js`，安装孔在 `mounts.js`。
 - `render/` 负责绘制车身、配件、猫咪和破坏效果。
 - `garage/` 负责改装交互、蓝图、对阵图鉴和回放。`scout.js` 里的战绩是 V5 在 Chrome 中的实测快照。修改底盘、配件或物理规则后，需要重新实测才可更新图鉴。
+
+## 桌面客户端
+
+键盘旁的战车图标和右键菜单「桌面破坏赛」会打开独立窗口。再次点图标即可收起。窗口保留车库、零件架、试驾、对阵图鉴和蓝图导入导出。点击「好友对战」展开左侧小聚面板，选在线好友，用通过竞技检查的当前车辆下战书。观众可以免费预约观战、押注或查看近期回放。
+
+- 原始网页和 `node bundle.mjs` 继续离线运行。客户端由 `tools/bundle-breaker.py` 打包同一页面，再注入 `online.js` 和 `online.css`。账号认证与商店保留在原生层。
+- Mac 使用 WKWebView。运行 `bash tests/breaker/run.sh` 检查真实窗口、改装台、战书、押注消息和离线切换。测试使用模拟的小聚数据。
+- Windows x64 使用 WebView2。构建需要 Python 3，首次构建自动获取并校验固定版本的微软 SDK。离线构建可用 `WEBVIEW2_ARCHIVE` 指向 Microsoft.Web.WebView2 1.0.2903.40 的 nupkg。发布时保留同目录的 WebView2Loader.dll、WebView2 声明文件和 Breaker/index.html。客户端需安装 Edge WebView2 Runtime。
+- 小聚服务端安装说明见 [PHP README](../../server/xiaoju/php/README.md)。旧版服务端连接后可继续单机游玩。

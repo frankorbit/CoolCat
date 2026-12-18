@@ -71,6 +71,15 @@ final class CloudVisitClient: ObservableObject {
     var onPeersChanged: (() -> Void)?
     var onIncoming: ((VisitLink) -> Void)?
     private(set) var battle: BattleState?
+    private(set) var breaker: [String: Any]? {
+        didSet {
+            let matches = breaker?["matches"] as? [[String: Any]] ?? []
+            breakerAlert = matches.contains { ($0["phase"] as? String) != "carDone" }
+            onBreaker?(breaker)
+        }
+    }
+    private(set) var breakerAlert = false
+    var onBreaker: (([String: Any]?) -> Void)?
     // 恢复会话时，首次同步成功前还没有用户信息。断线后也可能保留上次战报。
     var rankedUnavailableReason: String? {
         guard loggedIn else { return "请到「设置 → 公网社交」登录小聚账号" }
@@ -308,6 +317,7 @@ final class CloudVisitClient: ObservableObject {
             }
             body["battleVersion"] = 2
             body["pawVersion"] = 1
+            body["breakerVersion"] = 1
             body["roaming"] = roaming
             var appearance: [String: Any] = ["breed": card.breed, "coat": card.coat, "eye": card.eye,
                 "petID": card.petID ?? "", "accessory": card.accessory,
@@ -333,6 +343,8 @@ final class CloudVisitClient: ObservableObject {
                 let wasConnected = self.connected
                 self.connected = true; self.user = poll.user; self.friends = poll.friends
                 self.battle = poll.battle
+                let reply = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+                self.breaker = (reply?["battle"] as? [String: Any])?["breaker"] as? [String: Any]
                 self.combat?.signIn(poll.user.id)
                 if let state = poll.battle {
                     self.combat?.receive(uid: poll.user.id, power: state.power, stamina: state.stamina,
@@ -382,6 +394,7 @@ final class CloudVisitClient: ObservableObject {
     private func connectionFailed(_ message: String) {
         status = message
         if Date().timeIntervalSince(lastSuccess) > 30 {
+            breaker = nil
             connected = false; closeAll(); friends = []; directory = []; onPeersChanged?()
         }
     }
@@ -401,6 +414,7 @@ final class CloudVisitClient: ObservableObject {
         generation += 1; token = nil; loggedIn = false; connected = false
         polling = false; sending = false; busy = false; cursor = 0
         battle = nil
+        breaker = nil
         onPawLogout?()
         user = nil; friends = []; directory = []; visibility = .private; supportsVisibility = false
         socialRevision += 1

@@ -92,3 +92,12 @@ bash scripts/check-windows-cloud.sh
 ### 验证
 
 在仓库根目录运行 `php server/xiaoju/php/test_battle.php` 检查 1 万场演算。上文的 HTTP 测试覆盖结算、退款、冷却和越权操作，跨端测试会比对 Swift 与 C++ 的逐次命中和 HP。Mac 上安装 PHP 后运行 `bash tests/siamese-arena/run.sh` 可同时验证三种结局和五种技能的离屏画面。
+
+## 桌面破坏赛 V1
+
+- 使用 `sh package.sh` 同时打包 `breaker.php`、`breaker.mjs`、`breaker/index.html` 和 `breaker/simulation/`。这些文件与 PHP 业务代码一起放在站点的非公开目录。保留原有配置和数据库。无需改表。
+- PHP 进程需能执行 `proc_open` 和 Node.js 18 或更高版本。默认在 PHP 进程的 PATH 查找 node。也可在配置中增加 `'breaker_node' => '/usr/bin/node'`，按实际安装路径填写。设为 false 关闭新战车比赛，已封存的对局仍会结算。未检测到运行环境时只提供单机车库。
+- 不开放新端口。发起和接受战书时由 PHP 通过标准输入交给本机 Node.js 校验蓝图和运行 V5 引擎。运行期间释放小聚全局锁，写入前重新核对登录、好友、互斥状态和截止时间。无需浏览器或 npm 依赖。
+- 客户端在小聚轮询中发送 `breakerVersion=1`。仅支持此版本的在线好友列入可挑战对象。比赛操作通过 `/api/cat/battle` 的 `op=breaker` 发出，比赛阶段与八角笼隔离。轮询沿用现有隐私设置，封盘前不下发配件、起跑偏移或结果。回放使用锁定蓝图与起跑参数重演，胜负和账目以服务端记录为准。
+- 60 秒内可应战或拒绝。同一对好友间隔 10 分钟。应战后 30 秒内开放单边押注，每人一次，每次 1～5 条正式鱼干。胜方按押注额比例分配整个奖池，整数余量按最大余数、同余量按账号编号分配。单边池、平局、作废全部退款且释放爪币名额。
+- 从仓库根目录执行 `python3 tests/cloud-visits/server.py --http`。测试会创建临时 MariaDB 和 4 个本地账号。发布前确认 PHP 所使用的用户可以运行 Node.js，并用新版客户端验证两名好友和两名观众的完整流程。

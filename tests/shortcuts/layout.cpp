@@ -123,6 +123,9 @@ int main(int argc,char**) {
     auto& s=CatSettings::shared();
     assert(s.arenaGloveEffects==(argc==1));
     assert(s.showNestShortcut && s.showShopShortcut);
+    assert(s.showBreakerShortcut);
+    s.setShowBreakerShortcut(false);
+    assert(!s.showBreakerShortcut && prefs.boolean("CoolCat.ShowBreakerShortcut")==false);
     s.setShowNestShortcut(false);
     assert(!s.showNestShortcut && s.showShopShortcut && prefs.boolean("CoolCat.ShowNestShortcut")==false);
     s.setShowShopShortcut(false);
@@ -162,8 +165,8 @@ int main(int argc,char**) {
             bounds[0]=x;bounds[1]=y;bounds[2]=x+126;bounds[3]=y+39;
             ccToolIcon(skin,x+8,y+6,i);
         }
-        bounds[0]=0;bounds[1]=0;bounds[2]=42;bounds[3]=260;
-        for(int i=0;i<6;i++) ccDrawKey(skin,i*44,i,i%2,1,1);
+        bounds[0]=0;bounds[1]=0;bounds[2]=42;bounds[3]=304;
+        for(int i=0;i<7;i++) ccDrawKey(skin,i*44,i,i%2,1,1);
         bounds[2]=764;bounds[3]=562;
         ccMarketPanel(skin,764,562,0);
         ccMarketHeader(skin,24,4);

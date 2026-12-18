@@ -61,6 +61,25 @@ function backdrop(){
    rect(x,258,12,187,3,"#38535a",ink,3);for(let i=0;i<6;i++)rect(x,268+i*30,12,12,2,"#ed8951",null)
  }
 }
+let officialPlayback=null;
+function playOfficial({cars,result},names){
+ if(page==="fight")back();
+ if(drag)finishDrag(null,true);
+ officialPlayback={result,previousMode:ranked};
+ ranked=true;
+ $("toast").hidden=true;
+ document.body.classList.add("fighting","official");
+ initSound();if(!scene)backdrop();
+ page="fight";$("garage").hidden=true;$("arena").hidden=false;
+ document.querySelector(".hud .side b").textContent="红 · "+names[0];
+ setLabel("opName","蓝 · "+names[1]);
+ setLabel("fightMode","好友破坏赛");
+ setLabel("tips","正式赛回放 · 左红右蓝 · 服务端裁定胜负");
+ $("keyMoments").hidden=true;$("keyMoments").replaceChildren();
+ game=officialRound(cars,result.grid);
+ frames=[frameCopy()];idx=0;review=false;running=true;fpsScale=1;
+ window.scrollTo(0,0);schedule();
+}
 function frameCopy(){
  const bodies=game.bodies.map(b=>b.scrap?{...b,x:b.x+W/2,owner:null}:{...b,x:b.x+W/2,parts:b.parts.map(p=>({...p}))});
  return {t:game.t,bodies,shots:game.shots.map(s=>({...s,x:s.x+W/2})),logSize:game.log.length,done:game.done,win:game.winner,reason:game.reason,end:game.endAt!==Infinity};
@@ -142,13 +161,14 @@ function showFrame(){
  setLabel("aLife",health(a));setLabel("bLife",health(b));
  setLabel("timer",max(0,18-s.t).toFixed(1));
  let msg="";
- if(s.end)msg=(s.win===1?"阿橘获胜！":s.win===-1?"小黑获胜！":"平局");
+ if(s.end&&officialPlayback)msg=s.win===1?"红方获胜！":s.win===-1?"蓝方获胜！":"平局";
+ else if(s.end)msg=(s.win===1?"阿橘获胜！":s.win===-1?"小黑获胜！":"平局");
  else if(a.tip>.38)msg=(ranked?"翻车 · ":"快弹跳自救 · ")+max(0,3.35-a.tip).toFixed(1)+" 秒";
  else if(b.tip>.38)msg="对手翻车！";
  const n=$("notice");if(msg!==n.textContent)n.innerHTML=msg?"<strong>"+msg+"</strong>":"";
  const all=game.log.slice(0,s.logSize),br=all.filter(e=>["wheel","weapon","module"].includes(e.kind));
  const last=all.filter(e=>e.text&&e.kind!=="ko").at(-1);
- let headline=last?(last.side===1?"阿橘 · ":"小黑 · ")+last.text:"两车自动进攻";
+ let headline=last?(officialPlayback?(last.side===1?"红方 · ":"蓝方 · "):(last.side===1?"阿橘 · ":"小黑 · "))+last.text:"两车自动进攻";
  let note=ranked?"双方自动驾驶与自救 · 超时比较耐久百分比":"按空格弹跳，翻车后可尝试自救。";
  if(s.done||s.end){
    headline=msg+"　"+s.reason;
@@ -214,7 +234,7 @@ function highlights(){
 function endMatch(){
  highlights();
  running=false;
- if(game.winner===1&&rival!==FRIEND&&!wins.includes(rival)){wins.push(rival);saveData()}
+ if(!officialPlayback&&game.winner===1&&rival!==FRIEND&&!wins.includes(rival)){wins.push(rival);saveData()}
  tone(game.winner===1?385:260,.44,.09,"triangle",game.winner===1?2:.58);
 }
 function animate(now){
@@ -229,6 +249,10 @@ function animate(now){
     if(idx>=frames.length-1){idx=frames.length-1;review=false;running=false}
    }else{
     for(let k=0;k<3&&!game.done;k++)game.update();
+    if(officialPlayback&&game.endAt!==Infinity){
+      game.winner=officialPlayback.result.win;
+      game.reason=officialPlayback.result.reason;
+    }
     frames.push(frameCopy());idx=frames.length-1;
     if(game.done)endMatch();
    }
@@ -255,6 +279,11 @@ function start(){
  window.scrollTo({top:0,behavior:"instant"});schedule();
 }
 function back(){
+ if(officialPlayback){
+   ranked=officialPlayback.previousMode;officialPlayback=null;
+   document.body.classList.remove("official");
+   document.querySelector(".hud .side b").textContent="阿橘 · 我方";
+ }
  running=false;cancelAnimationFrame(raf);page="garage";document.body.classList.remove("fighting");$("arena").hidden=true;$("garage").hidden=false;
  setLabel("tips","选中轮位换轮，调整支点和角度改变攻击范围。十字圆点标记重心。");
  modeDisplay();refreshFoe();refresh();stageResize();shelfArt();window.scrollTo({top:0,behavior:"instant"});

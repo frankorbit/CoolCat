@@ -65,6 +65,18 @@ func check(_ value: @autoclosure () -> Bool, _ label: String) { if !value() { fp
             }
         }
         print(fingerprint + " end-\(Int((script.playbackDuration*1000).rounded()))")
+        wait("Windows garage is online") { (a.breaker?["friends"] as? [[String:Any]])?.first?["id"] as? Int == a.friends[0].id }
+        let car = try! JSONSerialization.jsonObject(with: Data(#"{"hull":"courier","kit":[{"k":"tire","x":-72,"y":36,"a":0},{"k":"tire","x":64,"y":36,"a":0},{"k":"saw","x":89,"y":20,"a":0},{"k":"axe","x":57,"y":-28,"a":-7},{"k":"pin","x":49,"y":3,"a":0}]}"#.utf8))
+        var sentRace = false
+        a.battleCommand(["op":"breaker","action":"invite","peer":a.friends[0].id,"car":car]) { result in
+            sentRace = (try? result.get()) != nil
+        }
+        wait("Windows accepts garage invitation") {
+            let m = (a.breaker?["matches"] as? [[String:Any]])?.first
+            return sentRace && m?["phase"] as? String == "carOpen" && m?["mine"] as? Int == 0
+        }
+        check(a.battle?.matches.allSatisfy { $0.phase != "carOpen" } == true, "car not in octagon")
+        print("PASS: Swift and Windows share a Breaker room after the octagon")
         var retained: [VisitLink] = []
         var knocks = 0, guestClosed = false, hostClosed = false, remove = false, challenged = false
         var cppGrabbed = false, cppFought = false

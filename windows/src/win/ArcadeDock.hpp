@@ -13,7 +13,7 @@
 namespace coolcat {
 class ArcadeDock {
     // ccDrawKey uses fixed artwork IDs, independent of the visible row order.
-    enum Key { none=-1, mail=0, arena=1, visit=2, tools=3, nest=4, shop=5 };
+    enum Key { none=-1, mail=0, arena=1, visit=2, tools=3, nest=4, shop=5, breaker=6 };
     using Action = std::function<void()>;
     struct Row {
         std::string name, detail;
@@ -196,7 +196,7 @@ class ArcadeDock {
     }
     std::vector<Key> keys;
     Key homeKey=none;
-    std::array<int,6> badges{};
+    std::array<int,7> badges{};
     std::vector<Row> rows;
     std::string footer;
     Key selected = none;
@@ -554,10 +554,10 @@ class ArcadeDock {
             for (int i=0;i<int(keys.size());++i) {
                 const auto k=keys[i];
                 ccDrawKey(skin,i*44,k,k==selected || k==homeKey,railHover==i,badges[k]);
-                if (railHover==i && (k==nest || k==shop || k==visit)) {
+                if (railHover==i && (k==nest || k==shop || k==breaker || k==visit)) {
                     auto colors=ccMarketColors(theme);
                     ccRound(skin,3,i*44+6,33,26,7,colors.button,colors.ink,1);
-                    label(k==homeKey?"收起":k==nest?"小窝":k==shop?"商店":"串门",3,i*44+19,33,13,colors.buttonInk,true);
+                    label(k==homeKey?"收起":k==nest?"小窝":k==shop?"商店":k==breaker?"战车":"串门",3,i*44+19,33,13,colors.buttonInk,true);
                 }
                 if (badges[k]) label(k==mail?std::to_string(badges[k]):"!",24,i*44+8,19,10,CCWhite,true);
             }
@@ -632,7 +632,7 @@ public:
             return;
         }
     }
-    Action showTools,showNest,showShop;
+    Action showTools,showNest,showShop,showBreaker;
     void openStandings() {
         select(arena);
         podium=arenaFromMenu=true;
@@ -659,8 +659,8 @@ public:
         rail.setPointingHand(true);
         rail.onMouseDown=[this](Pt p) {
             const int i=keyAt(p);
-            if(i>=0 && (keys[i]==nest || keys[i]==shop)) {
-                auto action=keys[i]==nest ? showNest : showShop;
+            if(i>=0 && (keys[i]==nest || keys[i]==shop || keys[i]==breaker)) {
+                auto action=keys[i]==nest ? showNest : keys[i]==breaker ? showBreaker : showShop;
                 if(GetCapture()==rail.handle()) ReleaseCapture();
                 select(none);
                 if(action) action();
@@ -716,8 +716,8 @@ public:
         rankedArena.shortcutVisible=false;
         if (rail.isVisible()) rail.hide();
     }
-    void update(RECT home,float scale,double now,const ShellSettings& shell,float arenaUnit,bool roomOpen,bool shopOpen) {
-        auto open=shopOpen?shop:roomOpen?nest:none;
+    void update(RECT home,float scale,double now,const ShellSettings& shell,float arenaUnit,bool roomOpen,bool shopOpen,bool breakerOpen) {
+        auto open=breakerOpen?breaker:shopOpen?shop:roomOpen?nest:none;
         if(homeKey!=open) { homeKey=open; railDirty=true; }
         const auto& s=CatSettings::shared();
         std::vector<Key> shown;
@@ -726,6 +726,7 @@ public:
         if (s.showVisitShortcut) shown.push_back(visit);
         if(s.showNestShortcut) shown.push_back(nest);
         if(s.showShopShortcut) shown.push_back(shop);
+        if(s.showBreakerShortcut) shown.push_back(breaker);
         if(s.showToolsShortcut) shown.push_back(tools);
         MONITORINFO info{};
         info.cbSize=sizeof(info);
@@ -763,7 +764,10 @@ public:
             (pressed && !down && !PtInRect(&rail.frame(),mouse) && !PtInRect(&popup.frame(),mouse)))) select(none);
         down=pressed;
         rankedArena.shortcutVisible=s.showArenaShortcut && !pass;
-        std::array<int,6> next{int(visits.mailbox.unread),invite.empty()?0:1,visits.knockRequest?1:0};
+        std::array<int,7> next{int(visits.mailbox.unread),invite.empty()?0:1,visits.knockRequest?1:0};
+        if(cloud.connected) if(auto state=cloud.battle.find("breaker"))
+            for(const auto& m:cloudjson::array(*state,"matches"))
+                if(cloudjson::text(m,"phase")!="carDone") { next[breaker]=1; break; }
         if (next!=badges) { badges=next; railDirty=true; refresh=0; }
         float dpi=scale;
         scale=std::min({dpi*s.shortcutSize/100.f,(a.right-a.left)/340.f,(a.bottom-a.top)/344.f});

@@ -25,8 +25,9 @@ tar -xzf "$archive" -C "$work"
       src/dec/*.c "${dsp[@]}" src/utils/{bit_reader_utils,color_cache_utils,filters_utils,huffman_utils,quant_levels_dec_utils,random_utils,rescaler_utils,thread_utils,utils,palette}.c
 )
 bash tools/vector-cat/build.sh "$work"
+python3 tools/windows-pack/breaker.py "$work"
 python3 tools/windows-pack/resource.py "$work/CoolCat.res"
-"$Z" c++ -DCOOLCAT_VECTOR -DCOOLCAT_WEBP -I"$src/src" -target x86_64-windows-gnu -std=c++17 -O2 -g0 -DUNICODE -D_UNICODE \
+"$Z" c++ -DCOOLCAT_VECTOR -DCOOLCAT_WEBP -I"$src/src" -I"$work/WebView2SDK" -target x86_64-windows-gnu -std=c++17 -O2 -g0 -DUNICODE -D_UNICODE \
     -U_WIN32_WINNT -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00 -c -o "$work/CoolCat.obj" windows/src/main.cpp
 "$Z" c++ -target x86_64-windows-gnu -O2 -s -municode -mwindows -Wl,--subsystem,windows \
     "$work/CoolCat.obj" "$work/VectorCat.obj" "$work/webp.lib" "$work/CoolCat.res" -o "$work/CoolCat.exe" \

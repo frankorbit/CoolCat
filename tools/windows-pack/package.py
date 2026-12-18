@@ -15,6 +15,8 @@ assert version.encode('utf-16le') in data and b'siamese-v2' in data and b'calico
 for key in (b'/static/arena-packs/v1/',b'/static/pet-packs/v1/'):
     assert key in data, 'Missing WebP pack support. Compile with COOLCAT_WEBP.'
 files={'CoolCat.exe':exe}
+for name in ('WebView2Loader.dll','WebView2-LICENSE.txt','WebView2-NOTICE.txt','Breaker/index.html'):
+    files[name]=exe.parent/name
 for name in ('Rise.ccr', 'Rise.wav'):
     files['Resources/'+name] = resources/name
 for i in range(10):

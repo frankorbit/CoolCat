@@ -1,0 +1,49 @@
+/* The original workshop stays full width until the player opens Xiaoju. */
+#raceToggle { background:var(--teal); color:white; border-color:var(--ink); }
+#raceToggle[data-alert]::after { content:""; width:8px; height:8px; background:var(--sun); border-radius:50%; }
+.headerOpts { flex-wrap:wrap }
+#pit { position:fixed; z-index:12; left:0; top:0; bottom:0; width:min(304px,100vw);
+  overflow:auto; padding:17px 15px; background:var(--bg); border-right:2px solid var(--ink);
+  box-shadow:4px 0 16px #192d3817; font-size:13px; }
+#pit .line { display:flex; gap:6px; align-items:center; flex-wrap:wrap; justify-content:space-between }
+#pit h2 { font-size:19px; margin:0 }
+#pit h3 { margin:0 0 7px; font-size:15px }
+#pit button, #pit select { padding:7px 10px; font-size:13px; min-height:34px; max-width:100%; }
+#pit select { flex:1; min-width:100px }
+#pit section { margin:12px 0; background:var(--paper); padding:13px; border:1px solid #c6cbc6;
+  border-radius:14px; box-shadow:0 2px 0 #192d3812; overflow-wrap:anywhere; }
+#pit .featured { border:2px solid var(--ink); box-shadow:0 3px var(--ink) }
+#pit p { font-size:12px; margin:6px 0; line-height:1.6; color:var(--sub) }
+#pit .score { font-weight:750; color:var(--teal); font-variant-numeric:tabular-nums; }
+#pit .red { color:#a93527 }
+#pit .blue { color:#175d9c }
+#pit .bar { height:6px; margin:10px 0; border-radius:4px; background:#4c95ca; overflow:hidden }
+#pit .bar div { height:100%; background:#df6955 }
+#pit .pick { flex:1; background:var(--sun); border:1px solid var(--ink) }
+#pit .amount { flex:1 }
+#pit .amount[aria-pressed=true] { background:var(--ink); color:white }
+#pit .bet { flex:1 }
+#pit .tagline { font-size:10px; color:var(--teal); font-weight:800; letter-spacing:1.4px }
+#pitNote { color:#973925; font-weight:650; margin-top:8px }
+#pit #pitClose { min-width:32px }
+body.official #retry, body.official #next { display:none!important }
+@media(min-width:1060px) {
+ body.pitOpen { padding-left:304px }
+ body.pitOpen main { max-width:100% }
+}
+@media(max-width:1059px) {
+ body.pitOpen #pit { box-shadow:4px 0 35px #192d3855 }
+}
+#pit .line + .line { margin-top:5px }
+body.official footer span:last-child { display:none }
+@media(min-width:1060px) and (max-width:1420px) {
+  .pitOpen header { flex-wrap:wrap }
+  .pitOpen .headerOpts { gap:6px; margin-left:auto }
+  .pitOpen header button { padding:7px 9px }
+  .pitOpen #saving { display:none }
+  .pitOpen .wordmark { letter-spacing:.06em }
+}
+@media(min-width:1060px) and (max-width:1250px) {
+  .pitOpen #garage { grid-template-columns:minmax(0,1fr) 270px; gap:10px }
+  .pitOpen #matchup { flex-wrap:wrap }
+}

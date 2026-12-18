@@ -15,3 +15,9 @@ dist/
 
 # Legacy local animation export replaced by the Windows vector renderer
 /Resources/Windows/Siamese.ccpack
+
+# Windows WebView2 runtime files prepared by tools/windows-pack/breaker.py
+/windows/Breaker/
+/windows/WebView2SDK/
+/windows/WebView2Loader.dll
+/windows/WebView2-*.txt

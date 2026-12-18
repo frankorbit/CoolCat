@@ -386,7 +386,7 @@ class DesktopHome {
         auto id=cloudjson::text(e,"item"),kind=cloudjson::text(e,"kind");
         static const std::map<string,string> names={{"open","初次打开"},{"care","照顾"},{"catch","钓鱼"},{"mouse","捕鼠"},
             {"caught","捉到老鼠"},{"play","陪玩"},{"tend","照料"},{"trip","探险"},{"stamp","五枚爪印"},{"print","冲印"},
-            {"arena","八角笼"},{"fish","购买鱼干"},{"frame","装裱"},{"collect","收藏"}};
+            {"arena","八角笼"},{"race","破坏赛参赛与首胜"},{"raceBet","破坏赛押注"},{"fish","购买鱼干"},{"frame","装裱"},{"collect","收藏"}};
         for(auto& item:home::catalog) if(id==item.id || id=="up."+item.id) return item.name+(id==item.id?"":"升级");
         for(auto& item:home::recipes) if(id==item.id) return item.name;
         return names.count(kind)?names.at(kind):names.count(id)?names.at(id):id;

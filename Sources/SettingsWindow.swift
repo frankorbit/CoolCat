@@ -727,6 +727,8 @@ private struct AppearancePane: View {
                 ToggleRow(title: "小窝", isOn: store.binding(\.showNestShortcut))
                 RowDivider()
                 ToggleRow(title: "商店", isOn: store.binding(\.showShopShortcut))
+                RowDivider()
+                ToggleRow(title: "桌面破坏赛", isOn: store.binding(\.showBreakerShortcut))
             }
         }
     }

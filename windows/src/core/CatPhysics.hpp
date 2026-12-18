@@ -355,6 +355,11 @@ public:
         shortcutLift = std::clamp(value,-160,240);
         Defaults::standard().setNumber("CoolCat.ShortcutLift",shortcutLift);
     }
+    bool showBreakerShortcut = true;
+    void setShowBreakerShortcut(bool on) {
+        showBreakerShortcut=on;
+        Defaults::standard().setBool("CoolCat.ShowBreakerShortcut",on);
+    }
     bool showNestShortcut = true, showShopShortcut = true;
     void setShowNestShortcut(bool on) {
         showNestShortcut=on;
@@ -674,6 +679,7 @@ private:
         shortcutGap = static_cast<int>(std::clamp(d.number("CoolCat.ShortcutGap").value_or(0),-24.0,180.0));
         shortcutLift = static_cast<int>(std::clamp(d.number("CoolCat.ShortcutLift").value_or(0),-160.0,240.0));
         showNestShortcut = d.boolean("CoolCat.ShowNestShortcut").value_or(true);
+        showBreakerShortcut = d.boolean("CoolCat.ShowBreakerShortcut").value_or(true);
         showShopShortcut = d.boolean("CoolCat.ShowShopShortcut").value_or(true);
         showToolsShortcut = d.boolean("CoolCat.ShowToolsShortcut").value_or(true);
         showMailShortcut = d.boolean("CoolCat.ShowMailShortcut").value_or(true);

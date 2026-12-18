@@ -5,5 +5,7 @@ return [
     'user' => 'DATABASE_USER',
     'password' => 'DATABASE_PASSWORD',
     'paw_arena_rewards' => true, // false stops new reservations, not pending awards
+    // Optional absolute Node.js path. Omit to search PATH, or set false for local-only garages.
+    // 'breaker_node' => '/usr/bin/node',
     'invitation_hash' => 'SHA256_OF_INVITATION',
 ];

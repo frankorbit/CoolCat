@@ -40,7 +40,7 @@ function loadData(){
  }catch{storeOK=false}
 }
 function saveData(){
- try{localStorage.setItem(storageKey,JSON.stringify({kit,base,rival,ranked,freeSnap,records,audioOn,friend,hull,friendHull}));storeOK=true}catch{storeOK=false}
+ try{localStorage.setItem(storageKey,JSON.stringify({kit,base,rival,ranked:officialPlayback?.previousMode??ranked,freeSnap,records,audioOn,friend,hull,friendHull}));storeOK=true}catch{storeOK=false}
  $("saving").textContent=storeOK?"✓ 已存入本机":"仅本页保留";
 }
 function snapshot(){

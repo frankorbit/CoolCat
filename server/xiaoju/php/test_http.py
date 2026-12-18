@@ -287,6 +287,78 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(response.status_code, code, response.json)
         return response.json.get('match', response.json)
 
+    def test_breaker_shared_pool(self):
+        self.accept()
+        def state(i):
+            return self.ready(i,pawVersion=1,breakerVersion=1)['breaker']
+        def act(i,action,code=200,**kw):
+            return self.command(i,'breaker',code,action=action,**kw)
+        for i in range(4):
+            state(i)
+            self.paw(i,'activity','open')
+        self.assertEqual(state(0)['friends'][0]['id'],2)
+        self.assertIsNone(self.ready(0,pawVersion=1)['breaker'])
+        self.assertFalse(state(1)['friends'])
+        state(0)
+        car=dict(hull='courier',kit=[dict(k=k,x=x,y=y,a=a) for k,x,y,a in
+                 [('tire',-72,36,0),('tire',64,36,0),('saw',89,20,0),('axe',57,-28,-7),('pin',49,3,0)]])
+        act(0,'invite',403,peer=3,car=car)
+        act(0,'invite',400,peer=2,car=dict(car,kit=[]))
+        act(0,'invite',400,peer=2,car=dict(car,kit=car['kit']+[car['kit'][2]]))
+        expired=act(0,'invite',peer=2,car=car)['id']
+        act(1,'decline',id=expired)
+        act(1,'accept',409,id=expired,car=car)
+        self.paw(0,'activity','raceWin',400)
+        key=act(0,'invite',peer=2,car=car)['id']
+        self.assertFalse(state(2)['matches'])
+        self.assertEqual(state(1)['matches'][0]['mine'],1)
+        self.command(1,'accept',409,id=key)
+        self.command(0,'challenge',409,peer=2)
+        act(1,'accept',id=key,car=car)
+        self.assertEqual(self.ready(2,pawVersion=1)['matches'],[])
+        m=state(2)
+        self.assertTrue(25<m['matches'][0]['deadline']-m['now']<=30)
+        self.assertNotIn('result',m['matches'][0])
+        self.assertNotIn('cars',m['matches'][0])
+        act(2,'replay',409,id=key)
+        act(1,'bet',403,id=key,stake=2,side=1)
+        for _ in range(2): act(2,'bet',id=key,stake=2,side=0)
+        act(2,'bet',409,id=key,stake=2,side=1)
+        act(3,'bet',id=key,stake=3,side=1)
+        self.assertEqual(state(2)['fish'],3)
+        self.assertEqual(state(2)['matches'][0]['pool']['blueFish'],3)
+        sql("UPDATE battle_matches SET deadline=UNIX_TIMESTAMP() WHERE phase='carOpen'")
+        self.assertEqual(state(2)['matches'][0]['phase'],'carLive')
+        self.assertEqual(act(2,'replay',id=key)['result']['win'],0)
+        act(2,'bet',409,id=key,stake=1,side=1)
+        sql("UPDATE battle_matches SET deadline=1 WHERE phase='carLive'")
+        for i in (2,3):
+            self.assertEqual(state(i)['fish'],5)
+            self.assertEqual(self.ready(i,pawVersion=1,breakerVersion=1)['wallet']['bets'],0)
+        self.assertEqual(state(0)['coins'],16)
+        for both in (False,True):
+            sql("UPDATE battle_matches SET accepted=1 WHERE phase='carDone'")
+            key=act(0,'invite',peer=2,car=car)['id']
+            act(1,'accept',id=key,car=car)
+            act(2,'bet',id=key,stake=2,side=0)
+            if both: act(3,'bet',id=key,stake=3,side=1)
+            sql("UPDATE battle_matches SET deadline=1,report=JSON_SET(report,'$.win',1) WHERE phase='carOpen'")
+            self.assertEqual(state(2)['fish'],8 if both else 5)
+        for _ in range(2):
+            self.assertEqual((state(2)['fish'],state(3)['fish']),(8,2))
+            self.assertEqual((state(2)['coins'],state(3)['coins']),(16,14))
+            self.assertEqual(state(0)['coins'],20)
+            self.assertEqual(int(sql("SELECT profit FROM battle_bet_podium WHERE uid=3")),3)
+        self.assertEqual(sql("SELECT kind FROM paw_ledger WHERE uid=3 AND delta=4"),'raceBet')
+        # The very same pair may still duel in the octagon, but it cannot
+        # grant this spectator a second daily reward for the same opponents.
+        bout=self.command(0,'challenge',peer=2)['id']
+        self.command(1,'accept',id=bout)
+        self.command(2,'bet',409,id=bout,side=0,stake=1,paw=True)
+        self.assertEqual(state(2)['fish'],8)
+        self.command(2,'bet',id=bout,side=0,stake=1,paw=False)
+        self.assertEqual(state(2)['fish'],7)
+
     def test_ranked_appearance_snapshot(self):
         self.accept()
         spec = dict(id='apricot', name='杏子', style='bicolor', main='#FA8712', secondary='#FFFABC',
@@ -749,7 +821,7 @@ class HTTPTests(unittest.TestCase):
         sql('SET FOREIGN_KEY_CHECKS=0;'+''.join('TRUNCATE '+t+';' for t in tables.split()))
         self.app = SimpleNamespace(test_client=Client)
         self.headers = {'X-Chat-Request':'1','Origin':ORIGIN}
-        self.clients = [Client() for _ in range(3)]
+        self.clients = [Client() for _ in range(4 if self._testMethodName=="test_breaker_shared_pool" else 3)]
         self.tokens = []
         for i,c in enumerate(self.clients):
             creds = dict(username='testuser'+str(i),password='Independent-pass123!')
