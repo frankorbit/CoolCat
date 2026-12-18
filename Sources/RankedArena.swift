@@ -7,7 +7,24 @@ final class RankedArena: NSObject {
     private let cloud = CloudVisitClient.shared
     private var observed = Set<String>()
     private var requested = Set<String>()
-    private var watching = Set<String>()
+    private(set) var watching = Set<String>()
+    private(set) var betting = Set<String>()
+    private var accountID: Int?
+    private var receivedAt = 0.0
+    func seconds(_ m: BattleTicket) -> Int {
+        guard let state = cloud.battle, m.phase == "sealed" else { return 0 }
+        return max(0,Int(ceil(m.deadline-state.now-(CACurrentMediaTime()-receivedAt))))
+    }
+    func isLive(_ m: BattleTicket) -> Bool {
+        guard let state = cloud.battle, let end = m.endsAt else { return false }
+        return m.phase == "done" && end-state.now > CACurrentMediaTime()-receivedAt
+    }
+    func showsCard(_ m: BattleTicket) -> Bool {
+        if m.phase == "sealed" || isLive(m) { return true }
+        guard m.phase == "done", m.support != nil, let state = cloud.battle, let end = m.endsAt else { return false }
+        // Keep the card on screen while waiting for the first post-fight poll.
+        return end + 10 - state.now > CACurrentMediaTime() - receivedAt
+    }
     private var replay: (match: ArenaMatch, start: Double, window: ArenaWindow)?
     private let styles = ["均衡", "迅捷", "强攻", "坚韧"]
 
@@ -28,7 +45,18 @@ final class RankedArena: NSObject {
 
     func receive(_ state: BattleState) {
         guard let me = cloud.user?.id else { return }
+        if accountID != me {
+            accountID = me
+            watching.removeAll()
+            betting.removeAll()
+            observed.removeAll()
+            requested.removeAll()
+            replay?.window.orderOut(nil)
+            replay = nil
+        }
         let ids = Set(state.matches.map(\.id))
+        receivedAt = CACurrentMediaTime()
+        betting.formIntersection(state.matches.filter { $0.phase == "sealed" && $0.stake == 0 }.map(\.id))
         watching.formIntersection(ids)
         requested.formIntersection(ids)
         var seen = Set<String>()
@@ -38,16 +66,16 @@ final class RankedArena: NSObject {
             let key = m.id + m.phase
             seen.insert(key)
             if !observed.contains(key) {
-                let a = m.fighters[0].card.displayName, b = m.fighters[1].card.displayName
-                if m.phase != "done" || mine != nil || watching.contains(m.id) {
+                let a = m.fighters[0].card.displayName
+                if mine != nil || watching.contains(m.id) || m.stake > 0 {
                     ArenaLibrary.shared.prepare(m.fighters[0].card, m.fighters[1].card)
                 }
                 if m.phase == "invite" && mine == 1 {
                     if !CatSettings.shared.showArenaShortcut || CatSettings.shared.fullClickThrough {
                         visits.onNotice?("「\(a)」邀请你参加正式赛，打开串门 → 八角笼应战")
                     }
-                } else if m.phase == "sealed" {
-                    visits.onNotice?(mine == nil ? "\(a) vs \(b) · 串门 → 八角笼可围观押注" : "已应战，封盘后自动开播")
+                } else if m.phase == "sealed", mine != nil {
+                    visits.onNotice?("已应战，封盘后自动开播")
                 }
             }
             if m.phase == "done", mine != nil || watching.contains(m.id) || m.stake > 0,
@@ -189,11 +217,23 @@ final class RankedArena: NSObject {
         guard let op = body["op"] as? String else { return }
         if let id = body["id"] as? String {
             if op == "read" { read(id,live:false); return }
-            if op == "watch" { watching.insert(id); visits.onNotice?("已加入围观"); return }
+            if op == "watch" {
+                watching.insert(id)
+                if let m = cloud.battle?.matches.first(where: { $0.id == id }), isLive(m),
+                   requested.insert(id).inserted { read(id,live:true) }
+                else { visits.onNotice?("已加入围观") }
+                return
+            }
+            if op == "bet" {
+                guard let m = cloud.battle?.matches.first(where: { $0.id == id }), seconds(m)>0,
+                      m.stake == 0, betting.insert(id).inserted else { return }
+            }
         }
         cloud.battleCommand(body) { [weak self] result in
             switch result {
-            case .failure(let error): self?.visits.onNotice?(error.localizedDescription)
+            case .failure(let error):
+                if op == "bet", let id = body["id"] as? String { self?.betting.remove(id) }
+                self?.visits.onNotice?(error.localizedDescription)
             case .success(let data):
                 if (op == "challenge" || op == "accept"),
                    let response = try? JSONDecoder().decode(BattleResponse.self,from:data),

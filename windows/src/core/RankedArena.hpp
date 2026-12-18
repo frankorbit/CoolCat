@@ -6,7 +6,9 @@ namespace coolcat {
 /// UI-thread coordinator. Only authenticated poll responses can initiate ranked playback.
 class RankedArena {
     CloudVisitClient& cloud;
-    std::set<std::string> observed, watching, requested;
+    std::set<std::string> observed, watching, requested, betting;
+    int64_t accountID=0;
+    double receivedAt=0;
     std::function<void(std::string)> notify;
     std::function<void(ranked::Playback,double,bool)> play;
 
@@ -37,6 +39,14 @@ class RankedArena {
 
     void receive(const Json& state) {
         using namespace cloudjson;
+        if (accountID!=cloud.user.id) {
+            accountID=cloud.user.id;
+            watching.clear();
+            betting.clear();
+            observed.clear();
+            requested.clear();
+        }
+        receivedAt=cloudjson::clock();
         std::set<std::string> seen, ids;
         for (const auto& m:array(state,"matches")) {
             if (integer(m,"rulesVersion")!=2 || array(m,"fighters").size()!=2) continue;
@@ -44,16 +54,17 @@ class RankedArena {
             const int mine = ranked::participant(m,cloud.user.id);
             if (mine>=0) observeGlove(m,ranked::number(state,"now"));
             ids.insert(id);
+            if (phase!="sealed" || integer(m,"stake")>0) betting.erase(id);
             seen.insert(key);
             if (!observed.count(key)) {
                 if (phase=="invite" && mine==1 && !shortcutVisible) notify("收到正式赛战书，打开串门 → 八角笼应战");
-                if (phase=="sealed") notify(mine<0 ? "好友正式赛即将开始，打开八角笼可围观押注" : "应战成功，封盘后自动开播");
+                if (phase=="sealed" && mine>=0) notify("应战成功，封盘后自动开播");
             }
             if (phase=="done" && (mine>=0 || watching.count(id) || integer(m,"stake")>0) &&
                 requested.insert(id).second) read(id,true);
         }
         observed.swap(seen);
-        for (auto* list:{&requested,&watching}) {
+        for (auto* list:{&requested,&watching,&betting}) {
             for (auto it=list->begin(); it!=list->end();) {
                 if (!ids.count(*it)) it=list->erase(it);
                 else ++it;
@@ -71,16 +82,47 @@ public:
     CCGloveCue glove{};
     bool shortcutVisible = false;
 
+    bool joined(const std::string& id) const { return watching.count(id)>0; }
+    bool pending(const std::string& id) const { return betting.count(id)>0; }
+    double serverNow() const { return ranked::number(cloud.battle,"now")+cloudjson::clock()-receivedAt; }
+    int seconds(const Json& m) const {
+        return cloudjson::text(m,"phase")=="sealed" ? std::max(0,int(std::ceil(ranked::number(m,"deadline")-serverNow()))) : 0;
+    }
+    bool live(const Json& m) const {
+        return cloudjson::text(m,"phase")=="done" && ranked::number(m,"endsAt")>serverNow();
+    }
+
+    bool showsCard(const Json& m) const {
+        return cloudjson::text(m,"phase")=="sealed" || live(m) ||
+            (cloudjson::text(m,"phase")=="done" && m.find("support") &&
+             ranked::number(m,"endsAt")+10>serverNow());
+    }
+
     void performAction(const Json& body) {
         const auto op=cloudjson::text(body,"op");
         const auto id=cloudjson::text(body,"id");
-        if (op=="watch") { watching.insert(id); notify("已加入围观"); return; }
+        if (op=="watch" || op=="bet") {
+            if (!cloud.connected) return;
+            const auto& matches=cloudjson::array(cloud.battle,"matches");
+            auto m=std::find_if(matches.begin(),matches.end(),[&](const Json& v){return cloudjson::text(v,"id")==id;});
+            if (m==matches.end()) return;
+            if (op=="watch") {
+                watching.insert(id);
+                if (live(*m) && requested.insert(id).second) read(id,true);
+                else notify("已加入围观");
+                return;
+            }
+            if (!seconds(*m) || cloudjson::integer(*m,"stake")>0 || !betting.insert(id).second) return;
+        }
         if (op=="read") { read(id,false); return; }
-        cloud.battleCommand(body,[this,op](const Json& data){
+        cloud.battleCommand(body,[this,op,id](const Json& data){
             if (op=="challenge" || op=="accept") {
                 if (auto m=data.find("match")) observeGlove(*m,ranked::number(data,"now"));
             }
-            if (!data.isObject()) notify(cloud.status);
+            if (!data.isObject()) {
+                if (op=="bet") betting.erase(id);
+                notify(cloud.status);
+            }
             else if (op=="bet") notify("押注成功");
             else if (op=="challenge") notify("已下战书，等待好友应战");
         });

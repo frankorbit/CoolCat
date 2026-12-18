@@ -40,6 +40,15 @@ final class ArcadeView: NSView {
     var podium = false
     var gloveFrame: CCGloveFrame?
     var inviteCard = false
+    var watch: (id:String, red:String, blue:String, card:CCWatchCard)?
+    private static let arenaNight = PaperArt.asset("arena-night")
+    private static let stadiumArt: CCWatchBackground = { _, x, y, w, h in
+        arenaNight?.draw(in: NSRect(x:Int(x), y:Int(y), width:Int(w), height:Int(h)), from:.zero,
+                         operation:.sourceOver, fraction:1, respectFlipped:true, hints:nil)
+        let bottom = NSRect(x:Int(x),y:Int(y+h)-25,width:Int(w),height:25)
+        let base = ArcadeView.color(0x0b0820)
+        NSGradient(starting:base.withAlphaComponent(0),ending:base)?.draw(in:bottom,angle:90)
+    }
     private static let gloveAtlas = PaperArt.asset("arena-gloves")
     private static let gloveArt: CCGloveArt = { _, blue, x, y, w, h, angle in
         guard let image = gloveAtlas, let g = NSGraphicsContext.current?.cgContext else { return }
@@ -73,6 +82,7 @@ final class ArcadeView: NSView {
 
     func hit(_ p: NSPoint) -> Int {
         guard bounds.contains(p) else { return -1 }
+        if let watch { return Int(ccWatchHit(watch.card,p.x,p.y)) }
         if inviteCard { return rows.count == 2 ? Int(ccInviteHit(p.x,p.y)) : -1 }
         if !keys.isEmpty { return Int(p.y) % 44 < 40 ? Int(p.y)/44 : -1 }
         if selection == .tools {
@@ -140,6 +150,21 @@ final class ArcadeView: NSView {
                 let height = Int(ceil(measured.height))
                 str.draw(in:NSRect(x:x,y:y-height/2,width:width,height:height+1), withAttributes:attr)
             }
+        }
+        if let watch {
+            NSColor.clear.setFill()
+            bounds.fill(using: .copy)
+            typealias Caption = (String,Int,Int,Int,CGFloat,UInt32,Bool) -> Void
+            var caption: Caption = label
+            withUnsafeMutablePointer(to: &caption) { ptr in
+                ccDrawWatch(skin,watch.card,Int32(hover),watch.red,watch.blue,Self.stadiumArt,Self.gloveArt,ptr) {
+                    context, text, x, y, width, size, color in
+                    guard let context, let text else { return }
+                    context.assumingMemoryBound(to: Caption.self).pointee(
+                        String(cString:text),Int(x),Int(y),Int(width),CGFloat(size),color,true)
+                }
+            }
+            return
         }
         if inviteCard {
             NSColor.clear.setFill()
@@ -218,7 +243,7 @@ final class ArcadeView: NSView {
             let width = row.tone == 0 ? 202 : 134
             label(row.name, 60, y+16, width, 17,primary)
             label(row.detail, 60, y+39, width, 13, muted)
-            label(row.button, 198, y+26, 66, podium ? 11 : 15, row.tone == 1 || theme != 0 ? 0xffffff : primary, center: true)
+            label(row.button, 198, y+26, 66, podium ? 11 : row.button == "押注围观" ? 13 : 15, row.tone == 1 || theme != 0 ? 0xffffff : primary, center: true)
         }
         let y = Int(bounds.height)-20
         label(footer, 16, y, pages > 1 ? 159 : 248, 12, muted)
@@ -232,6 +257,13 @@ final class ArcadeDock {
     private let settings: (SettingsPane) -> Void
     private let enableVisits: () -> Void
     private let rail = ArcadeView(), menu = ArcadeView()
+    private let spectator = ArcadeView()
+    private let ringside = NSPanel(contentRect: .zero, styleMask: [.borderless,.nonactivatingPanel], backing: .buffered, defer: false)
+    private var skipped = Set<String>()
+    private var preferred: String?
+    private var resultStart = 0.0
+    private var nextBout: String?
+    private var amount = 1
     private let gloveView = ArcadeView()
     private let flight = NSPanel(contentRect: .zero, styleMask: [.borderless,.nonactivatingPanel], backing: .buffered, defer: false)
     private var autoInvite: String?
@@ -314,7 +346,7 @@ final class ArcadeDock {
         self.ranked = ranked
         self.settings = settings
         self.enableVisits = enableVisits
-        for (panel,view) in [(strip,rail),(popup,menu),(announcement,banner),(flight,gloveView)] {
+        for (panel,view) in [(strip,rail),(popup,menu),(announcement,banner),(flight,gloveView),(ringside,spectator)] {
             panel.isOpaque = false
             panel.backgroundColor = .clear
             panel.hasShadow = false
@@ -324,6 +356,22 @@ final class ArcadeDock {
         flight.ignoresMouseEvents = true
         announcement.ignoresMouseEvents = true
         banner.theme = 1
+        spectator.tap = { [weak self] p in
+            guard let self, let w = self.spectator.watch else { return }
+            let hit = self.spectator.hit(p)
+            if hit == CCWatchClose {
+                self.skipped.insert(w.id)
+                self.ringside.orderOut(nil)
+            } else if hit == CCWatchJoin {
+                self.ranked.performAction(["op":"watch","id":w.id])
+            } else if hit == CCWatchNext {
+                self.preferred = self.nextBout
+            } else if hit >= CCWatchAmount {
+                self.amount = hit-Int(CCWatchAmount)+1
+            } else if hit == CCWatchRed || hit == CCWatchBlue {
+                self.ranked.performAction(["op":"bet","id":w.id,"side":hit,"stake":Int(w.card.amount)])
+            }
+        }
         rail.tap = { [weak self] p in
             guard let self else { return }
             let i = self.rail.hit(p)
@@ -406,6 +454,8 @@ final class ArcadeDock {
     private func updateBroadcast(home: NSWindow, area: NSRect, now: Double) {
         let cloud = CloudVisitClient.shared
         if viewer != cloud.user?.id || !cloud.loggedIn {
+            skipped.removeAll()
+            preferred = nil
             viewer = cloud.user?.id
             stamp = nil
             seen.removeAll()
@@ -443,6 +493,70 @@ final class ArcadeDock {
         banner.needsDisplay = true
         announcement.alphaValue = ccBannerAlpha(banner.elapsed)
         if !announcement.isVisible { announcement.orderFrontRegardless() }
+    }
+
+    // A separate non-activating surface keeps the fight accessible even with the rail hidden.
+    private func updateWatch(home: NSWindow, area: NSRect, pass: Bool, now: Double) {
+        let cloud = CloudVisitClient.shared
+        guard cloud.rankedUnavailableReason == nil, let state = cloud.battle, let me = cloud.user?.id,
+              visits.busyReason?() != .meeting else { ringside.orderOut(nil); return }
+        let tickets = state.matches.filter { $0.supported && ranked.showsCard($0) }
+        skipped.formIntersection(tickets.map(\.id))
+        let available = tickets.filter { !skipped.contains($0.id) }
+        let current = available.first { $0.id == spectator.watch?.id }
+        guard let m = available.first(where: { $0.id == preferred }) ??
+                current.flatMap({ m in
+                    m.phase == "sealed" || m.stake > 0 || ranked.watching.contains(m.id) ||
+                        m.fighters.contains(where: { $0.uid == me }) ? m : nil
+                }) ??
+                available.first(where: { $0.phase == "sealed" && $0.stake == 0 }) ?? available.first else {
+            preferred = nil
+            spectator.watch = nil
+            if ringside.isVisible { ringside.orderOut(nil) }
+            return
+        }
+        if spectator.watch?.id != m.id { amount = 1 }
+        if let index = available.firstIndex(where: { $0.id == m.id }) {
+            nextBout = available[(index+1)%available.count].id
+        }
+        amount = max(1,min(amount,state.fish))
+        let remaining = Int32(ranked.seconds(m))
+        let old = spectator.watch
+        let animate: Int32 = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 1
+        let ended = m.phase == "done" && !ranked.isLive(m)
+        let winner: Int32 = ended && m.winnerSide == 0 ? 1 : ended && m.winnerSide == 1 ? 2 : 0
+        if winner != 0 && (old?.id != m.id || old?.card.winner != winner) { resultStart = now }
+        let card = CCWatchCard(seconds:remaining, odds:Int32(m.odds),
+            fish:Int32(clamping:state.fish), amount:Int32(amount), stake:Int32(m.stake), side:Int32(m.side ?? 0),
+            watching:ranked.watching.contains(m.id) || ended ? 1 : 0, pending:ranked.betting.contains(m.id) ? 1 : 0,
+            multiple:available.count > 1 ? 1 : 0, frame:winner == 0 ? ccWatchFrame(now,animate) : 0,
+            hasSupport:m.support == nil ? 0 : 1,
+            redFans:Int32(clamping:m.support?.redFans ?? 0), blueFans:Int32(clamping:m.support?.blueFans ?? 0),
+            redFish:Int32(clamping:m.support?.redFish ?? 0), blueFish:Int32(clamping:m.support?.blueFish ?? 0),
+            participant:m.fighters.contains(where: { $0.uid == me }) ? 1 : 0,
+            winner:winner, payout:winner == 0 ? 0 : Int32(clamping:m.payout),
+            resultFrame:winner == 0 ? 0 : ccWatchResultFrame(now-resultStart,animate))
+        spectator.watch = (m.id,m.fighters[0].card.displayName,m.fighters[1].card.displayName,card)
+        let theme = Int32(CatSettings.shared.shortcutTheme)
+        let size = NSSize(width:Int(CCWatchWidth),height:Int(CCWatchHeight))
+        let scale = min(CGFloat(CatSettings.shared.shortcutSize)/100,area.width/size.width,area.height/size.height)
+        let frame = NSRect(x:max(area.minX,area.maxX-size.width*scale-16),
+                           y:max(area.minY,area.maxY-size.height*scale-16),width:size.width*scale,height:size.height*scale)
+        if ringside.frame != frame {
+            ringside.setFrame(frame,display:false)
+            spectator.setBoundsSize(size)
+            spectator.needsDisplay = true
+        }
+        if ringside.level != home.level { ringside.level = home.level }
+        if ringside.collectionBehavior != home.collectionBehavior { ringside.collectionBehavior = home.collectionBehavior }
+        if ringside.ignoresMouseEvents != pass { ringside.ignoresMouseEvents = pass }
+        if spectator.theme != theme || old?.id != m.id || old?.red != spectator.watch?.red || old?.blue != spectator.watch?.blue ||
+            old.map({ ccWatchSame($0.card,card) }) != 1 {
+            spectator.theme = theme
+            spectator.needsDisplay = true
+        }
+        if !ringside.isVisible { ringside.orderFrontRegardless() }
+        spectator.hover = pass ? -1 : spectator.hit(spectator.convert(ringside.convertPoint(fromScreen:NSEvent.mouseLocation),from:nil))
     }
 
     private func updateGlove(home: NSWindow, area: NSRect, now: Double, invite: String?, pass: Bool) {
@@ -486,6 +600,7 @@ final class ArcadeDock {
         if rail.selection != nil { select(nil) }
     }
     func hide() {
+        if ringside.isVisible { ringside.orderOut(nil) }
         ranked.glove.active = 0
         if flight.isVisible { flight.orderOut(nil) }
         if announcement.isVisible { announcement.orderOut(nil) }
@@ -506,6 +621,7 @@ final class ArcadeDock {
         let invite = cloud.rankedUnavailableReason == nil ? cloud.battle?.matches.first {
             $0.supported && $0.phase == "invite" && $0.fighters[1].uid == cloud.user?.id
         }?.id : nil
+        updateWatch(home:home,area:area,pass:pass,now:now)
         updateGlove(home: home, area: area, now: now, invite: invite, pass: pass)
         if keys.isEmpty && rail.selection != .tools && !arenaFromMenu {
             if strip.isVisible { strip.orderOut(nil) }
@@ -649,8 +765,20 @@ final class ArcadeDock {
             }
             var busy = false
             var occupied = Set<Int>()
-            for m in state.matches where m.supported && m.phase != "done" {
+            for m in state.matches where m.supported && (m.phase != "done" || ranked.showsCard(m)) {
                 if let autoInvite, m.id != autoInvite { continue }
+                if m.phase == "done" {
+                    let live = ranked.isLive(m)
+                    let join = live && m.stake == 0 && !ranked.watching.contains(m.id) &&
+                        !m.fighters.contains(where: { $0.uid == me })
+                    rows.append(ArcadeRow(m.fighters.map { $0.card.displayName }.joined(separator:" vs "),
+                                         live ? "直播中 · 已封盘" : "本场结算",5,join ? "围观" : "查看",2) { [weak self] in
+                        self?.skipped.remove(m.id)
+                        self?.preferred = m.id
+                        if join { self?.ranked.performAction(["op":"watch","id":m.id]) }
+                    })
+                    continue
+                }
                 occupied.formUnion(m.fighters.map(\.uid))
                 let time = "\(max(0,Int(ceil(m.deadline-state.now)))) 秒"
                 if let mine = m.fighters.firstIndex(where: { $0.uid == me }) {
@@ -662,10 +790,19 @@ final class ArcadeDock {
                         }
                         rows.insert(ArcadeRow(name,mine == 1 ? "婉拒这次挑战" : "等待应战 · "+time,1,
                                              mine == 1 ? "拒绝" : "撤回",action: command("decline",m.id)),at: mine)
-                    } else { rows.insert(ArcadeRow(name,"即将开赛 · "+time,1),at:0) }
+                    } else {
+                        rows.insert(ArcadeRow(name,"即将开赛 · "+time,1,"查看",2) { [weak self] in
+                            self?.skipped.remove(m.id)
+                            self?.preferred = m.id
+                        },at:0)
+                    }
                 } else if m.phase == "sealed" {
+                    let detail = m.stake > 0 ? "已押 \(m.stake) 条" : "开赛倒计时 \(ranked.seconds(m)) 秒"
                     rows.append(ArcadeRow(m.fighters.map { $0.card.displayName }.joined(separator:" vs "),
-                                         "即将开赛 · "+time,5,"围观",action:command("watch",m.id)))
+                                         detail,5,m.stake > 0 ? "查看" : "押注围观",1) { [weak self] in
+                        self?.skipped.remove(m.id)
+                        self?.preferred = m.id
+                    })
                 }
             }
             if autoInvite != nil { return rows }

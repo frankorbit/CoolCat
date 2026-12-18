@@ -63,6 +63,39 @@ static void gloveTests() {
 
 int main(int argc,char**) {
     gloveTests();
+    CCWatchCard card{8,4673,3,2,0,0,0,0,0,0};
+    assert(ccWatchPercent(0,0)==0 && ccWatchPercent(0,7)==0 && ccWatchPercent(4,0)==100);
+    assert(ccWatchPercent(12,8)==60 && ccWatchPercent(2,4)==33);
+    assert(ccWatchResultFrame(0,1)==0 && ccWatchResultFrame(1,1)==30 && ccWatchResultFrame(4,1)==90);
+    assert(ccWatchResultFrame(0,0)==90);
+    auto updated=card;
+    updated.blueFish++;
+    assert(!ccWatchSame(card,updated));
+    assert(ccWatchHit(card,257,275)==-1 && ccWatchHit(card,192,305)==-1);
+    assert(ccWatchFrame(1.0,0)==0 && ccWatchFrame(1.0,1)==16 && ccWatchFrame(2.0,1)==0);
+    assert(ccWatchHit(card,45,223)==CCWatchRed && ccWatchHit(card,277,223)==CCWatchBlue);
+    assert(ccWatchHit(card,45,120)==-1 && ccWatchHit(card,277,120)==-1);
+    assert(ccWatchHit(card,45,60)==-1 && ccWatchHit(card,192,223)==-1);
+    assert(ccWatchHit(card,257,341)==CCWatchAmount+2 && ccWatchHit(card,302,341)==-1);
+    assert(ccWatchHit(card,192,388)==CCWatchJoin && ccWatchHit(card,354,20)==CCWatchClose);
+    assert(ccWatchHit(card,154,20)==-1);
+    card.multiple=1;
+    assert(ccWatchHit(card,154,20)==CCWatchNext);
+    card.watching=1;
+    assert(ccWatchHit(card,192,388)==-1 && ccWatchHit(card,45,223)==CCWatchRed);
+    card.watching=0;
+    for (int state=0;state<6;state++) {
+        auto c=card;
+        if (state==0) c.seconds=0;
+        if (state==1) c.fish=0;
+        if (state==2) c.pending=1;
+        if (state==3) c.stake=2;
+        if (state==4) c.participant=1;
+        if (state==5) c.winner=2;
+        assert(ccWatchHit(c,354,20)==CCWatchClose && ccWatchHit(c,154,20)==CCWatchNext);
+        assert(ccWatchHit(c,45,223)==-1 && ccWatchHit(c,277,223)==-1 && ccWatchHit(c,155,341)==-1);
+        assert(ccWatchHit(c,192,388)==(state>=3?-1:CCWatchJoin));
+    }
     auto& prefs=Defaults::standard();
     if(argc>1) {prefs.setNumber("CoolCat.ShortcutSize",180);prefs.setNumber("CoolCat.ShortcutLift",-50);prefs.setBool("CoolCat.ShowToolsShortcut",false);}
     if(argc>1) prefs.setBool("CoolCat.ArenaGloveEffects",false);
@@ -77,6 +110,22 @@ int main(int argc,char**) {
     for(int theme=0;theme<3;theme++){
         CCSkin skin{{bounds,box},[](void* p,int x,int y,int w,int h,int,uint32_t c,uint32_t,int){box(p,x,y,w,h,c);},
             [](void* p,const int* pts,int n,uint32_t c,uint32_t,int){for(int i=0;i<n;i++)box(p,pts[2*i],pts[2*i+1],1,1,c);},theme};
+        bounds[2]=CCWatchWidth;bounds[3]=CCWatchHeight;
+        for(int side=-1;side<2;side++) for(int winner=0;winner<=2;winner++) for(int frame=0;frame<=90;frame++) {
+            auto sample=card;
+            sample.stake=side<0?0:2;
+            sample.side=side;
+            sample.frame=frame%32;
+            sample.winner=winner;
+            sample.payout=side>=0 && winner==side+1 ? 4 : 0;
+            sample.resultFrame=frame;
+            sample.hasSupport=frame!=0;
+            sample.redFish=frame%5 ? 500 : 0;
+            sample.blueFish=frame%3 ? 1 : 0;
+            ccDrawWatch(skin,sample,-1,"red","blue",
+                        [](void* p,int x,int y,int w,int h){box(p,x,y,w,h,0);},[](void*,int,double,double,double,double,double){},
+                        bounds,[](void* p,const char*,int x,int y,int w,int h,uint32_t c){box(p,x,y-h/2,w,h,c);});
+        }
         for(int i=0;i<8;i++){
             int x=12+i%2*132,y=48+i/2*44;
             assert(ccHitTool(1,8,x+65,y+18)==i);

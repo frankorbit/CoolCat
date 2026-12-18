@@ -248,8 +248,36 @@ function battleTick(float $now): void {
     battlePublish($now);
 }
 
-function battleView(array $m,int $uid,bool $full): array {
+// Resolve both sides of all current bouts in a single lookup per poll.
+function battleAudience(int $uid,array $ids): array {
+    $ids = array_values(array_unique($ids));
+    if (!$ids) return [];
+    $marks = implode(',',array_fill(0,count($ids),'?'));
+    $access = [];
+    foreach (query("SELECT u.id,f.status,p.visibility FROM users u
+        LEFT JOIN cat_friends f ON f.low_id=LEAST(?,u.id) AND f.high_id=GREATEST(?,u.id)
+        LEFT JOIN cat_profiles p ON p.user_id=u.id WHERE u.id IN ($marks)",[$uid,$uid,...$ids]) as $r) {
+        $access[$r['id']] = $r['status']==='accepted' ? 'friend' : $r['visibility'];
+    }
+    return $access;
+}
+
+function battleView(array $m,int $uid,bool $full,?array $access=null): array {
     $v = ['id'=>$m['id'],'phase'=>$m['phase'],'deadline'=>$m['deadline']] + battleRead($m['header']);
+    // A spectator may be a stranger. Recheck privacy on every poll/read/bet,
+    // including after friendship revocation. Side indices remain stable.
+    if (!in_array($uid,array_column($v['fighters'],'uid'),true)) {
+        $access ??= battleAudience($uid,array_column($v['fighters'],'uid'));
+        foreach ($v['fighters'] as $i=>$f) {
+            $visibility = $access[$f['uid']] ?? 'private';
+            if ($visibility==='friend') continue;
+            $v['fighters'][$i]['uid'] = -1-$i;
+            if ($visibility==='public') continue;
+            $v['fighters'][$i] = ['uid'=>-1-$i,'name'=>$i===0 ? '隐身猫·红' : '隐身猫·蓝',
+                'breed'=>'','coat'=>'','eye'=>'','petID'=>'','accessory'=>''] +
+                array_intersect_key($f,array_flip(['power','style','stamina','winXP','loseXP']));
+        }
+    }
     if ($m['phase']==='done') {
         $v['playAt'] = $m['deadline']+1.5;
         if ($full) {
@@ -259,8 +287,9 @@ function battleView(array $m,int $uid,bool $full): array {
             $v['awards'] = battleRead($m['settlement']);
         }
     }
-    $seat = row('SELECT side,stake,payout FROM battle_seats WHERE bout=? AND uid=?',[$m['id'],$uid]);
-    if ($seat) $v += $seat;
+    $seat = $full ? row('SELECT side,stake,payout FROM battle_seats WHERE bout=? AND uid=?',[$m['id'],$uid])
+        : ($m['uid']===null ? null : array_intersect_key($m,array_flip(['side','stake','payout'])));
+    $v += $seat ?? ['side'=>null,'stake'=>0,'payout'=>0];
     return $v;
 }
 
@@ -324,6 +353,21 @@ function battlePetSpec(mixed $spec,string $id): ?array {
     return $out;
 }
 
+// The primary key (bout,uid) gives one stake per spectator. Never expose
+// viewers' identities. Batch the current page to avoid a query per bout.
+function battleSupport(array $ids): array {
+    if (!$ids) return [];
+    $marks = implode(',',array_fill(0,count($ids),'?'));
+    $counts = [];
+    foreach (query("SELECT bout,side,COUNT(*) AS fans,SUM(stake) AS fish
+        FROM battle_seats WHERE bout IN ($marks) AND stake>0 GROUP BY bout,side",$ids) as $r) {
+        $side = $r['side']===0 ? 'red' : 'blue';
+        $counts[$r['bout']][$side.'Fans'] = (int)$r['fans'];
+        $counts[$r['bout']][$side.'Fish'] = (int)$r['fish'];
+    }
+    return $counts;
+}
+
 function battlePoll(array $d,array $b,float $now): ?array {
     $uid = $d['id'];
     if (($b['battleVersion'] ?? 0)!==2) {
@@ -359,10 +403,32 @@ function battlePoll(array $d,array $b,float $now): ?array {
         $p = battleAccount($uid,$now);
     }
     $matches = [];
-    $rows = query("SELECT m.id,m.phase,m.header,m.deadline FROM battle_seats s JOIN battle_matches m ON m.id=s.bout
-        WHERE s.uid=? AND (m.phase IN ('invite','sealed') OR (m.phase='done' AND m.deadline>?))
-        ORDER BY m.deadline DESC LIMIT 12",[$uid,$now-30])->fetchAll();
-    foreach ($rows as $m) $matches[] = battleView($m,$uid,false);
+    // Publish active bouts without creating a permanent seat for every polling account.
+    $rows = query("SELECT m.id,m.phase,m.header,m.deadline,m.a,m.b,s.uid,s.side,s.stake,s.payout,b.reveal_at,b.winner
+        FROM battle_matches m LEFT JOIN battle_seats s ON s.bout=m.id AND s.uid=?
+        LEFT JOIN battle_bulletins b ON b.bout=m.id
+        WHERE (m.phase='invite' AND s.uid IS NOT NULL) OR m.phase='sealed'
+           OR (m.phase='done' AND m.deadline>? AND (b.reveal_at>? OR
+               (s.uid IS NOT NULL AND (m.deadline>? OR b.reveal_at>?))))
+        ORDER BY (m.a=? OR m.b=?) DESC,COALESCE(s.stake,0) DESC,m.deadline DESC LIMIT 12",
+        [$uid,$now-60,$now,$now-30,$now-12,$uid,$uid])->fetchAll();
+    $support = battleSupport(array_column($rows,'id'));
+    $access = battleAudience($uid,array_merge(array_column($rows,'a'),array_column($rows,'b')));
+    foreach ($rows as $m) {
+        if ($m['uid']===null && empty(battleRead($m['header'])['openArena'])) continue;
+        $v = battleView($m,$uid,false,$access);
+        if ($m['phase']!=='invite') {
+            $v['support'] = ($support[$m['id']] ?? []) +
+                ['redFans'=>0,'blueFans'=>0,'redFish'=>0,'blueFish'=>0];
+        }
+        if ($m['reveal_at']!==null) {
+            $v['endsAt'] = $m['reveal_at'];
+            // A done ticket exists before the opening animation. Reveal the
+            // result card only once playback has finished, never at seal time.
+            if ($now >= $m['reveal_at']) $v['winnerSide'] = $m['winner']===$m['a'] ? 0 : 1;
+        }
+        $matches[] = $v;
+    }
     $last = value("SELECT id FROM battle_matches WHERE (a=? OR b=?) AND phase='done' ORDER BY accepted DESC LIMIT 1",[$uid,$uid]);
     $fed = (int)value("SELECT COUNT(*) FROM battle_ledger WHERE uid=? AND day=? AND kind='feed'",[$uid,battleDay($now)]);
     return battleStats($p) + battleStandings($uid,$now) + ['effortAck'=>$effortAck,'fedToday'=>$fed,
@@ -404,6 +470,14 @@ function battleCommand(array $d,array $b,float $now): never {
         $id = $b['id'] ?? null;
         if (!is_string($id) || !preg_match('/^[0-9a-f]{32}$/D',$id)) fail('场次不正确');
         $m = row('SELECT m.* FROM battle_matches m JOIN battle_seats s ON s.bout=m.id WHERE m.id=? AND s.uid=? FOR UPDATE',[$id,$uid]);
+        if (!$m && in_array($op,['read','bet'],true)) {
+            // Register only on engagement. An invitation, an archived fight or a
+            // legacy private match cannot be opened just by knowing its ID.
+            $m = row("SELECT m.* FROM battle_matches m LEFT JOIN battle_bulletins b ON b.bout=m.id
+                WHERE m.id=? AND (m.phase='sealed' OR (m.phase='done' AND b.reveal_at>?)) FOR UPDATE",[$id,$now]);
+            if (!$m || empty(battleRead($m['header'])['openArena'])) fail('未找到你的比赛',404);
+            query('INSERT INTO battle_seats(bout,uid) VALUES(?,?)',[$id,$uid]);
+        }
         if (!$m) fail('未找到你的比赛',404);
         if ($op==='decline' && $m['phase']==='invite') {
             query("UPDATE battle_matches SET phase='declined' WHERE id=?",[$id]);
@@ -412,13 +486,11 @@ function battleCommand(array $d,array $b,float $now): never {
             if ($m['phase']==='invite') {
                 $a = $m['a'];
                 $header = battleHeader($a,$uid,$m['pair_key'],$now,$id);
-                // A private fight can only be watched by mutually accepted online friends.
-                $watchers = query("SELECT p.uid FROM battle_accounts p JOIN cat_devices d ON d.token=p.token
-                    JOIN cat_friends f ON f.low_id=LEAST(p.uid,?) AND f.high_id=GREATEST(p.uid,?)
-                    JOIN cat_friends g ON g.low_id=LEAST(p.uid,?) AND g.high_id=GREATEST(p.uid,?)
-                    WHERE p.ready=1 AND d.seen>? AND d.expires>? AND f.status='accepted' AND g.status='accepted'",
-                    [$a,$a,$uid,$uid,$now-35,$now])->fetchAll(PDO::FETCH_COLUMN);
-                foreach ($watchers as $watcher) query('INSERT INTO battle_seats(bout,uid) VALUES(?,?)',[$id,$watcher]);
+                $header['openArena'] = true;
+                // Watching does not require enabling visits or accepting challenges.
+                $watchers = value("SELECT 1 FROM battle_accounts p JOIN cat_devices d ON d.token=p.token
+                    WHERE p.uid NOT IN (?,?) AND d.seen>? AND d.expires>? AND d.arena=1 LIMIT 1",
+                    [$a,$uid,$now-35,$now]);
                 $report = BattleRules::fight($header['fighters']);
                 query("UPDATE battle_matches SET phase='sealed',header=?,report=?,accepted=?,day=?,deadline=? WHERE id=?",
                     [battleJson($header),battleJson($report),$now,battleDay($now),$now+($watchers ? 10 : 0),$id]);

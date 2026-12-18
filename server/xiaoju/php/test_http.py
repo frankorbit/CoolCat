@@ -303,6 +303,7 @@ class HTTPTests(unittest.TestCase):
             self.assertEqual(self.ready(i)['leaders'], [])
         key = self.command(0, 'challenge', peer=2)['id']
         self.command(1, 'accept', id=key)
+        sql("UPDATE battle_matches SET deadline=UNIX_TIMESTAMP()-1")
         result = self.command(0, 'read', id=key)
         winner = result['report']['winner']
         last = result['report']['events'][-1]['contactMs'] / 1000
@@ -354,6 +355,89 @@ class HTTPTests(unittest.TestCase):
             self.assertEqual(self.ready(0)['myRank'],2)
             self.assertEqual(self.ready(1)['myRank'],1)
             self.assertEqual(self.ready(1)['leaders'][0]['wins'],4+n)
+
+    def test_open_arena(self):
+        self.accept()
+        self.ready(0,card=dict(petID='private-cat'))
+        self.ready(1)
+        self.ready(2,enabled=False)
+        key = self.command(0,'challenge',peer=2)['id']
+        self.assertEqual(self.ready(2,enabled=False)['matches'],[])
+        self.command(2,'read',404,id=key)
+        sealed = self.command(1,'accept',id=key)
+        self.assertEqual(sealed['phase'],'sealed')
+        state = self.ready(2,enabled=False)
+        ticket = state['matches'][0]
+        self.assertEqual(ticket['id'],key)
+        self.assertTrue(0 < ticket['deadline']-state['now'] <= 10)
+        self.assertNotIn('report',ticket)
+        self.assertEqual([c['uid'] for c in ticket['fighters']],[-1,-2])
+        self.assertNotIn('private-cat',json.dumps(ticket))
+        self.command(1,'bet',403,id=key,side=1,stake=1)
+        bet = self.command(2,'bet',id=key,side=1,stake=2)
+        self.assertEqual(bet['fighters'],ticket['fighters'])
+        self.assertEqual(self.ready(2)['fish'],3)
+        sql('UPDATE battle_matches SET deadline=UNIX_TIMESTAMP()-1')
+        live = self.ready(2)['matches'][0]
+        self.assertGreater(live['endsAt'],live['playAt'])
+        self.assertIn('report',self.command(2,'read',id=key))
+        self.assertEqual(self.cat(0,'visibility',dict(visibility='public')).status_code,200)
+        self.assertEqual(self.command(2,'read',id=key)['fighters'][0]['name'],'猫0')
+
+    def test_join_live_after_accept(self):
+        self.accept()
+        self.ready(0)
+        self.ready(1)
+        key = self.command(0,'challenge',peer=2)['id']
+        self.assertEqual(self.command(1,'accept',id=key)['phase'],'done')
+        self.assertEqual(self.ready(2)['matches'][0]['id'],key)
+        self.command(2,'bet',409,id=key,side=0,stake=1)
+        self.assertIn('report',self.command(2,'read',id=key))
+        self.assertEqual(self.ready(2)['matches'][0]['stake'],0)
+
+    def test_arena_live_support_and_reveal(self):
+        self.accept()
+        for i in (3,4):
+            client = Client()
+            creds = dict(username='testuser'+str(i),password='Independent-pass123!')
+            self.assertEqual(self.post(client,'/api/register',dict(**creds,nickname='观众'+str(i),
+                invitation='temporary-test-only')).status_code,200)
+            self.clients.append(client)
+            self.tokens.append(self.post(client,'/api/cat/login',creds).json['token'])
+        for i in range(5):
+            self.ready(i)
+        key = self.command(0,'challenge',peer=2)['id']
+        self.command(1,'accept',id=key)
+        def ticket(i):
+            return next(m for m in self.ready(i)['matches'] if m['id']==key)
+        empty = dict(redFans=0,blueFans=0,redFish=0,blueFish=0)
+        self.assertEqual(ticket(2)['support'],empty)
+        for _ in range(2):
+            self.command(2,'bet',id=key,side=0,stake=2)
+        self.assertEqual(ticket(3)['support'],dict(empty,redFans=1,redFish=2))
+        self.command(3,'bet',id=key,side=1,stake=4)
+        totals = dict(redFans=1,blueFans=1,redFish=2,blueFish=4)
+        for i in range(5):
+            m=ticket(i)
+            self.assertEqual(m['support'],totals)
+            self.assertNotIn('winnerSide',m)
+            self.assertEqual(m['stake'],[0,0,2,4,0][i])
+        sql('UPDATE battle_matches SET deadline=UNIX_TIMESTAMP()-1')
+        report=self.command(4,'read',id=key)['report']
+        self.assertEqual(ticket(4)['support'],totals)
+        self.assertNotIn('winnerSide',ticket(2))
+        self.command(4,'bet',409,id=key,side=1,stake=3)
+        sql('UPDATE battle_bulletins SET reveal_at=UNIX_TIMESTAMP()-1')
+        for i in range(5):
+            m=ticket(i)
+            self.assertEqual(m['winnerSide'],report['winner'])
+            self.assertEqual(m['support'],totals)
+            self.assertEqual(m['payout'],m['stake']*2 if m['side']==report['winner'] else 0)
+            self.assertEqual(self.ready(i)['fish'],5-m['stake']+m['payout'])
+        sql('UPDATE battle_matches SET deadline=UNIX_TIMESTAMP()-40')
+        self.assertEqual(ticket(4)['winnerSide'],report['winner'])
+        sql('UPDATE battle_bulletins SET reveal_at=UNIX_TIMESTAMP()-15')
+        self.assertEqual(self.ready(4)['matches'],[])
 
     def test_battle_protected_report_and_wallet(self):
         self.accept()

@@ -56,6 +56,10 @@ struct BattleTicket: Decodable {
     let rulesVersion, odds: Int
     let deadline: Double
     let playAt: Double?
+    var endsAt: Double?
+    struct Support: Decodable { let redFans, blueFans, redFish, blueFish: Int }
+    var support: Support?
+    var winnerSide: Int?
     let fighters: [Fighter]
     let side: Int?
     let stake, payout: Int
