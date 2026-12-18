@@ -26,6 +26,7 @@ final class YarnView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let toy, let ctx = NSGraphicsContext.current?.cgContext else { return }
         ctx.clear(bounds)
+        defer { drawFurnitureDecor(ctx) }
         let highlight = hovered && !toy.ball.held
         DesktopHover.begin(ctx, active: highlight)
         defer { DesktopHover.end(ctx, active: highlight) }
@@ -35,6 +36,22 @@ final class YarnView: NSView {
         ctx.translateBy(x: bounds.midX, y: bounds.midY)
         if ball.height < 17 {
             art.ellipse(oval(0, 21 + ball.height, 21 - ball.height * 0.4, 3), 0x2c123e, 0.26 * (1 - ball.height / 17))
+        }
+        if toy.paper {
+            let colors = [0xf55076,0xffbe35,0x58cfbd,0x815bcd,0xff9054,0x58afff]
+            ctx.rotate(by:ball.center.x/21)
+            for (i,color) in colors.enumerated() {
+                let theta = CGFloat(i) * .pi/3
+                ctx.beginPath()
+                ctx.move(to:.zero)
+                for a in [theta,theta + .pi/3] { ctx.addLine(to:point(18*cos(a),18*sin(a))) }
+                ctx.closePath()
+                ctx.setFillColor(A.color(color).cgColor)
+                ctx.fillPath()
+            }
+            art.ellipse(oval(-5,-6,5,3),0xffffff,0.55)
+            ctx.restoreGState()
+            return
         }
         // The strand is also a draggable part of the ball.
         ctx.saveGState()
@@ -116,11 +133,14 @@ final class DesktopYarn {
     private(set) var requested = false
     private(set) var tailSide: CGFloat = -1
     var active: Bool { chase != nil }
-    init(_ rest: DesktopRest, frame: R) {
+    let paper: Bool
+    init(_ rest: DesktopRest, frame: R, paper: Bool = false) {
+        self.paper = paper
         self.rest = rest
         ball = YarnBall(frame: frame, x: rest.home.x + 466)
         window = DesktopItemPanel(view)
         view.toy = self
+        if paper { window.ignoresMouseEvents = true }
         render()
         window.orderFrontRegardless()
     }
@@ -186,7 +206,7 @@ final class DesktopYarn {
     func start(at p: P) {
         ball.unpark()
         requested = false
-        chase = YarnChase(from: p)
+        chase = YarnChase(from: p, hug: !paper && rest.pond.store.profile.upgraded("yarn"))
     }
     func cancel() {
         requested = false
@@ -205,7 +225,7 @@ final class DesktopYarn {
         }
         if running || ball.moving { render() }
         if chase?.phase == .swat || chase?.phase == .watching { view.needsDisplay = true }
-        capture(NSEvent.mouseLocation)
+        if !paper { capture(NSEvent.mouseLocation) }
     }
     private func render() {
         if abs(ball.velocity.x) > 8 { tailSide = ball.velocity.x > 0 ? -1 : 1 }

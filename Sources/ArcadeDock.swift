@@ -2,8 +2,8 @@ import AppKit
 import ArcadeArt
 
 enum ArcadeKey: Int, CaseIterable {
-    case mail, arena, visit, tools
-    var title: String { ["小猫信箱", "小猫擂台", "小猫串门", "常用操作"][rawValue] }
+    case mail, arena, visit, tools, nest, shop
+    var title: String { ["小猫信箱", "小猫擂台", "小猫串门", "常用操作", "小窝", "商店"][rawValue] }
     var enabled: Bool {
         let s = CatSettings.shared
         switch self {
@@ -11,6 +11,8 @@ enum ArcadeKey: Int, CaseIterable {
         case .arena: return s.showArenaShortcut
         case .visit: return s.showVisitShortcut
         case .tools: return s.showToolsShortcut
+        case .nest: return s.showNestShortcut
+        case .shop: return s.showShopShortcut
         }
     }
 }
@@ -36,8 +38,9 @@ final class ArcadeView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     var tap: ((NSPoint) -> Void)?
     var keys: [ArcadeKey] = []
-    var badges = [0,0,0,0]
+    var badges = Array(repeating:0,count:ArcadeKey.allCases.count)
     var podium = false
+    var showingBets = false
     var gloveFrame: CCGloveFrame?
     var inviteCard = false
     var watch: (id:String, red:String, blue:String, card:CCWatchCard)?
@@ -74,7 +77,12 @@ final class ArcadeView: NSView {
     var footer = ""
     var page = 0
     var pages = 1
-    var hover = -1 { didSet { if hover != oldValue { needsDisplay = true } } }
+    var hover = -1 { didSet {
+        if hover != oldValue {
+            if !keys.isEmpty { toolTip = keys.indices.contains(hover) ? keys[hover].title : nil }
+            needsDisplay = true
+        }
+    } }
 
     override func mouseDown(with event: NSEvent) {
         tap?(convert(event.locationInWindow, from: nil))
@@ -85,6 +93,10 @@ final class ArcadeView: NSView {
         if let watch { return Int(ccWatchHit(watch.card,p.x,p.y)) }
         if inviteCard { return rows.count == 2 ? Int(ccInviteHit(p.x,p.y)) : -1 }
         if !keys.isEmpty { return Int(p.y) % 44 < 40 ? Int(p.y)/44 : -1 }
+        if selection == .nest {
+            let y = Int(p.y) - 112
+            return y >= 0 && y%54 < 48 && p.x >= 12 && p.x < 272 && y/54 < rows.count ? y/54 : -1
+        }
         if selection == .tools {
             return Int(ccHitTool(grid ? 1 : 0,Int32(commands.count),Int32(p.x),Int32(p.y)))
         }
@@ -93,16 +105,16 @@ final class ArcadeView: NSView {
         return y/58
     }
 
-    private static func color(_ rgb: UInt32) -> NSColor {
+    static func color(_ rgb: UInt32) -> NSColor {
         NSColor(srgbRed: CGFloat(rgb >> 16)/255, green: CGFloat(rgb >> 8 & 255)/255,
                 blue: CGFloat(rgb & 255)/255, alpha: 1)
     }
-    override func draw(_ dirtyRect: NSRect) {
+    static func skin(_ theme: Int32) -> CCSkin {
         let ink = CCInk(context: nil, fill: { _,x,y,w,h,rgb in
             ArcadeView.color(rgb).setFill()
             NSRect(x: Int(x), y: Int(y), width: Int(w), height: Int(h)).fill()
         })
-        let skin = CCSkin(ink: ink, round: { _,x,y,w,h,r,fill,edge,n in
+        return CCSkin(ink: ink, round: { _,x,y,w,h,r,fill,edge,n in
             let rect = NSRect(x:Int(x),y:Int(y),width:Int(w),height:Int(h))
             let path = NSBezierPath(roundedRect:rect,xRadius:CGFloat(r),yRadius:CGFloat(r))
             ArcadeView.color(fill).setFill()
@@ -119,6 +131,9 @@ final class ArcadeView: NSView {
             path.fill()
             if n>0 { ArcadeView.color(edge).setStroke(); path.lineWidth = CGFloat(n); path.stroke() }
         }, theme: theme)
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        let skin = Self.skin(theme)
         if let gloveFrame {
             NSColor.clear.setFill()
             bounds.fill(using: .copy)
@@ -207,9 +222,33 @@ final class ArcadeView: NSView {
             if n > 0 { label(k == .mail ? String(n) : "!", 25, i*44+8, 17, 11, 0xffffff, center: true) }
         }
         guard keys.isEmpty, let selection else { return }
+        if selection == .nest {
+            let palette = ccMarketColors(theme)
+            let onBand = theme == 0 ? UInt32(0xffffff) : palette.ink
+            ccMarketPanel(skin,284,Int32(bounds.height),1)
+            label("小猫的小窝",113,53,157,22,onBand)
+            label(footer,114,80,155,12,onBand)
+            for (i,row) in rows.enumerated() {
+                let y = 112 + i*54
+                ccMarketTile(skin,14,Int32(y),254,45,0,hover == i ? 1 : 0,row.action == nil ? 1 : 0)
+                if i==0 { ccMarketKey(skin,23,Int32(y+6),0) }
+                else if i==1 { ccIcon(skin,23,Int32(y+6),2) }
+                else { ccIcon(skin,23,Int32(y+6),7) }
+                label(row.name,65,y+15,166,15,palette.ink)
+                label(row.detail,65,y+33,184,11,palette.soft)
+                if row.action != nil { label("›",240,y+20,20,22,palette.ink,center:true) }
+            }
+            return
+        }
         ccBackdrop(skin, Int32(bounds.height.rounded()), Int32(selection.rawValue))
         let tools = selection == .tools
-        label(tools ? heading : podium ? "正式赛榜" : selection.title,52,22,theme == 1 ? 122 : 193,tools && !grid ? 16 : 21,theme == 0 ? 0xffffff : primary)
+        if podium {
+            ccStandingTabs(skin,showingBets ? 1 : 0)
+            label("正式赛榜",47,22,67,14,primary,center:true)
+            label("赌神榜",114,22,67,14,primary,center:true)
+        } else {
+            label(tools ? heading : selection.title,52,22,theme == 1 ? 122 : 193,tools && !grid ? 16 : 21,theme == 0 ? 0xffffff : primary)
+        }
         if selection == .arena {
             ccArenaTab(skin)
             label(podium ? "‹ 返回" : "排行榜",190,22,78,14,0x4f2409,center:true)
@@ -281,6 +320,8 @@ final class ArcadeDock {
     private var nextRefresh = 0.0
     private var buttons = 0
     private var monitor: Any?
+    var nestRows: (() -> [ArcadeRow])?
+    var openShop: (() -> Void)?
     var makeMenu: (() -> NSMenu)?
     private var stack: [(title: String, items: [NSMenuItem], page: Int)] = []
     private var source: NSMenu?
@@ -362,6 +403,8 @@ final class ArcadeDock {
             if hit == CCWatchClose {
                 self.skipped.insert(w.id)
                 self.ringside.orderOut(nil)
+            } else if hit == CCWatchShop {
+                self.ranked.openFish?()
             } else if hit == CCWatchJoin {
                 self.ranked.performAction(["op":"watch","id":w.id])
             } else if hit == CCWatchNext {
@@ -377,14 +420,23 @@ final class ArcadeDock {
             let i = self.rail.hit(p)
             guard self.rail.keys.indices.contains(i) else { return }
             let key = self.rail.keys[i]
+            if key == .shop { self.dismiss(); self.openShop?(); return }
             if key == .tools && self.rail.selection != key { self.openTools() }
             else { self.select(self.rail.selection == key ? nil : key) }
         }
         menu.tap = { [weak self] p in
             guard let self else { return }
+            let tab = ccStandingHit(p.x,p.y)
+            if self.menu.podium, tab >= 0 {
+                self.menu.showingBets = tab == 1
+                self.menu.page = 0
+                self.nextRefresh = 0
+                return
+            }
             if !self.menu.inviteCard, self.menu.selection == .arena, p.x >= 186, p.x <= 272, p.y < 43 {
                 self.autoInvite = nil
                 self.menu.podium.toggle()
+                self.menu.showingBets = false
                 self.menu.page = 0
                 self.nextRefresh = 0
                 return
@@ -414,6 +466,7 @@ final class ArcadeDock {
         ranked.glove.offer = 0
         closeLetter()
         menu.podium = false
+        menu.showingBets = false
         menu.inviteCard = false
         autoInvite = nil
         arenaFromMenu = false
@@ -452,7 +505,7 @@ final class ArcadeDock {
     }
 
     private func updateBroadcast(home: NSWindow, area: NSRect, now: Double) {
-        let cloud = CloudVisitClient.shared
+        let cloud = visits.network.cloud
         if viewer != cloud.user?.id || !cloud.loggedIn {
             skipped.removeAll()
             preferred = nil
@@ -497,7 +550,7 @@ final class ArcadeDock {
 
     // A separate non-activating surface keeps the fight accessible even with the rail hidden.
     private func updateWatch(home: NSWindow, area: NSRect, pass: Bool, now: Double) {
-        let cloud = CloudVisitClient.shared
+        let cloud = visits.network.cloud
         guard cloud.rankedUnavailableReason == nil, let state = cloud.battle, let me = cloud.user?.id,
               visits.busyReason?() != .meeting else { ringside.orderOut(nil); return }
         let tickets = state.matches.filter { $0.supported && ranked.showsCard($0) }
@@ -535,7 +588,8 @@ final class ArcadeDock {
             redFish:Int32(clamping:m.support?.redFish ?? 0), blueFish:Int32(clamping:m.support?.blueFish ?? 0),
             participant:m.fighters.contains(where: { $0.uid == me }) ? 1 : 0,
             winner:winner, payout:winner == 0 ? 0 : Int32(clamping:m.payout),
-            resultFrame:winner == 0 ? 0 : ccWatchResultFrame(now-resultStart,animate))
+            resultFrame:winner == 0 ? 0 : ccWatchResultFrame(now-resultStart,animate),
+            paw:m.pawEligible.map { $0 ? 2 : 1 } ?? 0, reward:Int32(m.pawReward ?? 0))
         spectator.watch = (m.id,m.fighters[0].card.displayName,m.fighters[1].card.displayName,card)
         let theme = Int32(CatSettings.shared.shortcutTheme)
         let size = NSSize(width:Int(CCWatchWidth),height:Int(CCWatchHeight))
@@ -564,7 +618,7 @@ final class ArcadeDock {
         let enabled = CatSettings.shared.arenaGloveEffects && visits.busyReason?() == nil
         if let autoInvite, !enabled || autoInvite != invite || ranked.glove.kind == CCGloveBump { select(nil) }
         guard ranked.glove.active != 0 else { return }
-        let owner = Int64(CloudVisitClient.shared.user?.id ?? 0)
+        let owner = Int64(visits.network.cloud.user?.id ?? 0)
         var open: Int32 = 0
         let t = ccGloveStep(&ranked.glove, now, owner, invite ?? "", enabled ? 1 : 0, &open)
         guard t >= 0 else {
@@ -609,7 +663,7 @@ final class ArcadeDock {
     }
 
     func update(home: NSWindow, now: Double) {
-        let keys = ArcadeKey.allCases.filter(\.enabled)
+        let keys = [ArcadeKey.mail,.arena,.visit,.nest,.shop,.tools].filter(\.enabled)
         guard home.isVisible, let area = home.screen?.visibleFrame else { hide(); return }
         if let reader {
             reader.setOpenProgress(min(1,max(0,(now-openedAt-VisitCompanion.bubbleClosedHold)/VisitCompanion.bubbleOpenDuration)))
@@ -617,7 +671,7 @@ final class ArcadeDock {
         }
         updateBroadcast(home:home,area:area,now:now)
         let pass = CatSettings.shared.fullClickThrough && !NSEvent.modifierFlags.contains(.option)
-        let cloud = CloudVisitClient.shared
+        let cloud = visits.network.cloud
         let invite = cloud.rankedUnavailableReason == nil ? cloud.battle?.matches.first {
             $0.supported && $0.phase == "invite" && $0.fighters[1].uid == cloud.user?.id
         }?.id : nil
@@ -633,7 +687,7 @@ final class ArcadeDock {
         if let active = rail.selection, pass || (active != .tools && !arenaFromMenu && !keys.contains(active)) ||
             (down & ~buttons != 0 && !strip.frame.contains(mouse) && !popup.frame.contains(mouse)) { dismiss() }
         buttons = down
-        let badges = [visits.mailbox.unread, invite != nil ? 1 : 0, visits.knockRequest == nil ? 0 : 1,0]
+        let badges = [visits.mailbox.unread, invite != nil ? 1 : 0, visits.knockRequest == nil ? 0 : 1,0,0,0]
         if rail.keys != keys || rail.badges != badges {
             rail.keys = keys
             rail.badges = badges
@@ -666,6 +720,17 @@ final class ArcadeDock {
         if keys.isEmpty { if strip.isVisible { strip.orderOut(nil) } }
         else { show(strip,rail,pos.rail,42,CGFloat(keys.count*44-4)) }
         guard let key = rail.selection else { return }
+        if key == .nest {
+            if now >= nextRefresh {
+                nextRefresh = now + 0.25
+                menu.rows = nestRows?() ?? []
+                menu.footer = "选择小猫的活动空间"
+                menu.pages = 1
+                menu.needsDisplay = true
+            }
+            show(popup,menu,pos.panel,284,CGFloat(124+54*menu.rows.count))
+            return
+        }
         if key == .tools {
             show(popup,menu,pos.panel,284,CGFloat(ccToolsHeight(menu.grid ? 1 : 0,Int32(menu.commands.count))))
             return
@@ -691,13 +756,31 @@ final class ArcadeDock {
         3 + identity.utf8.reduce(Int32(0)) { ($0 + Int32($1)) % 3 }
     }
 
+    func betRows(_ board: BattleState.BetBoard?) -> [ArcadeRow] {
+        func signed(_ n: Int) -> String { n > 0 ? "+\(n)" : String(n) }
+        menu.footer = "小鱼干净收益 · 返奖减本金"
+        guard let board else { return [ArcadeRow("赌神榜暂不可用","等待小聚服务更新",1)] }
+        if board.myRank > 0 {
+            menu.footer = "我 · 第 \(board.myRank) 名   \(signed(board.myProfit)) 条小鱼干"
+        }
+        if board.rows.isEmpty { return [ArcadeRow("赌神虚位以待","押注后，赛果揭晓即可上榜",1)] }
+        return board.rows.map { player in
+            let first = player.rank == 1
+            let last = !first && player.rank == board.total
+            let title = first ? "赌神附体" : last ? "慈善赌怪" : "第 \(player.rank) 名"
+            let name = (player.mine ? "我 · " : "") + player.name
+            let score = (last ? "#\(player.rank)  " : "") + "净收益 \(signed(player.profit)) 条"
+            return ArcadeRow(name,score,first ? 8 : avatar(player.name),title,first ? 1 : 2)
+        }
+    }
+
     private func items(for key: ArcadeKey) -> [ArcadeRow] {
         let s = CatSettings.shared
-        let cloud = CloudVisitClient.shared
+        let cloud = visits.network.cloud
         var rows = [ArcadeRow]()
         let social = { [settings] in settings(.social) }
         switch key {
-        case .tools: return []
+        case .tools, .nest, .shop: return []
         case .mail:
             visits.mailbox.markRead()
             menu.footer = "最近的带话与回信"
@@ -747,6 +830,7 @@ final class ArcadeDock {
             }
             menu.footer = "战力 \(state.power)   体力 \(state.stamina)"
             if menu.podium {
+                if menu.showingBets { return betRows(state.betBoard) }
                 guard let board = state.leaders else { return [ArcadeRow("排行榜暂不可用","等待小聚服务更新",1)] }
                 let mine = state.myRank ?? 0
                 menu.footer = mine > 0 ? "我的排名  第 \(mine) 名" : "我还未上榜"
@@ -764,6 +848,9 @@ final class ArcadeDock {
                 { [ranked] in ranked.performAction(["op":op,"id":id]) }
             }
             var busy = false
+            if let wallet = state.wallet, autoInvite == nil {
+                rows.append(ArcadeRow("正式鱼干罐 · \(state.fish) 条","爪币 \(wallet.balance) · 今日奖励 \(wallet.bets)/2 场",5,"买鱼干",1,action:ranked.openFish))
+            }
             var occupied = Set<Int>()
             for m in state.matches where m.supported && (m.phase != "done" || ranked.showsCard(m)) {
                 if let autoInvite, m.id != autoInvite { continue }

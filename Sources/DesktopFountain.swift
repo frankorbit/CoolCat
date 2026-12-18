@@ -154,6 +154,7 @@ final class FountainView: NSView {
     override func draw(_ dirtyRect: R) {
         guard let fountain, let ctx = NSGraphicsContext.current?.cgContext else { return }
         ctx.clear(bounds)
+        defer { drawFurnitureDecor(ctx) }
         let highlight = over && !dragging
         DesktopHover.begin(ctx, active: highlight)
         defer { DesktopHover.end(ctx, active: highlight) }

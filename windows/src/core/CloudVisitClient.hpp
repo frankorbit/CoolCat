@@ -87,10 +87,12 @@ class CloudVisitClient {
     std::function<void(const Json&)> onBattle;
     void battleCommand(const Json& body, std::function<void(const Json&)> completion = {}) {
         if (!connected || !battle.isObject()) return;
-        submit("battle",body,token_,[this,completion](const Response& response) {
+        submit("battle",body,token_,[this,completion,paw=cloudjson::text(body,"op")=="paw"](const Response& response) {
             auto data = decode(response);
             nextPoll_ = 0;
-            if (completion) completion(data.value_or(Json{}));
+            if (paw && (response.code==400 || response.code==409) && completion) {
+                completion(Json::object().set("declined",true));
+            } else if (completion) completion(data.value_or(Json{}));
         });
     }
     /// 认得机械飞爪：每次同步报上 claw（服务器才放行 grab 开头的新连接）

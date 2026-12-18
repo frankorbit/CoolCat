@@ -63,6 +63,8 @@ static void gloveTests() {
 
 int main(int argc,char**) {
     gloveTests();
+    assert(ccStandingHit(47,22)==0 && ccStandingHit(113,22)==0 && ccStandingHit(114,22)==1);
+    assert(ccStandingHit(180,38)==1 && ccStandingHit(190,22)==-1 && ccStandingHit(150,48)==-1);
     CCWatchCard card{8,4673,3,2,0,0,0,0,0,0};
     assert(ccWatchPercent(0,0)==0 && ccWatchPercent(0,7)==0 && ccWatchPercent(4,0)==100);
     assert(ccWatchPercent(12,8)==60 && ccWatchPercent(2,4)==33);
@@ -79,6 +81,10 @@ int main(int argc,char**) {
     assert(ccWatchHit(card,257,341)==CCWatchAmount+2 && ccWatchHit(card,302,341)==-1);
     assert(ccWatchHit(card,192,388)==CCWatchJoin && ccWatchHit(card,354,20)==CCWatchClose);
     assert(ccWatchHit(card,154,20)==-1);
+    assert(ccPawWin(1000)==9 && ccPawWin(2500)==8 && ccPawWin(5000)==6 && ccPawWin(9900)==3);
+    card.paw=2;
+    assert(ccWatchHit(card,344,151)==CCWatchShop);
+    card.paw=0;
     card.multiple=1;
     assert(ccWatchHit(card,154,20)==CCWatchNext);
     card.watching=1;
@@ -101,6 +107,11 @@ int main(int argc,char**) {
     if(argc>1) prefs.setBool("CoolCat.ArenaGloveEffects",false);
     auto& s=CatSettings::shared();
     assert(s.arenaGloveEffects==(argc==1));
+    assert(s.showNestShortcut && s.showShopShortcut);
+    s.setShowNestShortcut(false);
+    assert(!s.showNestShortcut && s.showShopShortcut && prefs.boolean("CoolCat.ShowNestShortcut")==false);
+    s.setShowShopShortcut(false);
+    assert(prefs.boolean("CoolCat.ShowShopShortcut")==false);
     s.setArenaGloveEffects(false);
     assert(prefs.boolean("CoolCat.ArenaGloveEffects")==false);
     assert(s.showToolsShortcut==(argc==1) && s.shortcutTheme==0 && s.shortcutSize==(argc>1?150:100) && s.shortcutLift==(argc>1?-50:0));
@@ -110,6 +121,9 @@ int main(int argc,char**) {
     for(int theme=0;theme<3;theme++){
         CCSkin skin{{bounds,box},[](void* p,int x,int y,int w,int h,int,uint32_t c,uint32_t,int){box(p,x,y,w,h,c);},
             [](void* p,const int* pts,int n,uint32_t c,uint32_t,int){for(int i=0;i<n;i++)box(p,pts[2*i],pts[2*i+1],1,1,c);},theme};
+        bounds[2]=CCWidth;bounds[3]=CCHead;
+        ccStandingTabs(skin,0);
+        ccStandingTabs(skin,1);
         bounds[2]=CCWatchWidth;bounds[3]=CCWatchHeight;
         for(int side=-1;side<2;side++) for(int winner=0;winner<=2;winner++) for(int frame=0;frame<=90;frame++) {
             auto sample=card;
@@ -133,8 +147,15 @@ int main(int argc,char**) {
             bounds[0]=x;bounds[1]=y;bounds[2]=x+126;bounds[3]=y+39;
             ccToolIcon(skin,x+8,y+6,i);
         }
-        bounds[0]=0;bounds[1]=0;bounds[2]=42;bounds[3]=172;
-        for(int i=0;i<4;i++) ccDrawKey(skin,i*44,i,i%2,1,1);
+        bounds[0]=0;bounds[1]=0;bounds[2]=42;bounds[3]=260;
+        for(int i=0;i<6;i++) ccDrawKey(skin,i*44,i,i%2,1,1);
+        bounds[2]=764;bounds[3]=562;
+        ccMarketPanel(skin,764,562,0);
+        ccMarketHeader(skin,24,4);
+        bounds[2]=284;bounds[3]=286;
+        ccMarketPanel(skin,284,286,1);
+        bounds[2]=72;bounds[3]=62;
+        for(int i=0;i<=14;i++) ccMarketProduct(skin,0,0,i);
     }
     int scenarios=0;
     for(int width:{640,1024,1440,1920})for(int x=-80;x<width-200;x+=30)

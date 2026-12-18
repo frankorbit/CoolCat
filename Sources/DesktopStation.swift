@@ -64,12 +64,17 @@ final class StationView: DesktopDragView {
   override func hit(_ p: P) -> Bool {
     guard let station else { return false }
     let pond = station.rest.pond
+    if pond.store.profile.upgraded(station.kind.rawValue) {
+      if station.kind == .tank && NSBezierPath(ovalIn:oval(64,93,51,43)).contains(p) { return true }
+      if station.kind == .box && R(x:32,y:31,width:64,height:40).contains(p) { return true }
+    }
     let local = point(p.x + station.offset - 64, p.y + 56)
     return pond.propTarget(local) == (station.kind == .tank ? .bowl : .box)
   }
   override func draw(_ rect: NSRect) {
     guard let station, let ctx = NSGraphicsContext.current?.cgContext else { return }
     ctx.clear(bounds)
+    defer { drawFurnitureDecor(ctx) }
     let highlight = over && !dragging
     DesktopHover.begin(ctx, active: highlight)
     defer { DesktopHover.end(ctx, active: highlight) }

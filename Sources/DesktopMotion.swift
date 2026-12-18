@@ -27,13 +27,19 @@ extension DesktopRest {
         switch phase {
         case .home: return pond.stationPose(t)
         case .inBed:
-            return CatRenderer.WalkerPose(pose: .curl, phase: 0, facing: -1, air: 0,
+            var pose = CatRenderer.WalkerPose(pose: .curl, phase: 0, facing: -1, air: 0,
                 time: t, blink: nap.asleep, curl: nap.curl, asleep: nap.asleep)
-        case .playing: action = yarn?.chase?.pose(at: t, reduced: reduced)
+            if !reduced && nap.asleep && pond.store.profile.upgraded("bed") {
+                let roll = max(-1, min(1, -4 * cos(nap.t * .pi / 6)))
+                pose.turnScale = roll
+                pose.facing = roll < 0 ? -1 : 1
+            }
+            return pose
+        case .playing: action = activeToy?.chase?.pose(at: t, reduced: reduced)
         case .butterfly: action = garden?.visit?.pose(time: t, reduced: reduced)
         case .eating:
             action = dish?.pose
-            if let dish {
+            if let dish, action?.pose != .pawShake {
                 action?.muzzleTarget = target(dish.view, point(132 - 8*dish.facing, 203), dish.facing)
             }
         case .onTree: action = tree?.trip?.pose(t, reduced: tree?.reduced ?? reduced)
@@ -238,6 +244,10 @@ enum SiameseFurniture {
             if water { f.head.y -= lower * 4 * (1-p.lap) }
             f.pitch += (angle-f.pitch)*lower + 0.065*b.chew + 0.15*b.swallow
             f.front.toward(.init(-64,384,-99,433,-113,455),b.lean)
+            if p.pose == .pawShake {
+                let pad = point(f.head.x + lip.x - 4, f.head.y + lip.y + 30)
+                f.front.toward(.init(-68,392,pad.x+60,pad.y+48,pad.x,pad.y),lower)
+            }
             f.farFront.toward(.init(-118,377,-132,435,-142,448),b.lean)
             f.tail(b.lean, point(192,251), point(279,211+16*sway), point(315,289+24*sway))
         case .scratching, .burying:

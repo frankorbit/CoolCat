@@ -2,6 +2,7 @@
 // curl replaces only WinHTTP for macOS-hosted integration tests. No production credentials.
 #include "CloudVisitClient.hpp"
 #include "RankedArena.hpp"
+#include "Home.hpp"
 #include "VisitProtocol.hpp"
 #include <curl/curl.h>
 #include <atomic>
@@ -96,7 +97,7 @@ static void accountTests(const std::string& base) {
     };
     CloudVisitClient a(flaky), b(transport(base));
     a.combat = &stats;
-    a.battleCard = [](Json& body) { body.set("battleVersion", 2); };
+    a.battleCard = [](Json& body) { body.set("battleVersion", 2).set("pawVersion",1); };
     a.arenaPower = [] { return 79; };
     std::string saved;
     int saves = 0;
@@ -116,6 +117,40 @@ static void accountTests(const std::string& base) {
     stats.spend(CombatPower::Bout::casual, true);
     waitFor("lost poll response retried", {&a, &b}, [&] { return stats.pending().empty(); });
     check(attempts >= 2 && stats.power() == 10 && stats.stamina() == 90, "lost ack charged exactly once");
+    home::State house(a.user.id);
+    auto now=std::time(nullptr);
+    auto submit=[&](const Json& command){
+        Json response;
+        bool done=false;
+        a.battleCommand(command,[&](const Json& j){ response=j; done=true; });
+        waitFor("Windows home command",{&a,&b},[&]{ return done; });
+        return response;
+    };
+    auto flush=[&] {
+        auto command=house.queue().front();
+        auto result=submit(command);
+        check(house.settle(cloudjson::text(command,"event"),result,now),"wallet ack");
+        return command;
+    };
+    house.activity("open",now);
+    flush();
+    check(house.n("balance")>=12,"home open");
+    house.stock("board");
+    auto before=house.n("balance");
+    check(house.order("use","paper",now),"paper recipe");
+    auto paper=flush();
+    auto retry=submit(paper);
+    check(retry.find("wallet") && cloudjson::integer(*retry.find("wallet"),"balance")==before-3 &&
+          house.n("balance")==before-3 && house.n("paper")==1,"paper charged once");
+    paper.set("item","bubbles");
+    check(cloudjson::boolean(submit(paper),"declined"),"decline vs network error");
+    auto coins=house.n("balance");
+    check(house.order("fish","1",now),"order from standalone shop");
+    auto fishCommand=flush();
+    auto replay=submit(fishCommand);
+    check(house.n("balance")==coins-8 && house.n("bought")==1 && replay.find("wallet") &&
+          cloudjson::integer(*replay.find("wallet"),"bought")==1,"purchase charged once at 8:1");
+    std::cout<<"PASS: C++ home wallet, recipe and HTTP replay"<<std::endl;
     check(!saved.empty() && saves == 1, "only token passed to credential storage");
     check(a.visibility == "private" && a.directory.empty(), "private by default");
     a.setVisibility("public");

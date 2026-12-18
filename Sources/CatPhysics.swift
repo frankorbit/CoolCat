@@ -77,6 +77,12 @@ final class CatSettings {
     var shortcutLift: Int {
         didSet { UserDefaults.standard.set(shortcutLift, forKey: "CoolCat.ShortcutLift") }
     }
+    var showNestShortcut: Bool {
+        didSet { UserDefaults.standard.set(showNestShortcut, forKey: "CoolCat.ShowNestShortcut") }
+    }
+    var showShopShortcut: Bool {
+        didSet { UserDefaults.standard.set(showShopShortcut, forKey: "CoolCat.ShowShopShortcut") }
+    }
     var showToolsShortcut: Bool {
         didSet { UserDefaults.standard.set(showToolsShortcut, forKey: "CoolCat.ShowToolsShortcut") }
     }
@@ -287,6 +293,8 @@ final class CatSettings {
         shortcutSize = min(150,max(75,d.object(forKey: "CoolCat.ShortcutSize") as? Int ?? 100))
         shortcutGap = min(180,max(-24,d.object(forKey: "CoolCat.ShortcutGap") as? Int ?? 0))
         shortcutLift = min(240,max(-160,d.object(forKey: "CoolCat.ShortcutLift") as? Int ?? 0))
+        showNestShortcut = d.object(forKey:"CoolCat.ShowNestShortcut") as? Bool ?? true
+        showShopShortcut = d.object(forKey:"CoolCat.ShowShopShortcut") as? Bool ?? true
         showToolsShortcut = d.object(forKey: "CoolCat.ShowToolsShortcut") as? Bool ?? true
         showMailShortcut = d.object(forKey: "CoolCat.ShowMailShortcut") as? Bool ?? true
         arenaGloveEffects = d.object(forKey: "CoolCat.ArenaGloveEffects") as? Bool ?? true

@@ -253,6 +253,8 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/HomeSky.swift"
     "$ROOT/Sources/HomeScene.swift"
     "$ROOT/Sources/HomeWindow.swift"
+    "$ROOT/Sources/PawShop.swift"
+    "$ROOT/Sources/DesktopDecor.swift"
     "$ROOT/Sources/DesktopMotion.swift"
     "$ROOT/Sources/DesktopHome.swift"
     "$ROOT/Sources/CatRoutine.swift"

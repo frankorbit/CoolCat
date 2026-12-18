@@ -57,6 +57,10 @@ extension WaterArt {
         c.translateBy(x: bell.x, y: bell.y)
         c.rotate(by: -model.angle)
         let fluff = toy.rest.pond.reduced ? 0 : 0.07 * sin(t * 8)
+        if toy.rest.pond.store.profile.upgraded("wand") {
+            plume(0.91 - fluff, 42, 7, 0xffdc57, 0xbb5b1c)
+            plume(-0.92 + fluff, 42, 7, 0x9dffac, 0x2b8b68)
+        }
         plume(0.59 + fluff, 32, 8, 0x4fcfc7, 0x1f617f)
         plume(-0.53 + fluff, 32, 8, 0xb58af5, 0x683585)
         plume(0.05 - fluff, 39, 8.2, 0xff7391, 0xa63462)

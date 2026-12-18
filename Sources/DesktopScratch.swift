@@ -63,6 +63,7 @@ final class DesktopScratch: MovableDesktopItem {
     }
     func start() {
         visit = ScratchVisit(facing: facing, reduced: rest.pond.reduced)
+        visit?.upgraded = rest.pond.store.profile.upgraded("scratch")
         view.needsDisplay = true
     }
     func leave() { visit?.leave() }
@@ -82,6 +83,7 @@ final class DesktopScratch: MovableDesktopItem {
 final class ScratchView: DesktopDragView {
     private var board: DesktopScratch? { item as? DesktopScratch }
     override func hit(_ p: P) -> Bool {
+        if board?.rest.pond.store.profile.upgraded("scratch") == true && R(x:49,y:46,width:26,height:62).contains(p) { return true }
         if R(x: 48, y: 90, width: 110, height: 48).contains(p) { return true }
         guard board?.rest.keyboard == nil, let pos = board?.visit?.feet else { return false }
         return NSBezierPath(ovalIn: oval(pos.x, pos.y - 27, 35, 28)).contains(p)
@@ -89,6 +91,7 @@ final class ScratchView: DesktopDragView {
     override func draw(_ dirtyRect: R) {
         guard let board, let ctx = NSGraphicsContext.current?.cgContext else { return }
         ctx.clear(bounds)
+        defer { drawFurnitureDecor(ctx) }
         let highlight = over && !dragging
         DesktopHover.begin(ctx, active: highlight)
         defer { DesktopHover.end(ctx, active: highlight) }

@@ -2,6 +2,7 @@ import AppKit
 
 /// Positions are local to the fabric, so both portals and the cat move together.
 struct TunnelTrip {
+    var upgraded = false
     enum Stage { case sniff, enter, peek, exit, lookBack, done }
     static let center: CGFloat = 200
     static let approach: CGFloat = 150
@@ -14,7 +15,7 @@ struct TunnelTrip {
     private(set) var age = 0.0
     private(set) var hurrying = false
     private var peekStart: Double { 1.84 }
-    private var exitStart: Double { peekStart + linger }
+    private var exitStart: Double { peekStart + linger + (upgraded && !reduced ? 1.1 : 0) }
     private var clear: Double { exitStart + dash }
     var stage: Stage {
         if age < 0.52 { return .sniff }
@@ -28,7 +29,8 @@ struct TunnelTrip {
     mutating func step(_ dt: Double) { age += dt * (hurrying ? 5 : 1) }
     private var rise: CGFloat {
         if reduced { return 1 }
-        return min(ease((age - peekStart - 0.08) / 0.37), ease((exitStart - age - 0.08) / 0.35))
+        let hide = upgraded ? ease((abs(age - (peekStart + exitStart) / 2) - 0.14) / 0.36) : 1
+        return hide * min(ease((age - peekStart - 0.08) / 0.37), ease((exitStart - age - 0.08) / 0.35))
     }
     private var offset: CGFloat {
         switch stage {
@@ -62,6 +64,7 @@ struct TunnelTrip {
                 pose.phase = (offset + Self.approach) * 2 * .pi / (stage == .enter ? 54 : 91)
             }
         case .peek:
+            if upgraded && !reduced && age > (peekStart + exitStart) / 2 { pose.facing = -direction }
             pose.blink = !reduced && (0.86...1.02).contains(age - peekStart)
         case .lookBack, .done:
             pose.facing = -direction

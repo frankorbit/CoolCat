@@ -1,4 +1,5 @@
 import AppKit
+import ArcadeArt
 
 /// Source coordinates are those of the 3:2 artwork, expressed in logical points.
 enum HomeArt {
@@ -168,7 +169,12 @@ final class HomeScene: NSView {
                 HomeArt.color(0x352011, 0.23).setFill()
                 bounds.fill()
             }
-            HomeArt.round(card, 24, HomeArt.cream, true, HomeArt.color(0xd39753))
+            let skin = ArcadeView.skin(Int32(CatSettings.shared.shortcutTheme))
+            ccMarketTile(skin,Int32(card.minX),Int32(card.minY),Int32(card.width),Int32(card.height),0,0,0)
+            let c = ccMarketColors(skin.theme)
+            for x in [card.minX+23,card.maxX-23] {
+                ccMarketStar(skin,Int32(x),Int32(card.minY+24),7,c.awning)
+            }
         }
         paint()
     }
@@ -269,9 +275,10 @@ final class HomeScene: NSView {
         }
         for (i, item) in residents.enumerated() {
             let u = t * 1.06 + CGFloat(i) * 2.1
-            let w: CGFloat = residents.count == 1 ? 31 : 22
-            let y: CGFloat = residents.count == 1 ? 191 : 178 + CGFloat(i) * 13
-            let x = 591 + sin(u) * 24
+            let wide = residents.count > 3
+            let w: CGFloat = wide ? 17 : residents.count == 1 ? 31 : 22
+            let y: CGFloat = wide ? 177 + CGFloat(i % 3) * 14 : residents.count == 1 ? 191 : 178 + CGFloat(i) * 13
+            let x: CGFloat = wide ? (i < 3 ? 575 : 608) + sin(u)*7 : 591 + sin(u) * 24
             HomeArt.sprite(
                 item.species, NSRect(x: x - w / 2, y: y + cos(2 * u) * 3 - w / 2, width: w, height: w),
                 flip: cos(u) < 0, special: item.special)

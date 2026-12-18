@@ -723,6 +723,10 @@ private struct AppearancePane: View {
                 ToggleRow(title: "擂台", isOn: store.binding(\.showArenaShortcut))
                 RowDivider()
                 ToggleRow(title: "串门", isOn: store.binding(\.showVisitShortcut))
+                RowDivider()
+                ToggleRow(title: "小窝", isOn: store.binding(\.showNestShortcut))
+                RowDivider()
+                ToggleRow(title: "商店", isOn: store.binding(\.showShopShortcut))
             }
         }
     }

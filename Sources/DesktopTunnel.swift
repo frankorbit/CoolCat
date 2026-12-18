@@ -69,6 +69,7 @@ final class DesktopTunnel {
     }
     func enter() {
         trip = TunnelTrip(direction: direction, reduced: rest.pond.reduced)
+        trip?.upgraded = rest.pond.store.profile.upgraded("tunnel")
         view.needsDisplay = true
     }
     func hurry() { trip?.hurry() }
@@ -146,6 +147,7 @@ final class TunnelView: NSView {
     override func draw(_ dirtyRect: R) {
         guard let tunnel, let ctx = NSGraphicsContext.current?.cgContext else { return }
         ctx.clear(bounds)
+        defer { drawFurnitureDecor(ctx) }
         let highlight = hover != nil && !dragging
         DesktopHover.begin(ctx, active: highlight)
         defer { DesktopHover.end(ctx, active: highlight) }

@@ -61,7 +61,7 @@ final class DesktopTree {
         }
     }
     func start(sleep: Bool) {
-        trip = TreeTrip(sleep: sleep, reduced: reduced)
+        trip = TreeTrip(sleep: sleep, reduced: reduced, raised:rest.pond.store.profile.upgraded("tree"))
         view.needsDisplay = true
     }
     func leave() { trip?.leave() }
@@ -88,6 +88,7 @@ final class TreeView: NSView {
     var held: Bool { grab != nil }
     private func hit(_ p: P) -> Bool {
         guard let tree else { return false }
+        if tree.rest.pond.store.profile.upgraded("tree") && R(x:151,y:52,width:76,height:21).contains(p) { return true }
         if R(x: 105, y: 76, width: 130, height: 38).contains(p)
             || R(x: 170, y: 109, width: 28, height: 122).contains(p)
             || R(x: 54, y: 193, width: 120, height: 20).contains(p)
@@ -148,6 +149,7 @@ final class TreeView: NSView {
     override func draw(_ dirtyRect: R) {
         guard let tree, let ctx = NSGraphicsContext.current?.cgContext else { return }
         ctx.clear(bounds)
+        defer { drawFurnitureDecor(ctx) }
         let highlight = over && !dragging
         DesktopHover.begin(ctx, active: highlight)
         defer { DesktopHover.end(ctx, active: highlight) }

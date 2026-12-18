@@ -54,6 +54,7 @@
 #include "win/SettingsWindow.hpp"
 #include "core/RankedArena.hpp"
 #include "win/ArcadeDock.hpp"
+#include "win/DesktopHome.hpp"
 #ifdef COOLCAT_WEBP
 #include "win/AnimationStore.hpp"
 #endif
@@ -154,6 +155,7 @@ struct AppState {
     /// （客人带来的图是 GDI+ 位图，气泡、客人猫都是分层窗口）
     std::unique_ptr<VisitCompanion> visits;
     std::unique_ptr<RankedArena> rankedArena;
+    std::unique_ptr<DesktopHome> desktopHome;
     std::unique_ptr<ArcadeDock> arcadeDock;
     /// 写带话 / 给客人回话的输入框、小猫的小本本（用到时才建）
     std::unique_ptr<VisitComposeController> visitCompose;
@@ -1249,9 +1251,10 @@ void setupVisits(AppState& app) {
             auto spec=p.petSpec->encode();
             if (auto json=spec.dump(); json && json->size()<=4096) card.set("petSpec",spec);
         }
-        body.set("battleVersion",2).set("roaming",!app.roamShell.roam.isHome).set("card",card);
+        body.set("battleVersion",2).set("pawVersion",1).set("roaming",!app.roamShell.roam.isHome).set("card",card);
     };
-    app.physics->onBondEvent = [](BondSource source) {
+    app.physics->onBondEvent = [&app](BondSource source) {
+        if (source!=BondSource::visit && app.desktopHome) app.desktopHome->care();
         if (source != BondSource::visit) cloudVisitClient().battleCommand(Json::object().set("op","grow")
             .set("source",rawValue(source)).set("event",cloudjson::uuid()));
     };
@@ -1264,6 +1267,10 @@ void setupVisits(AppState& app) {
             if (live && !v.isOut() && !v.fight && !v.clawGrab) v.arenaBout = std::move(bout);
             else v.rankedReplay = std::move(bout);
         });
+    app.desktopHome=std::make_unique<DesktopHome>(client);
+    app.rankedArena->openFish = [&app] {
+        if(app.desktopHome) app.desktopHome->showShop(4);
+    };
     visits.onTripNote = [&app](const std::string& text) {
         logVisitLine(app, "trip-note", text);
         app.physics->clearVisitNotice();
@@ -1904,6 +1911,7 @@ void feedCat(AppState& app) {
 /// 藏起来 / 显示小猫（macOS 的 toggleVisibility）：藏起来后每帧的循环停了，串门的猫叫回来，客人送走
 void setPetVisible(AppState& app, bool visible) {
     app.isVisible = visible;
+    if (!visible && app.desktopHome) app.desktopHome->hide();
     ShowWindow(app.hwnd, visible ? SW_SHOWNOACTIVATE : SW_HIDE);
     if (!visible) {
         if (app.arcadeDock) app.arcadeDock->hide();
@@ -2201,11 +2209,13 @@ void showContextMenu(AppState& app, POINT screenPt,bool themed=false) {
     AppendMenuW(menu, MF_STRING | (CatSettings::shared().focusMode ? MF_CHECKED : 0), CMD_FOCUS_MODE, L"🎯 专注模式");
     AppendMenuW(menu, MF_STRING | (app.meetingOn ? MF_CHECKED : 0), CMD_MEETING_MODE, L"🎧 会议模式");
     appendFocusMenu(app, menu, workMenu);
+    workMenu.add(menu,"桌面小家…",app.isVisible && app.desktopHome!=nullptr,[&app]{app.desktopHome->show();});
+    workMenu.add(menu,"小窝商店…",app.desktopHome!=nullptr,[&app]{app.desktopHome->showShop();});
     // macOS 的「小猫踢飞文件（移到废纸篓）…」；「发送到」里的快捷方式在「设置 → 通用 → Windows」
     workMenu.add(menu, "👟 小猫踢飞选中的文件（移到回收站）", !app.fileKick->isBusy(),
                  [&app] { kickExplorerSelectionFromMenu(app); });
     appendVisitMenu(app, menu, visitMenu);
-    workMenu.add(menu, "正式赛排行榜", app.isVisible && app.arcadeDock != nullptr, [&app] {
+    workMenu.add(menu, "八角笼排行榜", app.isVisible && app.arcadeDock != nullptr, [&app] {
         if (app.arcadeDock) app.arcadeDock->openStandings();
     });
     {
@@ -2367,12 +2377,15 @@ void tickAndRender(AppState& app) {
     app.physics->step(dt, toMacScreen(wr));
     // 公共层里按「点」算大小的地方（踢文件图标、举牌边距）跟着小猫所在屏幕的 DPI
     screenPixelsPerPoint() = dpiScale(app.hwnd);
+    if (app.desktopHome) app.desktopHome->update(now);
     app.roamShell.update(dt, now, *app.physics, toMacScreen(wr), pixelsPerPoint(app), app.isVisible, *app.visits);
     if (app.rankedArena) {
         if (!app.arcadeDock) {
             app.arcadeDock = std::make_unique<ArcadeDock>(*app.visits,*app.rankedArena,cloudVisitClient(),
                 [&app](SettingsPane pane){ openSettings(app,pane); },
                 [&app]{ CatSettings::shared().setVisits(true); applyVisitSettings(app); });
+            app.arcadeDock->showNest=[&app]{if(app.desktopHome) app.desktopHome->show();};
+            app.arcadeDock->showShop=[&app]{if(app.desktopHome) app.desktopHome->showShop();};
             app.arcadeDock->showTools=[&app]{ showContextMenu(app,{},true); };
         }
         app.arcadeDock->update(wr,dpiScale(app.hwnd),now,app.settings);
@@ -3090,6 +3103,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     app.visits.reset();
     g_app = nullptr;
     paper::cache().clear();
+    app.desktopHome.reset();
     Gdiplus::GdiplusShutdown(gdipToken);
     if (SUCCEEDED(oleResult)) OleUninitialize();
     if (hMutex) CloseHandle(hMutex);

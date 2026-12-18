@@ -101,5 +101,34 @@ CREATE TABLE IF NOT EXISTS battle_bulletins (
  INDEX(published,reveal_at), INDEX(reveal_at,bout), FOREIGN KEY(bout) REFERENCES battle_matches(id)
 ) ENGINE=InnoDB;
 INSERT IGNORE INTO battle_podium(uid,wins,losses,alias_code)
- SELECT uid,wins,losses,LEFT(SHA2(UUID(),256),8) FROM battle_accounts WHERE wins+losses>0;
+ SELECT uid,wins,losses,LEFT(SHA2(UUID(),256),8) FROM battle_accounts WHERE wins+losses>0 AND NOT EXISTS (SELECT 1 FROM xj_locks WHERE id=4);
 INSERT IGNORE INTO xj_locks(id) VALUES (4);
+CREATE TABLE IF NOT EXISTS paw_wallets (
+ uid INT PRIMARY KEY, balance INT UNSIGNED NOT NULL DEFAULT 0, stamps INT NOT NULL DEFAULT 0,
+ opened TINYINT NOT NULL DEFAULT 0, day INT NOT NULL DEFAULT 0, earned INT NOT NULL DEFAULT 0,
+ bought INT NOT NULL DEFAULT 0, actions TEXT NOT NULL, items TEXT NOT NULL,
+ FOREIGN KEY(uid) REFERENCES users(id)
+) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS paw_ledger (
+ seq BIGINT AUTO_INCREMENT PRIMARY KEY, uid INT NOT NULL, ref VARBINARY(80) NOT NULL,
+ kind VARCHAR(24) NOT NULL, item VARCHAR(64) NOT NULL, delta INT NOT NULL,
+ balance INT NOT NULL, ts DOUBLE NOT NULL, UNIQUE(uid,ref), INDEX(uid,seq),
+ FOREIGN KEY(uid) REFERENCES users(id)
+) ENGINE=InnoDB CHARACTER SET utf8mb4;
+CREATE TABLE IF NOT EXISTS paw_bets (
+ bout BINARY(32) NOT NULL, uid INT NOT NULL, day INT NOT NULL, pair_key VARBINARY(32) NOT NULL,
+ bonus INT NOT NULL, award INT, PRIMARY KEY(bout,uid), UNIQUE(uid,day,pair_key),
+ FOREIGN KEY(bout) REFERENCES battle_matches(id), FOREIGN KEY(uid) REFERENCES users(id)
+) ENGINE=InnoDB;
+INSERT IGNORE INTO xj_locks(id) VALUES (5);
+CREATE TABLE IF NOT EXISTS battle_bet_podium (
+ uid INT PRIMARY KEY, profit BIGINT NOT NULL, alias_code CHAR(8) NOT NULL,
+ INDEX(profit DESC,uid), FOREIGN KEY(uid) REFERENCES users(id)
+) ENGINE=InnoDB;
+INSERT IGNORE INTO battle_bet_podium(uid,profit,alias_code)
+ SELECT s.uid,SUM(s.payout-s.stake),LEFT(SHA2(UUID(),256),8)
+ FROM battle_seats s JOIN battle_matches m ON m.id=s.bout
+ LEFT JOIN battle_bulletins b ON b.bout=s.bout
+ WHERE s.stake>0 AND m.phase='done' AND (b.bout IS NULL OR b.published IS NOT NULL)
+ GROUP BY s.uid;
+INSERT IGNORE INTO xj_locks(id) VALUES (6);

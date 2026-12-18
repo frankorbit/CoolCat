@@ -80,6 +80,7 @@ final class CloudVisitClient: ObservableObject {
     }
 
     var battleCard: (() -> (CatProfile, Bool))?
+    var onPawLogout: (() -> Void)?
     var onBattle: ((BattleState) -> Void)?
 
     func battleCommand(_ body: [String: Any], completion: @escaping (Result<Data, Error>) -> Void) {
@@ -306,6 +307,7 @@ final class CloudVisitClient: ObservableObject {
                 }
             }
             body["battleVersion"] = 2
+            body["pawVersion"] = 1
             body["roaming"] = roaming
             var appearance: [String: Any] = ["breed": card.breed, "coat": card.coat, "eye": card.eye,
                 "petID": card.petID ?? "", "accessory": card.accessory,
@@ -399,6 +401,7 @@ final class CloudVisitClient: ObservableObject {
         generation += 1; token = nil; loggedIn = false; connected = false
         polling = false; sending = false; busy = false; cursor = 0
         battle = nil
+        onPawLogout?()
         user = nil; friends = []; directory = []; visibility = .private; supportsVisibility = false
         socialRevision += 1
         closeAll(); onPeersChanged?()
@@ -429,7 +432,7 @@ final class CloudVisitClient: ObservableObject {
                 if response.statusCode == 401 && authenticated, let self, self.generation == epoch {
                     self.reset(); self.status = message
                 }
-                completion(.failure(Self.error(message)))
+                completion(.failure(NSError(domain:"CoolCat.Cloud",code:response.statusCode,userInfo:[NSLocalizedDescriptionKey:message])))
             }
         }.resume()
     }

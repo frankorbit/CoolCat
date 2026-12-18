@@ -98,20 +98,30 @@ public:
              ranked::number(m,"endsAt")+10>serverNow());
     }
 
-    void performAction(const Json& body) {
+    std::function<void()> openFish;
+    void performAction(Json body) {
         const auto op=cloudjson::text(body,"op");
         const auto id=cloudjson::text(body,"id");
+        if (op=="pawStore") { if(openFish) openFish(); return; }
         if (op=="watch" || op=="bet") {
             if (!cloud.connected) return;
             const auto& matches=cloudjson::array(cloud.battle,"matches");
             auto m=std::find_if(matches.begin(),matches.end(),[&](const Json& v){return cloudjson::text(v,"id")==id;});
             if (m==matches.end()) return;
             if (op=="watch") {
-                watching.insert(id);
-                if (live(*m) && requested.insert(id).second) read(id,true);
-                else notify("已加入围观");
+                if (live(*m)) {
+                    watching.insert(id);
+                    if (requested.insert(id).second) read(id,true);
+                } else if (cloudjson::text(*m,"phase")=="sealed") {
+                    cloud.battleCommand(Json::object().set("op","read").set("id",id),[this,id](const Json& data) {
+                        if (!data.find("match")) { notify(cloud.status); return; }
+                        watching.insert(id);
+                        notify("已加入围观");
+                    });
+                }
                 return;
             }
+            if (m->find("pawEligible")) body.set("paw",cloudjson::boolean(*m,"pawEligible"));
             if (!seconds(*m) || cloudjson::integer(*m,"stake")>0 || !betting.insert(id).second) return;
         }
         if (op=="read") { read(id,false); return; }
@@ -119,10 +129,11 @@ public:
             if (op=="challenge" || op=="accept") {
                 if (auto m=data.find("match")) observeGlove(*m,ranked::number(data,"now"));
             }
-            if (!data.isObject()) {
+            if (!data.isObject() || cloudjson::boolean(data,"declined")) {
                 if (op=="bet") betting.erase(id);
                 notify(cloud.status);
             }
+            else if (op=="paw" && data.find("receipt")) notify("购买成功，正式鱼干已到账");
             else if (op=="bet") notify("押注成功");
             else if (op=="challenge") notify("已下战书，等待好友应战");
         });
@@ -152,6 +163,8 @@ public:
         auto value = [&](const char* key){ return std::to_string(integer(state,key)); };
         info("战力 "+value("power")+" · 经验 "+value("xp")+"/"+value("need")+" · 体力 "+value("stamina"));
         info(value("wins")+" 胜 "+value("losses")+" 负 · 正式鱼干罐 "+value("fish")+" 条");
+        if (auto w=state.find("wallet"); w && w->isObject())
+            action(root,"爪币 "+std::to_string(integer(*w,"balance"))+" · 购买小鱼干…",Json::object().set("op","pawStore"));
         info("攻 "+std::to_string(integer(state,"atk200")/200)+" · 防 "+std::to_string(integer(state,"def200")/200)+
              " · 速度 "+value("speed")+" · 暴击 "+value("crit")+"% · 闪避 "+value("evade")+"%");
         bool busy=false;
@@ -174,7 +187,7 @@ public:
                     action(root,mine==0?"撤回战书":"拒绝",command("decline"));
                 }
             } else if (phase=="sealed") {
-                builder.add(root,"围观",true,[this,id]{ watching.insert(id); notify("已加入围观"); },watching.count(id)>0);
+                builder.add(root,"围观",true,[this,id]{ performAction(Json::object().set("op","watch").set("id",id)); },watching.count(id)>0);
                 if (integer(m,"stake")>0) info("已押 "+std::to_string(integer(m,"stake"))+" 条");
                 else if (integer(state,"fish")>0) for (int i=0;i<2;i++) {
                     const auto sub=builder.submenu(root,"押 "+text(cards[i],"name"));

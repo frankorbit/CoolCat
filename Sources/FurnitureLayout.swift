@@ -37,6 +37,27 @@ final class FurnitureLayout: NSObject {
   let tank: DesktopStation
   let box: DesktopStation
   private let url: URL
+  private(set) var previewTheme: String?
+  private(set) var victoryColor: Int?
+  private var lightReset: DispatchWorkItem?
+  func refreshDecor(preview: String? = nil) {
+    previewTheme = preview
+    for id in Furniture.allCases { panel(id)?.contentView?.needsDisplay = true }
+  }
+  func celebrate(_ side: Int) {
+    let p = rest.pond.store.profile
+    guard !rest.pond.reduced, p.wallet.mutedLights != true,
+          [Furniture.tank,.bed].contains(where: { visible($0) && p.style($0.rawValue) == "theme.night" }) else { return }
+    lightReset?.cancel()
+    victoryColor = side == 0 ? 0xff4668 : 0x31baff
+    refreshDecor(preview:previewTheme)
+    let reset = DispatchWorkItem { [weak self] in
+      self?.victoryColor = nil
+      self?.refreshDecor(preview:self?.previewTheme)
+    }
+    lightReset = reset
+    DispatchQueue.main.asyncAfter(deadline:.now()+3,execute:reset)
+  }
   private(set) var file = FurnitureFile()
   private var unreadable = false
   private var saveFailed = false
@@ -57,8 +78,16 @@ final class FurnitureLayout: NSObject {
   private let putAway = NSMenuItem()
   private var drag: (id: Furniture, cursor: P, origin: P)?
   var handling: Bool { drag != nil || tank.view.held || box.view.held }
-  var visibleCount: Int { Furniture.allCases.count - file.current.stored.count }
-  func visible(_ id: Furniture) -> Bool { !file.current.stored.contains(id) }
+  var visibleCount: Int { Furniture.allCases.filter(visible).count }
+  func unlocked(_ id: Furniture) -> Bool {
+    [.tank,.box,.bed,.dish].contains(id) || rest.pond.store.profile.wallet.items.contains(id.rawValue)
+  }
+  func visible(_ id: Furniture) -> Bool { unlocked(id) && !file.current.stored.contains(id) }
+  func placePurchased(_ id: Furniture) {
+    guard unlocked(id) else { return }
+    file.current.stored.insert(id)
+    setVisible([id],true)
+  }
 
   static func screen(at p: P, preferred: NSScreen? = nil) -> R {
     (preferred ?? NSScreen.screens.first { $0.frame.contains(p) } ?? NSScreen.main
@@ -208,7 +237,7 @@ final class FurnitureLayout: NSObject {
     persist()
   }
   func setVisible(_ ids: [Furniture], _ show: Bool) {
-    for id in ids where visible(id) != show {
+    for id in ids where unlocked(id) && visible(id) != show {
       if show {
         file.current.stored.remove(id)
         if let p = file.current.positions[id.rawValue] { move(id, to: p) }
@@ -293,8 +322,30 @@ final class FurnitureLayout: NSObject {
   }
   // Cache only our own artwork once. Menu rows remain recognisable even
   // while the matching transparent window is stored.
-  private func thumbnail(_ id: Furniture) -> NSImage? {
+  func thumbnail(_ id: Furniture) -> NSImage? {
     guard let view = panel(id)?.contentView else { return nil }
+    let crop = artworkBounds(id)
+    guard let rep = view.bitmapImageRepForCachingDisplay(in: crop) else { return nil }
+    view.cacheDisplay(in: crop, to: rep)
+    let scale = 23 / max(crop.width, crop.height)
+    let image = NSImage(size: NSSize(width: crop.width * scale, height: crop.height * scale))
+    image.addRepresentation(rep)
+    return image
+  }
+  func artworkBounds(_ id: Furniture) -> R {
+    if rest.pond.store.profile.upgraded(id.rawValue) {
+      switch id {
+      case .box: return oval(64,80,62,72)
+      case .dish: return oval(148,218,62,33)
+      case .tree: return oval(132,182,122,156)
+      case .scratch: return oval(103,94,62,54)
+      case .fountain: return oval(108,110,52,52)
+      case .garden: return oval(92,162,69,80)
+      case .yarn: return oval(68,69,57,33)
+      case .wand: return oval(151,128,81,72)
+      default: break
+      }
+    }
     let crop: R
     switch id {
     case .tank, .box: crop = oval(64, 95, 61, 51)
@@ -309,12 +360,7 @@ final class FurnitureLayout: NSObject {
     case .yarn: crop = oval(68, 69, 32, 30)
     case .wand: crop = oval(151, 127, 69, 65)
     }
-    guard let rep = view.bitmapImageRepForCachingDisplay(in: crop) else { return nil }
-    view.cacheDisplay(in: crop, to: rep)
-    let scale = 23 / max(crop.width, crop.height)
-    let image = NSImage(size: NSSize(width: crop.width * scale, height: crop.height * scale))
-    image.addRepresentation(rep)
-    return image
+    return crop
   }
   func install(in root: NSMenu) {
     func add(_ item: NSMenuItem, _ title: String, _ action: Selector, to menu: NSMenu) {
@@ -360,7 +406,10 @@ final class FurnitureLayout: NSObject {
     undoItem.isHidden = !canUndo
     mode.state = arranging ? .on : .off
     restoreItem.isHidden = file.saved == nil
-    for (id, item) in entries { item.state = visible(id) ? .on : .off }
+    for (id, item) in entries {
+      item.state = visible(id) ? .on : .off
+      item.title = unlocked(id) ? id.title : id.title + " · 去商店解锁…"
+    }
     let commands: [Selector: Furniture] = [
       #selector(DesktopHomeController.nap): .bed, #selector(DesktopHomeController.hunt): .box, #selector(DesktopHomeController.toggle): .tank,
       #selector(DesktopHomeController.climb): .tree, #selector(DesktopHomeController.treeNap): .tree,
@@ -401,6 +450,7 @@ final class FurnitureLayout: NSObject {
     guard let key = item.representedObject as? String, let id = Furniture(rawValue: key) else {
       return
     }
+    guard unlocked(id) else { rest.pond.store.showShop?(0); return }
     setVisible([id], !visible(id))
   }
   @objc private func storeContext() {

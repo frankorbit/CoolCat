@@ -3,17 +3,23 @@
 
 // One coordinate system for the neon arena on both desktops.
 enum { CCWatchWidth=384, CCWatchHeight=422, CCWatchRed=0, CCWatchBlue=1,
-       CCWatchJoin=2, CCWatchClose=3, CCWatchAmount=4, CCWatchNext=9,
+       CCWatchJoin=2, CCWatchClose=3, CCWatchAmount=4, CCWatchNext=9, CCWatchShop=10,
        CCWatchLeft=17, CCWatchRight=203, CCWatchPanel=164, CCWatchPanelY=176, CCWatchBetY=207,
        CCWatchChipX=147, CCWatchChipY=324, CCWatchChipStep=45, CCWatchJoinY=370 };
 typedef struct {
     int seconds, odds, fish, amount, stake, side, watching, pending, multiple;
     int frame, hasSupport, redFans, blueFans, redFish, blueFish, participant;
     int winner, payout, resultFrame; // winner: 0 pending, 1 red, 2 blue
+    int paw, reward; // paw: 0 legacy, 1 fish only, 2 eligible
 } CCWatchCard;
 
+static inline int ccPawWin(int q) {
+    int bonus=8*(10000-q)/10000;
+    return 2+(bonus<1?1:bonus>7?7:bonus);
+}
+
 static inline int ccWatchSame(CCWatchCard a,CCWatchCard b) {
-    return a.seconds==b.seconds && a.odds==b.odds && a.fish==b.fish && a.amount==b.amount &&
+    return a.paw==b.paw && a.reward==b.reward && a.seconds==b.seconds && a.odds==b.odds && a.fish==b.fish && a.amount==b.amount &&
            a.stake==b.stake && a.side==b.side && a.watching==b.watching && a.pending==b.pending &&
            a.multiple==b.multiple && a.frame==b.frame && a.hasSupport==b.hasSupport &&
            a.redFans==b.redFans && a.blueFans==b.blueFans && a.redFish==b.redFish && a.blueFish==b.blueFish &&
@@ -32,6 +38,7 @@ static inline int ccWatchHit(CCWatchCard c, double x, double y) {
     if (c.multiple && x>=126 && x<180 && y>=12 && y<43) return CCWatchNext;
     if (x>=338 && x<373 && y>=10 && y<44) return CCWatchClose;
     if (c.winner || c.participant) return -1;
+    if (c.paw && x>=321 && x<368 && y>=137 && y<171) return CCWatchShop;
     if (x>=17 && x<367 && y>=CCWatchJoinY && y<CCWatchJoinY+36 && !c.watching && !c.stake) return CCWatchJoin;
     if (!ccWatchOpen(c)) return -1;
     if (y>=CCWatchChipY && y<CCWatchChipY+35 && x>=CCWatchChipX && x<367) {
@@ -262,6 +269,11 @@ static inline void ccDrawWatch(CCSkin s,CCWatchCard c,int hover,const char* red,
 
     if(c.winner) {
         ccWatchResult(s,c,red,blue,ctx,label);
+        if(c.reward>0) {
+            snprintf(buf,sizeof buf,"爪币 +%d",c.reward);
+            ccRound(s,144,144,96,23,10,0x391c40,0xffd270,1);
+            label(ctx,buf,144,155,96,14,gold);
+        }
         return;
     }
     for(int i=0;i<2;i++) {
@@ -312,6 +324,15 @@ static inline void ccDrawWatch(CCSkin s,CCWatchCard c,int hover,const char* red,
         }
     }
     ccWatchVS(s);
+    if (c.paw && !c.participant) {
+        if(c.paw==1) snprintf(buf,sizeof buf,"本场仅结算鱼干");
+        else if(c.stake) snprintf(buf,sizeof buf,"爪币  猜中 +%d  ·  未中 +2",ccPawWin(c.side?10000-c.odds:c.odds));
+        else snprintf(buf,sizeof buf,"爪币  红中 +%d  ·  蓝中 +%d  ·  未中 +2",ccPawWin(c.odds),ccPawWin(10000-c.odds));
+        ccRound(s,18,140,300,26,10,0x1e163b,0x59467f,1);
+        label(ctx,buf,20,153,296,13,gold);
+        ccRound(s,323,140,43,26,10,0x392145,0xffd270,1);
+        label(ctx,"鱼+",324,153,41,14,gold);
+    }
     ccWatchSupport(s,c,ctx,label);
     const int cy=CCWatchChipY+17, jy=CCWatchJoinY+18;
     if(open) {

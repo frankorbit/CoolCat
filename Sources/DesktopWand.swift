@@ -25,6 +25,7 @@ final class WandView: NSView {
     override func draw(_ dirtyRect: R) {
         guard let toy, let ctx = NSGraphicsContext.current?.cgContext else { return }
         ctx.clear(bounds)
+        defer { drawFurnitureDecor(ctx) }
         let highlight = hovered && !toy.held
         DesktopHover.begin(ctx, active: highlight)
         defer { DesktopHover.end(ctx, active: highlight) }
@@ -155,6 +156,7 @@ final class DesktopWand {
     }
     func start(_ p: P) {
         chase = WandPursuit(from: p)
+        chase?.upgraded = rest.pond.store.profile.upgraded("wand")
     }
     func stop() {
         offset = nil

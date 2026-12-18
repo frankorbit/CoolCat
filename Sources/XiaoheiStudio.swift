@@ -915,8 +915,9 @@ enum XiaoheiStudio {
                 let step = isNear ? near : far
                 let lane: CGFloat = isNear ? 0 : 10
                 let lift = step.lift * reach
-                let x = XiaoheiVolume.mix(17+lane, step.x, reach)
-                let floor = (isNear ? CGFloat(0) : -4) - (digging ? 11 : 6)*lift
+                let clean = isNear && p.pose == .pawShake ? p.beat.dip : 0
+                let x = XiaoheiVolume.mix(17+lane, step.x, reach) + 26*clean
+                let floor = (isNear ? CGFloat(0) : -4) - (digging ? 11 : 6)*lift - 18*clean
                 let shoulder = pt(sx - 10 + lane, sy - (isNear ? weight : -weight)*2)
                 let elbow = pt(sx - 11 + lane - 4*reach - 4*lift, sy + 14 - 4*lift)
                 let wrist = pt(x-9-6*reach, floor-12+4*reach)

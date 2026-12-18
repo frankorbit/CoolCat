@@ -337,6 +337,35 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(self.ready(2)['bulletins'],[])
         self.assertEqual(len(self.ready(2)['leaders']),2)
 
+    def test_bet_board_backfill_and_full_ranks(self):
+        # A legacy result without a bulletin, a void and a yet-to-be-revealed result.
+        for key, phase in [('a','done'),('b','void'),('c','done')]:
+            sql(f"INSERT INTO battle_matches(id,a,b,pair_key,phase,deadline,header) VALUES('{key}',1,2,'1-2','{phase}',0,'{{}}');"
+                f"INSERT INTO battle_seats(bout,uid,stake,payout) VALUES('{key}',3,3,1)")
+        sql("INSERT INTO battle_bulletins(bout,winner,loser,ko,reveal_at) VALUES('c',1,2,0,UNIX_TIMESTAMP()+60);"
+            "DELETE FROM xj_locks WHERE id=6")
+        board = self.ready(2)['betBoard']
+        self.assertEqual((board['total'],board['myRank'],board['myProfit']),(1,1,-2))
+        self.assertTrue(board['rows'][0]['mine'])
+        sql('UPDATE battle_bulletins SET reveal_at=0')
+        self.assertEqual(self.ready(2)['betBoard']['myProfit'],-4)
+        sql('DELETE FROM xj_locks WHERE id=6')
+        self.assertEqual(self.ready(2)['betBoard']['myProfit'],-4)
+        sql("INSERT INTO users(id,username,nickname,password,created) VALUES " +
+            ",".join(f"({i},'testuser{i}','猫{i}','x',0)" for i in range(4,26)))
+        sql("INSERT INTO battle_bet_podium(uid,profit,alias_code) VALUES " +
+            ",".join(f"({i},0,'{i}')" for i in [1,2,*range(4,26)]))
+        self.assertEqual(self.ready(1)['betBoard']['myRank'],2)
+        board = self.ready(2)['betBoard']
+        self.assertEqual(board['myRank'],25)
+        self.assertEqual([r['rank'] for r in board['rows']],[*range(1,21),25])
+        self.assertTrue(board['rows'][-1]['mine'])
+        sql("UPDATE battle_bet_podium SET profit=-9 WHERE uid=1")
+        board = self.ready(2)['betBoard']
+        self.assertEqual((board['myRank'],board['myProfit']),(24,-4))
+        self.assertFalse(any(r['mine'] for r in board['rows']))
+        self.assertEqual(board['rows'][-1]['profit'],-9)
+
     def test_reigning_champion_and_migration(self):
         for i in range(3):
             self.ready(i)
@@ -355,6 +384,151 @@ class HTTPTests(unittest.TestCase):
             self.assertEqual(self.ready(0)['myRank'],2)
             self.assertEqual(self.ready(1)['myRank'],1)
             self.assertEqual(self.ready(1)['leaders'][0]['wins'],4+n)
+
+    def paw(self, i, kind, item, code=200, event=None):
+        return self.command(i,'paw',code,kind=kind,item=item,event=event or uuid.uuid4().hex)
+
+    def test_paw_wallet(self):
+        self.ready(0,pawVersion=1)
+        for key in ['open','open','care','catch']:
+            w=self.paw(0,'activity',key)['wallet']
+        self.assertEqual((w['balance'],w['earned'],w['stamps']),(24,12,1))
+        sql('UPDATE battle_accounts SET fish=2, fish_day=0 WHERE uid=1')
+        self.paw(0,'fish','0',400)
+        self.paw(0,'fish','4',400)
+        self.paw(0,'fish','2',event='f'*32)
+        self.paw(0,'fish','2',event='f'*32)
+        self.paw(0,'fish','1',409,event='f'*32)
+        self.paw(0,'fish','2',409)
+        w=self.paw(0,'fish','1')['wallet']
+        self.assertEqual((w['balance'],w['bought'],self.ready(0)['fish']),(0,3,8))
+        self.paw(0,'buy','yarn',409)
+        self.paw(0,'fish','1',409)
+        for item in ['catch','catch','caught','mouse','trip','play','tend']:
+            w=self.paw(0,'activity',item)['wallet']
+        self.assertEqual((w['balance'],w['earned']),(12,24))
+        sql("UPDATE paw_wallets SET day=day-1,stamps=4 WHERE uid=1")
+        self.paw(0,'activity','play')
+        w=self.paw(0,'activity','care')['wallet']
+        self.assertEqual((w['balance'],w['bought'],w['stamps']),(42,0,0))
+        self.paw(0,'buy','yarn')
+        self.paw(0,'buy','yarn',409)
+        self.paw(0,'fish','3',409)
+        self.assertEqual(self.ready(0,pawVersion=1)['wallet']['balance'],18)
+        self.assertEqual(self.ready(0)['fish'],8)
+
+    def test_paw_effects_and_local_prints(self):
+        self.ready(0,pawVersion=1)
+        self.paw(0,'activity','open')
+        self.paw(0,'activity','care')
+        self.paw(0,'activity','catch')
+        self.assertEqual(self.paw(0,'activity','catch')['wallet']['craftVersion'],1)
+        self.paw(0,'use','paper',event='a'*32)
+        self.paw(0,'use','paper',event='a'*32)
+        self.paw(0,'use','bubbles',409,event='a'*32)
+        self.paw(0,'use','fish',400)
+        self.paw(0,'print','a.png',400)
+        self.paw(0,'use','bubbles')
+        self.paw(0,'use','bouquet')
+        for _ in range(2):
+            w=self.paw(0,'print','f'*32)['wallet']
+            self.assertEqual((w['balance'],w['earned']),(1,14))
+        self.paw(0,'use','paper',409)
+        self.assertEqual(self.ready(0)['fish'],5)
+        self.assertEqual(sql("SELECT COUNT(*) FROM paw_ledger WHERE kind IN ('use','print')"),'4')
+
+    def test_paw_upgrades_and_themes(self):
+        self.ready(0,pawVersion=1)
+        sql("UPDATE paw_wallets SET balance=3000 WHERE uid=1")
+        self.paw(0,'buy','up.tree',409)
+        self.paw(0,'buy','up.shelf',400)
+        self.paw(0,'legacyUpgrade','tree',400)
+        w=self.paw(0,'legacyUpgrade','up.tree')['wallet']
+        self.assertNotIn('tree',w['items'])
+        self.paw(0,'buy','tree')
+        self.paw(0,'buy','up.tree',409)
+        self.paw(0,'buy','up.tank',event='c'*32)
+        w=self.paw(0,'buy','up.tank',event='c'*32)['wallet']
+        self.assertEqual(w['balance'],3000-216-120-120)
+        self.paw(0,'buy','up.tank',409)
+        for key in ('theme.cream','theme.forest','theme.night'):
+            w=self.paw(0,'buy',key)['wallet']
+            self.paw(0,'buy',key,409)
+        self.assertEqual(w['balance'],1104)
+        self.assertEqual(self.ready(0,pawVersion=1)['wallet']['items'],w['items'])
+        self.assertEqual(self.ready(0)['fish'],5)
+        self.ready(1,pawVersion=1)
+        self.paw(1,'buy','theme.night',409)
+        self.assertEqual(self.ready(1,pawVersion=1)['wallet']['items'],[])
+
+    def test_paw_bet_release(self):
+        self.accept()
+        for i in range(3): self.ready(i,pawVersion=1)
+        self.paw(2,'activity','open')
+        def start():
+            key=self.command(0,'challenge',peer=2)['id']
+            self.command(1,'accept',id=key)
+            return key
+        key=start()
+        for _ in range(2): self.command(2,'bet',id=key,side=0,stake=1,paw=True)
+        self.assertEqual(self.ready(2,pawVersion=1)['wallet']['bets'],1)
+        sql("UPDATE battle_matches SET deadline=UNIX_TIMESTAMP()-1,report='{}'")
+        self.assertEqual(self.ready(2,pawVersion=1)['wallet']['bets'],0)
+        self.assertEqual(self.ready(2)['fish'],5)
+        sql('UPDATE battle_matches SET accepted=0')
+        key=start()
+        self.command(2,'bet',id=key,side=1,stake=1,paw=True)
+        sql("UPDATE battle_matches SET deadline=UNIX_TIMESTAMP()-1")
+        result=self.command(2,'read',id=key)['report']
+        self.assertEqual(self.ready(2,pawVersion=1)['wallet']['balance'],12)
+        self.paw(2,'collect',key,409)
+        sql("UPDATE battle_bulletins SET reveal_at=UNIX_TIMESTAMP()-1")
+        reward=6 if result['winner']==1 else 2
+        for _ in range(2):
+            state=self.ready(2,pawVersion=1)
+            self.assertEqual(state['wallet']['balance'],12+reward)
+            self.assertEqual(state['matches'][0]['pawReward'],reward)
+        self.paw(2,'collect',key)
+        self.paw(2,'collect',key,409)
+        self.paw(2,'frame',key)
+        history=self.command(2,'paw',kind='history')
+        self.assertEqual(history['frames'],[key])
+        self.assertEqual(history['wallet']['balance'],reward+4)
+        sql('UPDATE battle_matches SET accepted=0')
+        key=start()
+        self.command(2,'bet',409,id=key,side=1,stake=1,paw=True)
+        self.command(2,'bet',id=key,side=1,stake=1,paw=False)
+
+    def test_paw_daily_pairs(self):
+        client=Client()
+        creds=dict(username='testuser3',password='Independent-pass123!')
+        self.assertEqual(self.post(client,'/api/register',dict(**creds,nickname='观众',
+            invitation='temporary-test-only')).status_code,200)
+        self.clients.append(client)
+        self.tokens.append(self.post(client,'/api/cat/login',creds).json['token'])
+        for a,b in [(0,1),(0,2),(1,2)]: self.accept(a,b)
+        for i in range(4): self.ready(i,pawVersion=1)
+        def match(a,b,want,legacy=False):
+            key=self.command(a,'challenge',peer=b+1)['id']
+            self.command(b,'accept',id=key)
+            ticket=next(m for m in self.ready(3,pawVersion=1)['matches'] if m['id']==key)
+            self.assertEqual(ticket['pawEligible'],want)
+            if not want:
+                fish=self.ready(3)['fish']
+                self.command(3,'bet',409,id=key,side=0,stake=1,paw=True)
+                self.assertEqual(self.ready(3)['fish'],fish)
+            self.command(3,'bet',id=key,side=0,stake=1,**({} if legacy else {'paw':want}))
+            sql('UPDATE battle_matches SET deadline=UNIX_TIMESTAMP()-1,accepted=0')
+            self.ready(3)
+            sql('UPDATE battle_bulletins SET reveal_at=UNIX_TIMESTAMP()-1')
+            sql('UPDATE battle_accounts SET stamina=100')
+            return self.ready(3,pawVersion=1)['wallet']['bets']
+        self.assertEqual(match(0,1,True,legacy=True),0)
+        self.assertEqual(match(0,1,True),1)
+        self.assertEqual(match(1,0,False),1)
+        self.assertEqual(match(0,2,True),2)
+        self.assertEqual(match(1,2,False),2)
+        self.assertEqual(sql("SELECT COUNT(*) FROM paw_ledger WHERE uid=4 AND kind='arena'"),'2')
 
     def test_open_arena(self):
         self.accept()
@@ -397,7 +571,7 @@ class HTTPTests(unittest.TestCase):
 
     def test_arena_live_support_and_reveal(self):
         self.accept()
-        for i in (3,4):
+        for i in (3,4,5,6):
             client = Client()
             creds = dict(username='testuser'+str(i),password='Independent-pass123!')
             self.assertEqual(self.post(client,'/api/register',dict(**creds,nickname='观众'+str(i),
@@ -426,6 +600,7 @@ class HTTPTests(unittest.TestCase):
         report=self.command(4,'read',id=key)['report']
         self.assertEqual(ticket(4)['support'],totals)
         self.assertNotIn('winnerSide',ticket(2))
+        self.assertEqual(self.ready(2)['betBoard']['rows'],[])
         self.command(4,'bet',409,id=key,side=1,stake=3)
         sql('UPDATE battle_bulletins SET reveal_at=UNIX_TIMESTAMP()-1')
         for i in range(5):
@@ -434,10 +609,35 @@ class HTTPTests(unittest.TestCase):
             self.assertEqual(m['support'],totals)
             self.assertEqual(m['payout'],m['stake']*2 if m['side']==report['winner'] else 0)
             self.assertEqual(self.ready(i)['fish'],5-m['stake']+m['payout'])
+        board = self.ready(4)['betBoard']
+        self.assertEqual((board['total'],board['myRank']),(2,0))
+        self.assertEqual([r['profit'] for r in board['rows']], [2,-4] if report['winner']==0 else [4,-2])
+        for r in board['rows']:
+            self.assertEqual(set(r),{'name','rank','profit','mine'})
+            self.assertTrue(r['name'].startswith('隐身猫·'))
+        self.assertEqual(self.ready(2)['betBoard']['myRank'],1+report['winner'])
+        self.assertEqual(self.ready(3)['betBoard']['myProfit'],4 if report['winner'] else -4)
+        self.assertEqual(self.ready(4)['betBoard'],board)
         sql('UPDATE battle_matches SET deadline=UNIX_TIMESTAMP()-40')
         self.assertEqual(ticket(4)['winnerSide'],report['winner'])
         sql('UPDATE battle_bulletins SET reveal_at=UNIX_TIMESTAMP()-15')
         self.assertEqual(self.ready(4)['matches'],[])
+        def badge():
+            return self.command(4,'paw',kind='history')['reports'][0]['minority']
+        self.assertFalse(badge())
+        # Frozen outcome, vary the public seat totals in this disposable fixture.
+        winner=report['winner']
+        sql(f"UPDATE battle_seats SET side={1-winner},stake=2 WHERE bout='{key}' AND uid IN (3,4)")
+        sql(f"UPDATE battle_seats SET side={winner},stake=3 WHERE bout='{key}' AND uid=5")
+        sql(f"INSERT INTO battle_seats(bout,uid,side,stake) VALUES('{key}',6,{1-winner},3)")
+        self.assertFalse(badge())  # only four bettors
+        sql(f"UPDATE battle_seats SET stake=2 WHERE bout='{key}' AND uid=6")
+        sql(f"INSERT INTO battle_seats(bout,uid,side,stake) VALUES('{key}',7,{1-winner},1)")
+        self.assertTrue(badge())   # exactly 3 of 10
+        sql(f"UPDATE battle_seats SET stake=4 WHERE bout='{key}' AND uid=5")
+        self.assertFalse(badge())
+        sql(f"UPDATE battle_seats SET side={1-winner} WHERE bout='{key}' AND uid=5")
+        self.assertFalse(badge())
 
     def test_battle_protected_report_and_wallet(self):
         self.accept()
@@ -497,6 +697,7 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(self.ready(0)['xp'],5)
         sql("UPDATE battle_matches SET report=NULL,deadline=UNIX_TIMESTAMP() WHERE phase='sealed'")
         self.assertEqual(self.command(0,'read',id=key)['phase'],'void')
+        self.assertEqual(self.ready(2)['betBoard']['total'],0)
         self.assertEqual(self.ready(0)['xp'],10)
         self.assertEqual(self.ready(0)['wins'],0)
         self.assertEqual(self.ready(2)['fish'],5)
@@ -539,7 +740,7 @@ class HTTPTests(unittest.TestCase):
 
     def setUp(self):
         self.assertEqual(Client().get('/healthz').json,{'ok':True})
-        tables = 'battle_bulletins battle_podium battle_pending battle_odds battle_seats battle_matches battle_ledger battle_accounts cat_events cat_links cat_devices cat_friends cat_profiles sessions messages chat_reads users rate_limits'
+        tables = 'paw_bets paw_ledger paw_wallets battle_bulletins battle_bet_podium battle_podium battle_pending battle_odds battle_seats battle_matches battle_ledger battle_accounts cat_events cat_links cat_devices cat_friends cat_profiles sessions messages chat_reads users rate_limits'
         sql('SET FOREIGN_KEY_CHECKS=0;'+''.join('TRUNCATE '+t+';' for t in tables.split()))
         self.app = SimpleNamespace(test_client=Client)
         self.headers = {'X-Chat-Request':'1','Origin':ORIGIN}

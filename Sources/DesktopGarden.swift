@@ -11,6 +11,7 @@ final class GardenView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     private func hit(_ p: P) -> Bool {
         guard let garden else { return false }
+        if garden.rest.pond.store.profile.upgraded("garden") && hypot(p.x-45,p.y-111) < 18 { return true }
         let h = 20 + 90 * ease(garden.growth / 0.85)
         if R(x: 52, y: 175, width: 80, height: 58).contains(p) { return true }
         if NSBezierPath(ovalIn: oval(92, 175 - h / 2, 38, h / 2 + 7)).contains(p) { return true }
@@ -57,6 +58,7 @@ final class GardenView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let garden, let ctx = NSGraphicsContext.current?.cgContext else { return }
         ctx.clear(bounds)
+        defer { drawFurnitureDecor(ctx) }
         let highlight = over && !dragging
         DesktopHover.begin(ctx, active: highlight)
         defer { DesktopHover.end(ctx, active: highlight) }
@@ -89,7 +91,7 @@ private final class VisitorWingView: NSView {
         guard let garden, let ctx = NSGraphicsContext.current?.cgContext else { return }
         ctx.clear(bounds)
         if let visit = garden.visit {
-            WaterArt(ctx, garden.rest.time).butterfly(visit, reduced: garden.rest.pond.reduced)
+            WaterArt(ctx, garden.rest.time).butterfly(visit, reduced: garden.rest.pond.reduced, rare:garden.rareVisitor)
         }
     }
 }
@@ -181,6 +183,7 @@ final class DesktopGarden {
         }
     }
     func water() {
+        guard rest.placed(.garden) else { return }
         var changed = plant
         let instant = date()
         guard changed.water(at: instant) else {
@@ -188,6 +191,7 @@ final class DesktopGarden {
             return
         }
         guard save(changed) else { return }
+        rest.pond.store.interaction(.tend)
         poured = rest.pond.now
         if changed.growth(at: instant) >= 1 {
             show("浇好啦，等蝴蝶来访")
@@ -207,8 +211,10 @@ final class DesktopGarden {
             if now >= noticeUntil { show("开花啦！") }
         }
     }
-    func invite(_ now: Double) {
-        guard !view.held, let due, now >= due, let screen = window.screen else { return }
+    private(set) var rareVisitor = false
+    func invite(_ now: Double, special: Bool = false) {
+        guard !view.held, special || now >= (due ?? .infinity), let screen = window.screen else { return }
+        rareVisitor = special || (rest.pond.store.profile.upgraded("garden") && Int.random(in:0..<4) == 0)
         visit = ButterflyVisit(
             start: now, home: rest.home, root: point(window.frame.midX, window.frame.minY + 12),
             display: screen.visibleFrame)

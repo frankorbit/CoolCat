@@ -862,6 +862,10 @@ extension CatRenderer {
                 let raise = max(0, sin(.pi * min(1, pose.tap * 2)))
                 return (CGPoint(x: joint.x + 5 + 32 * reach, y: groundY - 9 * raise), 0.5 * raise)
             case .pawShake where front && near:
+                if pose.contact == .drinking {
+                    let lift = pose.beat.dip
+                    return (CGPoint(x: joint.x + 24*lift, y: groundY - 28*lift), 0.78*lift)
+                }
                 let env = sin(.pi * min(1, pose.shake * 1.15))
                 let flick = sin(t * 42) * env
                 return (CGPoint(x: joint.x + 9 + flick * 4, y: groundY - 20 * env + cos(t * 42) * 2 * env), 0.75 * env)

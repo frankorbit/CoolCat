@@ -134,7 +134,7 @@ extension WaterArt {
             ellipse(oval(x - 0.4, y - 0.4, 1.1, 2.2), 0xb1ffff)
         }
     }
-    func butterfly(_ flight: ButterflyVisit, reduced: Bool) {
+    func butterfly(_ flight: ButterflyVisit, reduced: Bool, rare: Bool = false) {
         c.saveGState()
         c.setAlpha(flight.opacity)
         c.translateBy(x: 32, y: 32)
@@ -145,7 +145,8 @@ extension WaterArt {
             c.scaleBy(x: span * side, y: 1)
             for upper in [false, true] {
                 let r = upper ? oval(10, -7, 10, 8) : oval(7, 5, 7, 7)
-                ellipse(r, flight.tint)
+                ellipse(r, rare ? (upper ? 0x75e9ee : 0xb383ff) : flight.tint)
+                if rare { ellipse(oval(r.midX,r.midY,3,3),0xffd569) }
                 ring(r, 0x342e56, 1, 2.4)
                 line(point(0, 1), point(r.maxX - 1, r.minY + 3), point(6, 0), 0x342e56, 1)
                 for a: CGFloat in [-0.85, 0.05, 0.84] {

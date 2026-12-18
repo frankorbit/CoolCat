@@ -8,6 +8,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// 小猫的小本本（开过一次就留着，下次直接摊开）
     private var notebookWindow: NotebookWindow?
     private var homeStore: HomeStore?
+    private var pawShop: PawShop?
+    private var pawOwner: Int?
     private var homeWindow: HomeWindow?
     private var desktopHome: DesktopHomeController?
     private let desktopPreview = Bundle.main.object(forInfoDictionaryKey: "CoolCatDesktopPreview") as? Bool == true
@@ -160,6 +162,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.openInputMonitoringSettings()
         }
         catView.physics.onHomeCare = { [weak self] in self?.recordHomeCare() }
+        arcadeDock.openShop = { [weak self] in self?.openShop() }
+        arcadeDock.nestRows = { [weak self] in self?.nestRows() ?? [] }
         arcadeDock.makeMenu = { [weak self] in self?.buildMenu() ?? NSMenu() }
         catView.onRightClickMenu = { [weak self] _ in self?.arcadeDock.openTools() }
 
@@ -430,6 +434,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             self.updateRoaming(dt: dt, now: now)
             self.arcadeDock.update(home: self.overlayWindow, now: now)
+            self.pawShop?.refreshStyle()
+            self.homeWindow?.refreshStyle()
             view.updateHoverAndClickThrough()
             // Keep physics and click-through responsive. The empty keyboard only
             // needs frequent repaints for input, effects and status animations.
@@ -517,6 +523,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         homeItem.isEnabled = homeAvailable
         if !homeAvailable { homeItem.toolTip = "小猫正在忙，稍后再来" }
         menu.addItem(homeItem)
+        let shop = menu.addItem(withTitle: "小窝商店…", action:#selector(openShop),keyEquivalent:"")
+        shop.target = self
+        shop.isEnabled = true
 
         let fed = physics.mealsToday
         let feedTitle = !visits.activeVisitors.isEmpty
@@ -542,7 +551,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(kickItem)
         let visitItem = visitMenuItem()
         menu.addItem(visitItem)
-        let boardItem = NSMenuItem(title: "正式赛排行榜", action: #selector(openStandings), keyEquivalent: "")
+        let boardItem = NSMenuItem(title: "八角笼排行榜", action: #selector(openStandings), keyEquivalent: "")
         boardItem.target = self
         boardItem.isEnabled = isPetVisible
         menu.addItem(boardItem)
@@ -682,6 +691,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func stopDesktopHome() {
         desktopHome?.close()
         desktopHome = nil
+        pawShop?.refreshLayout()
     }
 
     @objc private func toggleDesktopHome() {
@@ -699,18 +709,77 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let session = DesktopHomeController()
             try session.open(store: store, keyboard: overlayWindow) { [weak self] in self?.stopDesktopHome() }
             desktopHome = session
+            pawShop?.refreshLayout()
             overlayWindow.catView.physics.showNotice("点击家具互动 · 右键布置小家")
         } catch {
             overlayWindow.catView.physics.showNotice("暂时无法打开桌面小家，原存档已保留")
         }
     }
 
+    private func changeWallet(_ owner: Int?) {
+        guard pawOwner != owner else { return }
+        stopDesktopHome()
+        homeWindow?.close()
+        homeWindow = nil
+        pawShop?.close()
+        pawShop = nil
+        homeStore = nil
+        pawOwner = owner
+    }
+
+    private func nestRows() -> [ArcadeRow] {
+        let on = desktopHome != nil
+        let ready = on || desktopHomeAvailable
+        let busy = "小猫正在忙，稍后再来"
+        var rows = [
+            ArcadeRow(on ? "收起桌面小家" : "桌面小家", ready ? (desktopHome?.rest.descriptionOfDay ?? "把家具摆在桌面上") : busy, 0,
+                      action: ready ? { [weak self] in self?.toggleDesktopHome() } : nil),
+            ArcadeRow("窗口小家", homeAvailable ? "钓鱼、捕鼠和探险" : busy, 2,
+                      action: homeAvailable ? { [weak self] in self?.openHome() } : nil)
+        ]
+        if let layout = desktopHome?.rest.layout {
+            rows.append(ArcadeRow("布置家具","已摆放 \(layout.visibleCount) 件 · 管理摆放",7) { [weak self] in
+                self?.showHomeControls()
+            })
+        }
+        return rows
+    }
+
+    private func showHomeControls() {
+        guard let home = desktopHome else { return }
+        home.menuNeedsUpdate(home.menu)
+        home.menu.popUp(positioning:nil,at:NSEvent.mouseLocation,in:nil)
+    }
+
+    @objc private func openShop() {
+        do {
+            let store = try localHome()
+            try store.apply(.open, revision:store.profile.revision)
+            pawShop?.show(0)
+        } catch { overlayWindow.catView.physics.showNotice("小家存档暂不可用，原文件已保留") }
+    }
+
     private func localHome() throws -> HomeStore {
         if let homeStore { return homeStore }
         let trial = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
             .first?.appendingPathComponent("CoolCatDesktopPond")
-        let store = try HomeStore.sharedHome(directory: PetLibrary.dataDirectoryURL.appendingPathComponent("Home"),
-                                             trial: ProcessInfo.processInfo.environment["COOLCAT_DATA_DIR"] == nil ? trial : nil)
+        let directory = PetLibrary.dataDirectoryURL.appendingPathComponent("Home")
+        let legacyTrial = ProcessInfo.processInfo.environment["COOLCAT_DATA_DIR"] == nil ? trial : nil
+        let store: HomeStore
+        if let uid = pawOwner {
+            store = try HomeStore.accountHome(directory:directory,uid:uid,trial:legacyTrial)
+        } else {
+            store = try HomeStore.sharedHome(directory:directory,
+                trial:legacyTrial)
+        }
+        let shop = PawShop(store,cloud:.shared)
+        shop.layout = { [weak self] in self?.desktopHome?.rest?.layout }
+        shop.changed = { [weak self] in
+            self?.homeWindow?.refreshBalance()
+            self?.desktopHome?.panel.pond.onProfileChange?()
+        }
+        shop.notify = { [weak self] message in self?.overlayWindow.catView.physics.showNotice(message) }
+        pawShop = shop
         homeStore = store
         return store
     }
@@ -1296,7 +1365,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func setupVisits() {
         AccountCombat.shared.onPowerChange = { [weak self] in self?.visits.network.refreshAdvertisement() }
         CloudVisitClient.shared.battleCard = { [weak self] in (.mine, self?.roam.isHome == false) }
-        CloudVisitClient.shared.onBattle = { [weak self] state in self?.ranked.receive(state) }
+        let cloud = CloudVisitClient.shared
+        cloud.onPawLogout = { [weak self] in self?.changeWallet(nil) }
+        ranked.openFish = { [weak self] in self?.pawShop?.show(1) }
+        cloud.onBattle = { [weak self,weak cloud] state in
+            guard let self else { return }
+            self.ranked.receive(state)
+            self.changeWallet(state.wallet == nil ? nil : cloud?.user?.id)
+            if self.pawOwner != nil {
+                do {
+                    _ = try self.localHome()
+                    self.pawShop?.receive(state)
+                } catch { NSLog("CoolCat: account home unavailable: %@",error.localizedDescription) }
+            }
+        }
         overlayWindow.catView.physics.onBondEvent = { [weak self] source in self?.ranked.grow(source) }
         // `--log-notices`（调试用）：串门的气泡同时打到标准输出，联调时对着看
         let logNotices = CommandLine.arguments.contains("--log-notices")

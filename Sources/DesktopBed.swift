@@ -121,6 +121,7 @@ final class CushionView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let rest, let ctx = NSGraphicsContext.current?.cgContext else { return }
         ctx.clear(bounds)
+        defer { drawFurnitureDecor(ctx) }
         let highlight = hover && !dragging
         DesktopHover.begin(ctx, active: highlight)
         defer { DesktopHover.end(ctx, active: highlight) }
@@ -311,7 +312,10 @@ final class DesktopRest {
     }
     // Manual calls and autonomous choices share the same departure path.
     // Keep the current feet when linking activities away from home.
+    private var automaticChoice = false
+    private var manualInteraction = false
     private func depart(_ destination: Phase) {
+        manualInteraction = !automaticChoice
         if phase == .home { position = home }
         atStation = false
         if pond.mouse.stage != .idle { pond.mouse.rest(pond.now) }
@@ -528,6 +532,8 @@ final class DesktopRest {
                          drink: placed(.fountain) && fountain?.ready == true)
     }
     private func startNeed(_ activity: CatRoutine.Activity) {
+        manualInteraction = false
+        defer { manualInteraction = false }
         switch activity {
         case .meal: depart(.toDish)
         case .drink: depart(.toFountain)
@@ -558,6 +564,8 @@ final class DesktopRest {
         guard let activity = routine.next(scene, at: now) else { return }
         watchingUntil = -Double.infinity
         routine.chose(activity, at: now)
+        automaticChoice = true
+        defer { automaticChoice = false }
         switch activity {
         case .meal, .drink, .litter: startNeed(activity)
         case .bed:
@@ -591,7 +599,7 @@ final class DesktopRest {
         case .toBed: return "准备回窝睡觉"
         case .inBed: return "在窝里打盹"
         case .returning: return "正在往回走"
-        case .playing: return "在追毛线球"
+        case .playing: return paperToy == nil ? "在追毛线球" : "在追彩色纸球"
         case .butterfly: return "在扑蝴蝶"
         case .toDish, .eating: return "正在开饭"
         case .toTree, .onTree: return tree?.trip?.asleep == true ? "在爬架上睡觉" : "在爬架上玩"
@@ -765,7 +773,14 @@ final class DesktopRest {
     private var mustDismount: Bool {
         phase == .inBed || phase == .onTree || phase == .scratching || phase == .inTunnel || phase == .inLitter
     }
+    private(set) var paperToy: DesktopYarn?
+    var activeToy: DesktopYarn? { paperToy ?? yarn }
+    private func retirePaper() {
+        paperToy?.window.orderOut(nil)
+        paperToy = nil
+    }
     private func startPlay(_ toy: DesktopYarn) {
+        if toy !== paperToy { retirePaper() }
         wand?.stop()
         if phase == .butterfly { endVisit() }
         if phase == .toTree { tree?.finish() }
@@ -778,7 +793,8 @@ final class DesktopRest {
         toy.start(at: position)
     }
     private func finishPlay() {
-        yarn?.cancel()
+        activeToy?.cancel()
+        retirePaper()
         routine.putYarnAway(at: pond.now)
         played(24)
         phase = .returning
@@ -879,6 +895,25 @@ final class DesktopRest {
         let dt = max(0, now - previous)
         previous = now
         layout?.tick()
+        if phase != .playing && paperToy != nil { retirePaper() }
+        if phase == .home && !atStation && available {
+            let store = pond.store
+            if store.profile.wallet.paperReady == true, let screen = pond.window?.screen {
+                if (try? store.apply(.trigger(.paper),revision:store.profile.revision)) != nil {
+                    let toy = DesktopYarn(self,frame:screen.visibleFrame,paper:true)
+                    paperToy = toy
+                    startPlay(toy)
+                    manualInteraction = false
+                }
+            } else if store.profile.wallet.bouquetReady == true, placed(.garden),
+                      let garden, garden.window.screen != nil, garden.visit == nil {
+                if (try? store.apply(.trigger(.bouquet),revision:store.profile.revision)) != nil {
+                    garden.invite(now,special:true)
+                    if garden.visit != nil { depart(.butterfly) }
+                }
+            }
+        }
+        paperToy?.tick(dt)
         if placed(.bed) { cushion.updateCapture(NSEvent.mouseLocation) }
         if saveWarningUntil >= 0 && now >= saveWarningUntil {
             saveWarningUntil = -1
@@ -936,6 +971,7 @@ final class DesktopRest {
             guard let litter else { phase = .returning; return }
             litter.step(dt)
             if litter.visit?.stage == .done {
+                if manualInteraction { pond.store.interaction(.tend) }
                 position = litter.goal
                 litter.finish()
                 returningNaturally = true
@@ -947,6 +983,7 @@ final class DesktopRest {
             guard let tunnel else { phase = .returning; return }
             tunnel.step(dt)
             if tunnel.trip?.stage == .done {
+                if manualInteraction { pond.store.interaction(.play) }
                 position = tunnel.exit
                 tunnel.finish()
                 played(12)
@@ -959,6 +996,7 @@ final class DesktopRest {
             guard let scratch else { phase = .returning; return }
             scratch.step(dt)
             if scratch.visit?.done == true {
+                if manualInteraction { pond.store.interaction(.play) }
                 position = scratch.goal
                 scratch.finish()
                 played(9)
@@ -972,6 +1010,7 @@ final class DesktopRest {
             position = chase.position
             direction = chase.facing
             if chase.stage == .done {
+                if manualInteraction { pond.store.interaction(.play) }
                 finishTeasing()
                 returningNaturally = true
             }
@@ -982,6 +1021,7 @@ final class DesktopRest {
             guard let tree else { phase = .returning; return }
             tree.step(dt, tired: napAfterPlay || routine.fatigue >= 66)
             if tree.trip?.done == true {
+                if manualInteraction { pond.store.interaction(.play) }
                 position = tree.goal
                 if tree.trip?.rested == true { routine.rested() }
                 else { played(20) }
@@ -1001,7 +1041,7 @@ final class DesktopRest {
             direction = visit.facing
             showWalker()
         case .playing:
-            guard let chase = yarn?.chase else {
+            guard let chase = activeToy?.chase else {
                 finishPlay()
                 return
             }
@@ -1009,6 +1049,7 @@ final class DesktopRest {
             direction = chase.facing
             showWalker()
             if chase.phase == .done {
+                if manualInteraction { pond.store.interaction(.play) }
                 finishPlay()
                 returningNaturally = true
             }
@@ -1025,6 +1066,7 @@ final class DesktopRest {
             } else {
                 fountain.step(dt)
                 if fountain.session?.done == true {
+                    if manualInteraction { pond.store.interaction(.tend) }
                     leaveFountain()
                     returningNaturally = true
                 } else { showWalker() }
@@ -1136,6 +1178,7 @@ final class DesktopRest {
                 if keyboard == nil { walkWindow.orderOut(nil) }
                 position = goal
                 if phase == .toBed {
+                    if manualInteraction { pond.store.interaction(.tend) }
                     phase = .inBed
                     nap = RoamDirector.Nap(hold: 30)
                     if pond.reduced { nap.t = RoamDirector.Nap.settleTime }

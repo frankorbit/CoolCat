@@ -161,6 +161,16 @@ final class DesktopDish {
     var bite: CGFloat { started == nil || satisfied ? 0 : meal.beat.dip }
     var pose: CatRenderer.WalkerPose? {
         guard rest.phase == .eating else { return nil }
+        if satisfied && !rest.pond.reduced && profile.upgraded("dish") {
+            let u = min(1, max(0, (now - finish) / 1.25))
+            let lift = ease(u / 0.24) * (1 - ease((u - 0.76) / 0.24))
+            let beat = CatRenderer.WalkerPose.ContactBeat(lean: 0.4*lift, dip: lift, blink: lift)
+            var pose = CatRenderer.WalkerPose(pose: .pawShake, contact: .drinking,
+                muzzleTarget: point(45,-28), beat: beat, phase: 0, facing: facing, air: 0,
+                time: rest.time, blink: lift > 0.6, shake: u)
+            pose.lap = lift * max(0, -cos(6 * .pi * u))
+            return pose
+        }
         let beat = meal.beat
         return CatRenderer.WalkerPose(
             pose: satisfied ? .sit : .crouch, contact: .eating, beat: beat, phase: 0, facing: facing, air: 0,
@@ -204,6 +214,7 @@ final class DishView: NSView {
             if let i = options.indices.first(where: { slot($0).contains(p) }) { return .pick(i) }
             return .tray
         }
+        if dish?.rest.pond.store.profile.upgraded("dish") == true && oval(184,219,18,10).contains(p) { return .bowl }
         if NSBezierPath(ovalIn: oval(132, 219, 45, 26)).contains(p)
             || (dish?.fish != nil && oval(132, 202, 24, 17).contains(p))
         {
@@ -283,6 +294,7 @@ final class DishView: NSView {
     override func draw(_ dirtyRect: R) {
         guard let dish, let ctx = NSGraphicsContext.current?.cgContext else { return }
         ctx.clear(bounds)
+        defer { drawFurnitureDecor(ctx) }
         let highlight = hover != nil && !dragging
         DesktopHover.begin(ctx, active: highlight)
         defer { DesktopHover.end(ctx, active: highlight) }

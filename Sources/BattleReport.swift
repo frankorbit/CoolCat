@@ -1,7 +1,14 @@
 import Foundation
 
 /// Only the authenticated server can supply a ranked report. It is never decoded from VisitMessage.
+struct PawWallet: Decodable, Equatable {
+    let balance, stamps, earned, bought, bets, price, limit, day, seq: Int
+    var craftVersion: Int?
+    let opened: Bool
+    let items: [String]
+}
 struct BattleState: Decodable {
+    var wallet: PawWallet?
     let power, xp, need, stamina, style, wins, losses, fish: Int
     let atk200, def200, speed, crit, evade: Int
     let now: Double
@@ -12,6 +19,16 @@ struct BattleState: Decodable {
     var effortAck: [String]?
     var leaders: [Standing]?
     var myRank: Int?
+    var betBoard: BetBoard?
+    struct BetBoard: Decodable {
+        struct Entry: Decodable {
+            let rank, profit: Int
+            let name: String
+            let mine: Bool
+        }
+        let rows: [Entry]
+        let total, myRank, myProfit: Int
+    }
     var championPeer: Int?
     var bulletins: [Bulletin]?
     struct Standing: Decodable {
@@ -60,6 +77,8 @@ struct BattleTicket: Decodable {
     struct Support: Decodable { let redFans, blueFans, redFish, blueFish: Int }
     var support: Support?
     var winnerSide: Int?
+    var pawEligible: Bool?
+    var pawReward: Int?
     let fighters: [Fighter]
     let side: Int?
     let stake, payout: Int

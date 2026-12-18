@@ -163,6 +163,7 @@ static inline void ccIcon(CCSkin s,int x,int y,int kind) {
     }
 #undef CC_TILE
 }
+#include "HomeMarket.h"
 static inline void ccDrawKey(CCSkin s,int y,int key,int active,int hover,int badge) {
     if(!s.theme && key<3){ccKey(s.ink,y,key,active,hover,badge);return;}
     const int comic=s.theme==1;
@@ -171,7 +172,8 @@ static inline void ccDrawKey(CCSkin s,int y,int key,int active,int hover,int bad
     uint32_t paper=comic?(active?0x36edc7:hover?0xffef77:CCWhite):s.theme==2?
         (active?0xffca78:hover?0xffefd4:0xffe6c1):(active?0xff68c1:hover?0x99eaff:0x9a8fff);
     ccRound(s,1,y+1,37,35,9,paper,s.theme==2?0xfff7de:ink,2);
-    ccIcon(s,4,y+2,key==3?7:key);
+    if(key==4 || key==5) ccMarketKey(s,4,y+2,key==5);
+    else ccIcon(s,4,y+2,key==3?7:key);
     if(badge) ccRound(s,25,y+1,16,15,7,key==2?0x029651:comic?0xff1226:0xe14f24,CCWhite,1);
 }
 static inline void ccBackdrop(CCSkin s,int h,int key) {
@@ -307,6 +309,23 @@ static inline void ccGoldCrown(CCSkin s,int x,int y,int k) {
 }
 static inline double ccEase(double v) {
     return v<=0?0:v>=1?1:1-pow(1-v,3);
+}
+// Two 67-point tabs leave the existing return button and arena stamp clear.
+static inline int ccStandingHit(double x,double y) {
+    return x>=47 && x<181 && y>=6 && y<39 ? (x>=114 ? 1 : 0) : -1;
+}
+static inline void ccStandingTabs(CCSkin s,int bets) {
+    int x=bets?114:47;
+    if(!s.theme) {
+        ccStep(s.ink,46,7,136,31,6,CCNavy);
+        ccStep(s.ink,48,9,132,27,4,0xd9d0ff);
+        ccStep(s.ink,x+1,9,65,27,4,0x55efff);
+        ccBox(s.ink,x+6,10,55,2,CCWhite);
+    } else {
+        int comic=s.theme==1;
+        ccRound(s,46,7,136,31,comic?9:15,comic?CCWhite:0xfff8eb,comic?ccText(s):0xc38752,comic?2:1);
+        ccRound(s,x,8,67,29,comic?8:14,comic?0x52f1c6:0xffc482,comic?ccText(s):0xc38752,comic?2:1);
+    }
 }
 static inline void ccArenaTab(CCSkin s) {
     ccRound(s,190,9,78,27,10,0xffde68,0x7e4415,1);

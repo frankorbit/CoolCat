@@ -1,4 +1,5 @@
 import AppKit
+import ArcadeArt
 
 private final class HomeButton: NSButton {
     enum Style { case glass, paper, gold, teal, tag, target, icon, coin }
@@ -62,27 +63,24 @@ private final class HomeButton: NSButton {
         }
         let r = bounds.insetBy(dx: 4, dy: 5).offsetBy(dx: 0, dy: isHighlighted ? 2 : (active ? -2 : 0))
         let glass = style == .glass || style == .coin || style == .icon
-        var bg = glass ? HomeArt.color(active ? 0x735038 : 0x412f25, 0.87) : HomeArt.cream
-        var fg = glass ? HomeArt.cream : HomeArt.ink
-        if style == .gold { bg = HomeArt.accent }
-        if style == .teal {
-            bg = HomeArt.teal
-            fg = HomeArt.cream
+        let s = ArcadeView.skin(Int32(CatSettings.shared.shortcutTheme))
+        let palette = ccMarketColors(s.theme)
+        let selected = style == .gold || style == .teal
+        var bg = glass ? palette.well : palette.card
+        var fg = glass && s.theme == 0 ? UInt32(0xffffff) : palette.ink
+        if selected {
+            bg = style == .gold ? palette.coin : palette.button
+            fg = style == .gold ? palette.ink : palette.buttonInk
         }
-        if !isEnabled {
-            bg = HomeArt.color(0xe8dec9)
-            fg = HomeArt.color(0x8a7c6e)
+        if active { bg = s.theme == 1 ? 0x46edcd : s.theme == 2 ? 0xffcb94 : 0xaaedff; fg = palette.ink }
+        if !isEnabled { bg = palette.rail; fg = palette.soft }
+        let x = Int32(r.minX), y = Int32(r.minY), width = Int32(r.width), height = Int32(r.height)
+        let radius = min(16,height/2)
+        if !isHighlighted {
+            ccRound(s,x+(s.theme == 1 ? 2:0),y+3,width,height,radius,palette.edge,0,0)
         }
-        let radius = min(21, r.height / 2)
-        if !isHighlighted && !glass {
-            HomeArt.round(
-                r.offsetBy(dx: 0, dy: style == .tag ? 1 : 3), radius,
-                HomeArt.color(style == .gold ? 0xbd641c : 0x805030, 0.9))
-        }
-        HomeArt.round(
-            r, radius, bg, true,
-            active
-                ? HomeArt.accent : (glass ? HomeArt.color(0xffedcf, 0.48) : HomeArt.color(0x573521, 0.5)))
+        ccRound(s,x,y,width,height,radius,bg,palette.edge,2)
+        let foreground = ArcadeView.color(fg)
         var textArea = r
         if let icon = imageName {
             let iconOnly = display.isEmpty
@@ -95,13 +93,13 @@ private final class HomeButton: NSButton {
             }
             HomeArt.symbol(
                 icon, NSRect(x: x, y: r.midY - edge / 2, width: edge, height: edge),
-                style == .coin ? HomeArt.color(0xa45813) : fg)
+                style == .coin ? HomeArt.color(0xa45813) : foreground)
             textArea.origin.x += 28
             textArea.size.width -= 32
         }
         if !display.isEmpty {
             HomeArt.text(
-                display, textArea, style == .tag ? 13 : (style == .coin ? 17 : (r.width < 107 ? 13 : 15)), .bold, fg)
+                display, textArea, style == .tag ? 13 : (style == .coin ? 17 : (r.width < 107 ? 13 : 15)), .bold, foreground)
         }
     }
 }
@@ -225,6 +223,13 @@ final class HomeWindow: NSPanel {
         }
         super.keyDown(with: event)
     }
+    private var menuStyle = -1
+    func refreshStyle() {
+        guard isVisible, menuStyle != CatSettings.shared.shortcutTheme else { return }
+        menuStyle = CatSettings.shared.shortcutTheme
+        scene.needsDisplay = true
+        scene.subviews.forEach { $0.needsDisplay = true }
+    }
     func refreshBalance() { if isVisible && page != .fishing { render() } }
     private func go(_ next: Page) {
         page = next
@@ -342,9 +347,15 @@ final class HomeWindow: NSPanel {
                 "查看收支", NSRect(x: page == .room ? 13 : 118, y: 11, width: 96, height: 45), .coin,
                 title: String(home.balance), icon: "pawprint.fill"
             ) { [unowned self] in
-                go(page == .ledger ? .room : .ledger)
+                if home.wallet.account != nil { store.showShop?(3) }
+                else { go(page == .ledger ? .room : .ledger) }
             }
-            wallet.toolTip = "本机存档 · \(home.balance) 爪币 · 查看收支"
+            wallet.toolTip = (home.wallet.account == nil ? "本机存档" : "小聚账号") + " · \(home.balance) 爪币 · 查看收支"
+        }
+        if page == .room && store.showShop != nil {
+            button("小窝商店", NSRect(x: 503,y:11,width:98,height:45), .glass, title:"商店",icon:"bag.fill") {
+                [unowned self] in store.showShop?(0)
+            }
         }
         button("关闭", NSRect(x: 603, y: 11, width: 44, height: 45), .icon, title: "", icon: "xmark") {
             [unowned self] in
@@ -410,7 +421,7 @@ final class HomeWindow: NSPanel {
             toy?.frame = NSRect(x: p.star.x - 23, y: p.star.y - 23, width: 46, height: 46)
         }
         scene.onStep()
-        let tankLabel = home.fish.isEmpty ? "去钓第一条鱼" : "鱼缸  \(home.tank.count)/3"
+        let tankLabel = home.fish.isEmpty ? "去钓第一条鱼" : "鱼缸  \(home.tank.count)/\(home.tankCapacity)"
         drawings.append { [weak scene] in
             guard let scene, !scene.play.dragging else { return }
             func hint(_ text: String, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat) {
@@ -579,11 +590,14 @@ final class HomeWindow: NSPanel {
                 [unowned self] in
                 if apply(.resolve(item.id, .keep)) { go(.collection) }
             }
-        } else if !inTank && home.tank.count == 3 {
+        } else if !inTank && home.tank.count == home.tankCapacity {
+            let step = home.tankCapacity == 5 ? 110 : 156
+            let left = (660 - home.tankCapacity * step) / 2
             for (i, old) in home.residents.enumerated() {
                 button(
                     "换出 \(i+1) · " + HomeProfile.Fish.names[old.species],
-                    NSRect(x: 96 + i * 156, y: 343, width: 155, height: 50)
+                    NSRect(x: left + i * step, y: 343, width: step-1, height: 50),
+                    title: home.tankCapacity == 5 ? "换出第 \(i+1) 条" : nil
                 ) { [unowned self] in finish(.display(item.id, replacing: old.id)) }
             }
         } else {
@@ -622,7 +636,11 @@ final class HomeWindow: NSPanel {
             ? (visible ? "收起" : "摆放") : (canBuy ? "购买 · \(price) 爪币" : "还差 \(price-home.balance) 爪币")
         button(display, NSRect(x: 399, y: 365, width: 217, height: 53), .teal, enabled: owned || canBuy) {
             [unowned self] in
-            finish(owned ? .place(piece, !visible) : .buy(piece))
+            if !owned && home.wallet.account != nil {
+                store.buyWindow?(piece == .cushion ? "cushion" : "boxTunnel")
+            } else {
+                finish(owned ? .place(piece, !visible) : .buy(piece))
+            }
         }
     }
     private func box() {
@@ -740,7 +758,7 @@ final class HomeWindow: NSPanel {
     }
     private func ledger() {
         sheet("爪币收支", top: 90, height: 323)
-        word("本机存档   ·   今日活动 \(home.rewarded)/4   ·   最近 100 笔", 96, 131, 468, 13)
+        word("本机存档   ·   今日 \(home.wallet.earned)/24 · 爪印 \(home.wallet.stamps)/5   ·   最近 100 笔", 96, 131, 468, 13)
         for (i, row) in home.ledger.reversed().dropFirst(ledgerPage * 5).prefix(5).enumerated() {
             let y = CGFloat(169 + i * 34)
             word(String(format: "%02d/%02d", row.day / 100 % 100, row.day % 100), 120, y, 64, 13)

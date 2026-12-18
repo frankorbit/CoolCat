@@ -52,7 +52,7 @@ final class WaterArt {
         ellipse(oval(0, -h / 2, w, h / 2), color)
         c.restoreGState()
     }
-    func glass(_ residents: [HomeProfile.Fish], arrival: CGFloat) {
+    func glass(_ residents: [HomeProfile.Fish], arrival: CGFloat, bubbles: Bool) {
         ellipse(oval(57, 189, 43, 5), 0x142f42, 0.28)
         A.round(R(x: 30, y: 182, width: 54, height: 8), 4, A.color(0xb86c38), false, A.color(0x603525))
         A.round(R(x: 28, y: 180, width: 58, height: 6), 3, A.color(0xffcc75))
@@ -78,6 +78,16 @@ final class WaterArt {
             let x: CGFloat = 24 + CGFloat(i) * 6
             ellipse(oval(x, 178 + sin(CGFloat(i) * 7) * 2, 5, 5), [0xffcb78, 0xfce0ab, 0xffa666, 0xffefa5][i % 4])
         }
+        if bubbles {
+            for i in 0..<17 {
+                let v = CGFloat(i)
+                let u = (v/17 + t*(0.24+0.03*cos(v))).truncatingRemainder(dividingBy:1)
+                let x = 57 + 24*sin(v*11) + 2*sin(t*3+v)
+                let y = 173 - u*40
+                ring(oval(x,y,1+u*3,1+u*3),0xb6ffff,0.8)
+                ellipse(oval(x-1,y-1,0.7,0.7),0xffffff)
+            }
+        }
         for i in 0..<4 {
             let u = (t * 0.24 + CGFloat(i) * 0.25).truncatingRemainder(dividingBy: 1)
             ring(oval(78 + sin(11 * u) * 2, 172 - 36 * u, 1 + u * 1.7, 1 + u * 1.7), 0xffffff, 0.68, 0.95)
@@ -88,6 +98,11 @@ final class WaterArt {
             let phase = t * (0.85 + 0.16 * CGFloat(age)) + CGFloat(age) * 2.7
             let lane: (x: CGFloat, y: CGFloat, travel: CGFloat, radius: CGFloat)
             switch (residents.count, age) {
+            case (4...5,0): lane = (42,143,4,9)
+            case (4...5,1): lane = (72,143,4,9)
+            case (4...5,2): lane = (38,163,3,8)
+            case (4...5,3): lane = (76,163,3,8)
+            case (5,4): lane = (57,164,1,8)
             case (1, _): lane = (57, 152, 13, 18)
             case (2, 0): lane = (57, 145, 15, 13)
             case (2, _): lane = (57, 164, 13, 11)
@@ -96,7 +111,8 @@ final class WaterArt {
             default: lane = (43, 164, 3.5, 10)
             }
             let u = age == 0 ? arrival : 1
-            let x = 57 + (lane.x - 57 + lane.travel * sin(phase)) * u
+            let gather: CGFloat = bubbles ? 0.72 + 0.10*sin(t*0.9) : 1
+            let x = 57 + (lane.x - 57 + lane.travel * sin(phase)) * u * gather
             let y = 148 + (lane.y - 148 + 1.15 * sin(phase * 2.1)) * u
             let size = lane.radius + (1 - u) * (16 - lane.radius)
             A.sprite(item.species, oval(x, y, size, size), flip: cos(phase) < 0, special: item.special)
@@ -418,6 +434,7 @@ final class PondView: NSView {
             rest?.played(22)
             mouse.rest(now)
         }
+        mouse.castle = store.profile.upgraded("box")
         if !showing,
             let caught = mouse.step(
                 at: now, allowVisit: rest == nil && down == nil && !reduced && now - pet > 1.0)
@@ -456,7 +473,15 @@ final class PondView: NSView {
     }
     func drawTank(_ a: WaterArt) {
         let arrival = landed && !reduced ? ease((now - result) / 0.45) : 1
-        a.glass(residents, arrival: arrival)
+        let wide = store.profile.tankCapacity == 5
+        if wide {
+            a.c.saveGState()
+            a.c.translateBy(x:57,y:149)
+            a.c.scaleBy(x:1.32,y:1.16)
+            a.c.translateBy(x:-57,y:-149)
+        }
+        a.glass(residents, arrival: arrival, bubbles:(store.profile.wallet.bubblesUntil ?? .distantPast) > Date())
+        if wide { a.c.restoreGState() }
         if arrival < 1 {
             a.ring(oval(57, 132, 6 + 20 * arrival, 2 + 3 * arrival), 0xffffff, 1 - arrival, 1.5)
         }
@@ -642,6 +667,10 @@ class DesktopHomeController: NSObject, NSMenuDelegate {
         guard let rest else { return }
         rest.layout?.updateMenu(menu)
         activity.title = rest.descriptionOfDay
+        let profile = rest.pond.store.profile
+        if let item = menu.items.first(where: { $0.action == #selector(shop) }) {
+            item.title = "小窝商店 · \(profile.balance) 爪币" + (profile.wishText.map { " · " + $0 } ?? "")
+        }
         autonomy.state = rest.routine.enabled ? .on : .off
     }
     @objc func toggleAutonomy() { rest.toggleAutonomy() }
@@ -676,6 +705,7 @@ class DesktopHomeController: NSObject, NSMenuDelegate {
         }
     }
 
+    @objc private func shop() { panel.pond.store.showShop?(0) }
     func makeMenu() -> NSMenu {
         let pond = panel.pond
         let menu = NSMenu()
@@ -687,7 +717,7 @@ class DesktopHomeController: NSObject, NSMenuDelegate {
             hunts?.title =
                 "捉到 \(profile.miceCaught) 只 · 纸板 \(profile.inventory[.board,default:0])/6 · 爪币 \(profile.balance)"
             let all = profile.fish
-            catches.title = "缸里 \(pond.residents.count)/3 条 · 累计钓到 \(all.count) 条"
+            catches.title = "缸里 \(pond.residents.count)/\(profile.tankCapacity) 条 · 累计钓到 \(all.count) 条"
             let list = NSMenu()
             for (species, name) in HomeProfile.Fish.names.enumerated() {
                 let matches = all.filter { $0.species == species }
@@ -710,6 +740,7 @@ class DesktopHomeController: NSObject, NSMenuDelegate {
         ] {
             menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
         }
+        menu.insertItem(withTitle:"小窝商店…",action:#selector(shop),keyEquivalent:"",at:0).target = self
         menu.insertItem(activity, at: 0)
         menu.insertItem(autonomy, at: 1)
         autonomy.target = self
@@ -805,6 +836,7 @@ class DesktopHomeController: NSObject, NSMenuDelegate {
         keyboard?.catView.resetDesktopHover()
         NotificationCenter.default.removeObserver(self)
         for id in Furniture.allCases { rest.layout?.panel(id)?.orderOut(nil) }
+        rest.paperToy?.window.orderOut(nil)
         rest.garden?.butterflyWindow.orderOut(nil)
         rest.wand?.shadowWindow.orderOut(nil)
         rest.walkWindow.orderOut(nil)

@@ -2,6 +2,7 @@ import AppKit
 
 /// One visit in board coordinates. Pausing the clock during a drag keeps the paws planted.
 struct ScratchVisit {
+    var upgraded = false
     let facing: CGFloat
     let reduced: Bool
     private let first = Int.random(in: 3...5)
@@ -13,7 +14,7 @@ struct ScratchVisit {
     private var pause: Double { start + Double(first) * period }
     private var resume: Double { pause + 0.59 }
     private var finish: Double { resume + Double(last) * period * 0.84 }
-    private var off: Double { finish + 0.86 }
+    private var off: Double { finish + (upgraded && !reduced && !leaving ? 2.0 : 0.86) }
     var done: Bool { age >= off + 0.43 }
     var active: Bool { (start..<pause).contains(age) || (resume..<finish).contains(age) }
     var second: Bool { age >= resume }
@@ -48,6 +49,11 @@ struct ScratchVisit {
             let u = (jumpingOn ? age : age - off) / 0.43
             return CatRenderer.WalkerPose(
                 pose: .air, phase: 0, facing: jumpingOn ? facing : -facing, air: u, time: time, blink: false)
+        }
+        if upgraded && !leaving && !reduced && age >= finish + 0.48 {
+            let reach = sin(.pi * min(1, (age - finish - 0.48) / 1.52))
+            return CatRenderer.WalkerPose(pose: .crouch, contact: .scratching, phase: 0, facing: facing,
+                air: 0, time: time, blink: true, scratchStretch: reach, crouchProgress: reach)
         }
         let pleased = age >= finish + 0.40 && !leaving
         let contented = second && active && age > resume + 0.3 && age < finish - 0.1

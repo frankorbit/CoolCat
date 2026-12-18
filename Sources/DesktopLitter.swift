@@ -115,6 +115,7 @@ final class LitterView: DesktopDragView {
     override func draw(_ dirtyRect: R) {
         guard let box, let ctx = NSGraphicsContext.current?.cgContext else { return }
         ctx.clear(bounds)
+        defer { drawFurnitureDecor(ctx) }
         let highlight = over && !dragging
         DesktopHover.begin(ctx, active: highlight)
         defer { DesktopHover.end(ctx, active: highlight) }

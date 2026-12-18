@@ -229,7 +229,7 @@ final class VisitNetwork {
     }
     /// 这次启动的编号：认出自己，不去串自己的门
     let myID = String(UUID().uuidString.prefix(8))
-    private let cloud: CloudVisitClient
+    let cloud: CloudVisitClient
     private var localPeers: [Peer] = []
     private var enabled = false
     init(cloud: CloudVisitClient = .shared) {

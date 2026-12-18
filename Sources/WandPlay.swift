@@ -52,6 +52,7 @@ struct FeatherWand {
 }
 
 struct WandPursuit {
+    var upgraded = false
     enum Stage { case track, gather, leap, land, tap, done }
     private(set) var stage = Stage.track
     // Lead with the running direction when making space for a jump.
@@ -106,7 +107,7 @@ struct WandPursuit {
             if abs(dx) > 10 { aim = dx < 0 ? -1 : 1 }
             if wand.lure.x < wand.frame.minX + 64 { aim = -1 }
             if wand.lure.x > wand.frame.maxX - 64 { aim = 1 }
-            let jump = dy > 43
+            let jump = dy > (upgraded ? 25 : 43)
             let target = clamped(wand.lure.x - aim * (jump ? 66 : 34), wand.frame)
             let x = target - position.x
             let y = wand.floor - position.y

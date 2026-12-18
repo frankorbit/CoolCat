@@ -8,10 +8,11 @@
 #include <deque>
 #include "WinInputEngine.hpp"
 #include "PaperIcons.hpp"
+#include "ArcadeSkin.hpp"
 
 namespace coolcat {
 class ArcadeDock {
-    enum Key { none=-1, mail, arena, visit, tools };
+    enum Key { none=-1, mail, arena, visit, tools, nest, shop };
     using Action = std::function<void()>;
     struct Row {
         std::string name, detail;
@@ -36,7 +37,7 @@ class ArcadeDock {
 
     std::unique_ptr<VisitBubbleWindow> reader;
     double openedAt=0;
-    bool podium=false, arenaFromMenu=false;
+    bool podium=false, showingBets=false, arenaFromMenu=false;
     int64_t viewer=0;
     double stamp=0, started=0, elapsed=0;
     std::set<std::string> seen;
@@ -120,6 +121,8 @@ class ArcadeDock {
         amount=id==watchID?std::clamp(amount,1,std::max(1,fish)):1;
         CCWatchCard next{rankedArena.seconds(m),int(integer(m,"odds")),fish,amount,int(integer(m,"stake")),
                          int(integer(m,"side")),rankedArena.joined(id),rankedArena.pending(id),available.size()>1,0};
+        if (m.find("pawEligible")) next.paw=boolean(m,"pawEligible")?2:1;
+        next.reward=int(integer(m,"pawReward"));
         next.participant=ranked::participant(m,cloud.user.id)>=0;
         if (auto stats=m.find("support"); stats && stats->isObject()) {
             next.hasSupport=1;
@@ -190,7 +193,7 @@ class ArcadeDock {
         reader.reset();
     }
     std::vector<Key> keys;
-    std::array<int,4> badges{};
+    std::array<int,6> badges{};
     std::vector<Row> rows;
     std::string footer;
     Key selected = none;
@@ -265,7 +268,7 @@ class ArcadeDock {
         rankedArena.glove.offer=0;
         autoInvite.clear();
         closeLetter();
-        podium=false;
+        podium=showingBets=false;
         arenaFromMenu=false;
         stack.clear();
         dispatch={};
@@ -333,6 +336,23 @@ class ArcadeDock {
         }
         if (rows.empty()) add("暂无可拜访的小猫","管理小聚好友",2,"好友",2,[this]{ settings(SettingsPane::social); });
     }
+    void betRows(const Json* board) {
+        using namespace cloudjson;
+        const auto score=[](int64_t n) { return (n>0?"+":"")+std::to_string(n); };
+        footer="小鱼干净收益 · 返奖减本金";
+        if (!board || !board->isObject()) return add("赌神榜暂不可用","等待小聚服务更新",1);
+        auto mine=integer(*board,"myRank");
+        if (mine>0) footer="我 · 第 "+std::to_string(mine)+" 名   "+score(integer(*board,"myProfit"))+" 条小鱼干";
+        for (const auto& player:array(*board,"rows")) {
+            auto place=integer(player,"rank");
+            bool first=place==1, last=!first && place==integer(*board,"total");
+            auto name=text(player,"name");
+            auto title=first?"赌神附体":last?"慈善赌怪":"第 "+std::to_string(place)+" 名";
+            auto detail=(last?"#"+std::to_string(place)+"  ":"")+"净收益 "+score(integer(player,"profit"))+" 条";
+            rows.push_back({(boolean(player,"mine")?"我 · ":"")+name,detail,first?8:avatar(name),title,first?1:2,{}});
+        }
+        if (rows.empty()) add("赌神虚位以待","押注后，赛果揭晓即可上榜",1);
+    }
     void battles() {
         using namespace cloudjson;
         footer="小聚正式赛";
@@ -344,6 +364,7 @@ class ArcadeDock {
         footer="战力 "+std::to_string(integer(state,"power"))+"   体力 "+std::to_string(integer(state,"stamina"));
         const auto mineRank=integer(state,"myRank");
         if (podium) {
+            if (showingBets) return betRows(state.find("betBoard"));
             if (!state.find("leaders")) return add("排行榜暂不可用","等待小聚服务更新",1);
             footer=mineRank>0?"我的排名  第 "+std::to_string(mineRank)+" 名":"我还未上榜";
             for (const auto& player:array(state,"leaders")) {
@@ -360,6 +381,9 @@ class ArcadeDock {
         auto command=[this](std::string op,std::string id) {
             return [this,op,id]{ rankedArena.performAction(Json::object().set("op",op).set("id",id)); };
         };
+        if(auto w=state.find("wallet"); autoInvite.empty() && w && w->isObject())
+            add("正式鱼干罐 · "+std::to_string(integer(state,"fish"))+" 条","爪币 "+std::to_string(integer(*w,"balance"))+
+                " · 今日奖励 "+std::to_string(integer(*w,"bets"))+"/2 场",5,"买鱼干",1,rankedArena.openFish);
         std::set<int64_t> occupied;
         for (const auto& m:array(state,"matches")) {
             const auto& cards=array(m,"fighters");
@@ -444,34 +468,8 @@ class ArcadeDock {
         g.ScaleTransform(scale,scale);
         g.SetSmoothingMode(Gdiplus::SmoothingModeNone);
         g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
-        const CCInk ink{&g,[](void* ctx,int x,int y,int w,int h,uint32_t rgb) {
-            Gdiplus::SolidBrush brush(Gdiplus::Color(0xff000000u|rgb));
-            static_cast<Gdiplus::Graphics*>(ctx)->FillRectangle(&brush,x,y,w,h);
-        }};
         if(theme || spectator || news || gloves || (panel && !autoInvite.empty())) g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-        const CCSkin skin{ink,[](void* ctx,int x,int y,int w,int h,int r,uint32_t fill,uint32_t edge,int stroke) {
-            auto& gfx=*static_cast<Gdiplus::Graphics*>(ctx);
-            int d=std::min(2*r,std::min(w,h));
-            Gdiplus::GraphicsPath path;
-            if(!d) path.AddRectangle(Gdiplus::Rect(x,y,w,h));
-            else {
-                path.AddArc(x,y,d,d,180,90);
-                path.AddArc(x+w-d,y,d,d,270,90);
-                path.AddArc(x+w-d,y+h-d,d,d,0,90);
-                path.AddArc(x,y+h-d,d,d,90,90);
-                path.CloseFigure();
-            }
-            Gdiplus::SolidBrush b(Gdiplus::Color(0xff000000u|fill));
-            gfx.FillPath(&b,&path);
-            if(stroke) { Gdiplus::Pen pen(Gdiplus::Color(0xff000000u|edge),float(stroke)); gfx.DrawPath(&pen,&path); }
-        },[](void* ctx,const int* xy,int n,uint32_t fill,uint32_t edge,int stroke) {
-            auto& gfx=*static_cast<Gdiplus::Graphics*>(ctx);
-            std::vector<Gdiplus::Point> pts;
-            for(int i=0;i<n;i++) pts.emplace_back(xy[i*2],xy[i*2+1]);
-            Gdiplus::SolidBrush b(Gdiplus::Color(0xff000000u|fill));
-            gfx.FillPolygon(&b,pts.data(),n);
-            if(stroke) { Gdiplus::Pen pen(Gdiplus::Color(0xff000000u|edge),float(stroke)); gfx.DrawPolygon(&pen,pts.data(),n); }
-        },news?1:spectator?watchTheme:theme};
+        const auto skin=arcadeSkin(g,news?1:spectator?watchTheme:theme);
         if (gloves) {
             ccDrawGloves(skin,*gloves,gloveArt);
             return;
@@ -581,7 +579,11 @@ class ArcadeDock {
             return;
         }
         ccBackdrop(skin,ccHeight(count()),selected);
-        label(selected==mail?"小猫信箱":selected==arena?(podium?"正式赛榜":"小猫擂台"):"小猫串门",52,22,210,21,theme?primary:CCWhite);
+        if (podium) {
+            ccStandingTabs(skin,showingBets);
+            label("正式赛榜",47,22,67,14,primary,true);
+            label("赌神榜",114,22,67,14,primary,true);
+        } else label(selected==mail?"小猫信箱":selected==arena?"小猫擂台":"小猫串门",52,22,210,21,theme?primary:CCWhite);
         if (selected==arena) {
             ccArenaTab(skin);
             label(podium?"‹ 返回":"排行榜",190,22,78,14,0x4f2409,true);
@@ -622,7 +624,7 @@ public:
             return;
         }
     }
-    Action showTools;
+    Action showTools,showNest,showShop;
     void openStandings() {
         select(arena);
         podium=arenaFromMenu=true;
@@ -649,12 +651,19 @@ public:
         rail.setPointingHand(true);
         rail.onMouseDown=[this](Pt p) {
             const int i=keyAt(p);
+            if(i>=0 && (keys[i]==nest || keys[i]==shop)) {
+                auto action=keys[i]==nest ? showNest : showShop;
+                select(none);
+                if(action) action();
+                return;
+            }
             if (i>=0 && keys[i]==tools && selected!=tools && showTools) showTools();
             else if (i>=0) select(selected==keys[i]?none:keys[i]);
         };
         ringside.onMouseDown=[this](Pt p) {
             const int hit=ccWatchHit(watch,p.x,p.y);
             if (hit==CCWatchClose) { skipped.insert(watchID); ringside.hide(); }
+            else if (hit==CCWatchShop) { if(rankedArena.openFish) rankedArena.openFish(); }
             else if (hit==CCWatchJoin) rankedArena.performAction(Json::object().set("op","watch").set("id",watchID));
             else if (hit==CCWatchNext) preferred=nextBout;
             else if (hit>=CCWatchAmount) amount=hit-CCWatchAmount+1;
@@ -662,9 +671,17 @@ public:
                 rankedArena.performAction(Json::object().set("op","bet").set("id",watchID).set("side",hit).set("stake",watch.amount));
         };
         popup.onMouseDown=[this](Pt p) {
+            const int tab=ccStandingHit(p.x,p.y);
+            if (podium && tab>=0) {
+                showingBets=tab==1;
+                page=0;
+                refresh=0;
+                return;
+            }
             if(autoInvite.empty() && selected==arena && p.x>=186 && p.x<=272 && p.y<43) {
                 autoInvite.clear();
                 podium=!podium;
+                showingBets=false;
                 page=0;
                 refresh=0;
                 return;
@@ -696,6 +713,8 @@ public:
         if (s.showMailShortcut) shown.push_back(mail);
         if (s.showArenaShortcut) shown.push_back(arena);
         if (s.showVisitShortcut) shown.push_back(visit);
+        if(s.showNestShortcut) shown.push_back(nest);
+        if(s.showShopShortcut) shown.push_back(shop);
         if(s.showToolsShortcut) shown.push_back(tools);
         MONITORINFO info{};
         info.cbSize=sizeof(info);
@@ -733,7 +752,7 @@ public:
             (pressed && !down && !PtInRect(&rail.frame(),mouse) && !PtInRect(&popup.frame(),mouse)))) select(none);
         down=pressed;
         rankedArena.shortcutVisible=s.showArenaShortcut && !pass;
-        std::array<int,4> next{int(visits.mailbox.unread),invite.empty()?0:1,visits.knockRequest?1:0};
+        std::array<int,6> next{int(visits.mailbox.unread),invite.empty()?0:1,visits.knockRequest?1:0};
         if (next!=badges) { badges=next; railDirty=true; refresh=0; }
         float dpi=scale;
         scale=std::min({dpi*s.shortcutSize/100.f,(a.right-a.left)/340.f,(a.bottom-a.top)/344.f});

@@ -19,7 +19,10 @@ struct TreeTrip {
     private let contact = 0.55
     private let taps = Int.random(in: 2...4)
     private let period = Double.random(in: 0.91...1.08)
-    init(sleep: Bool, reduced: Bool) {
+    let raised: Bool
+    private var lookout: P { raised ? point(184,55) : Self.top }
+    init(sleep: Bool, reduced: Bool, raised: Bool = false) {
+        self.raised = raised
         wantsNap = sleep
         if reduced { stage = .bat }
     }
@@ -53,7 +56,7 @@ struct TreeTrip {
         case .mount: return 0.46
         case .bat: return wantsNap ? 0.85 : 0.55 + period * Double(taps)
         case .spring: return 0.62
-        case .perch: return wantsNap ? 0.75 : 2.6
+        case .perch: return wantsNap ? 0.75 : raised ? 4.2 : 2.6
         case .nap, .done: return .infinity
         case .descend: return 0.60
         case .drop: return 0.57
@@ -119,9 +122,9 @@ struct TreeTrip {
         case .climb: return point(Self.grip.x, Self.grip.y - 65 * u)
         case .mount: return jump(point(Self.grip.x, Self.grip.y - 65), Self.middle, 13)
         case .bat: return Self.middle
-        case .spring: return jump(Self.middle, Self.top, 49)
-        case .perch, .nap: return Self.top
-        case .descend: return jump(Self.top, Self.middle, 21)
+        case .spring: return jump(Self.middle, lookout, raised ? 54 : 49)
+        case .perch, .nap: return lookout
+        case .descend: return jump(lookout, Self.middle, 21)
         case .drop: return jump(Self.middle, Self.floor, 18)
         default: return Self.floor
         }
@@ -167,6 +170,7 @@ struct TreeTrip {
                 p.facing = 1
             }
             p.blink = age > 0.94 && age < 1.15
+            if raised && !reduced && age > 1.05 && age < 3.1 { p.facing = 1 }
         case .nap:
             p.facing = -1
             p.pose = .curl

@@ -108,7 +108,9 @@ struct YarnChase {
     private(set) var elapsed = 0.0
     private var duration = 0.0
     private let rounds: Int
-    init(from point: CGPoint, rounds: Int = .random(in: 2...4)) {
+    let hug: Bool
+    init(from point: CGPoint, rounds: Int = .random(in: 2...4), hug: Bool = false) {
+        self.hug = hug
         position = point
         self.rounds = rounds
     }
@@ -160,9 +162,10 @@ struct YarnChase {
                     hits += 1
                     if !reduced {
                         let last = hits >= rounds
-                        ball.bat(
+                        if last && hug { ball.bat(direction:-facing,power:28,lift:32) }
+                        else { ball.bat(
                             direction: facing, power: last ? 125 : .random(in: 390...530),
-                            lift: last ? 80 : .random(in: 165...305))
+                            lift: last ? 80 : .random(in: 165...305)) }
                     }
                 }
             }
@@ -171,11 +174,19 @@ struct YarnChase {
                 elapsed = 0
             }
         case .watching:
-            if elapsed > 0.95 { phase = .done }
+            if hug && !reduced && !ball.held {
+                let target = ball.center.x - facing * 19
+                position.x += (target-position.x)*min(1,dt*9)
+            }
+            if elapsed > (hug ? 1.65 : 0.95) { phase = .done }
         case .done: break
         }
     }
     func pose(at time: CGFloat, reduced: Bool) -> CatRenderer.WalkerPose {
+        if hug && phase == .watching && !reduced {
+            let u = ease(elapsed/0.38)*ease((1.65-elapsed)/0.35)
+            return CatRenderer.WalkerPose(pose:.curl,phase:0,facing:facing,air:0,time:time,blink:u>0.8,curl:u*0.78)
+        }
         let kind: RoamPose
         switch phase {
         case .tracking: kind = speed > 200 ? .run : (speed > 20 ? .walk : .crouch)

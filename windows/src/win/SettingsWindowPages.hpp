@@ -717,6 +717,10 @@ inline PageSpec appearancePage(SettingsContext& ctx) {
         auto& s=CatSettings::shared();
         s.setShortcutSide(0); s.setShortcutSize(100); s.setShortcutGap(0); s.setShortcutLift(0);
     }));
+    shortcuts.rows.push_back(toggleRow("showNestShortcut","小窝","",settings.showNestShortcut,
+        [](bool on){ CatSettings::shared().setShowNestShortcut(on); }));
+    shortcuts.rows.push_back(toggleRow("showShopShortcut","商店","",settings.showShopShortcut,
+        [](bool on){ CatSettings::shared().setShowShopShortcut(on); }));
     shortcuts.rows.push_back(toggleRow("showToolsShortcut","常用操作（也可右键小猫）","",settings.showToolsShortcut,
         [](bool on){ CatSettings::shared().setShowToolsShortcut(on); }));
     shortcuts.rows.push_back(toggleRow("showMailShortcut", "信箱", "", settings.showMailShortcut, [&ctx](bool on) {

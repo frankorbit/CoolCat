@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/BattleRules.php';
+require_once __DIR__.'/paw.php';
 
 // Called inside relayLock(): device replacement, unfriend, invitations and settlement
 // are serialized by the same InnoDB lock. Nothing here may initiate another transaction.
@@ -143,9 +144,15 @@ function battlePublish(float $now): void {
     foreach ($due as $m) {
         foreach (['winner','loser'] as $role) {
             $col = $role==='winner' ? 'wins' : 'losses';
-            query("INSERT INTO battle_podium(uid,alias_code,$col) VALUES(?,?,1)
-                ON DUPLICATE KEY UPDATE $col=$col+1",[$m[$role],bin2hex(random_bytes(4))]);
+            query("INSERT INTO battle_podium(uid,alias_code,$col)
+                VALUES(?,COALESCE((SELECT alias_code FROM battle_bet_podium WHERE uid=?),?),1)
+                ON DUPLICATE KEY UPDATE $col=$col+1",[$m[$role],$m[$role],bin2hex(random_bytes(4))]);
         }
+        // Every settled stake counts, including bets without a paw reward.
+        query('INSERT INTO battle_bet_podium(uid,profit,alias_code)
+            SELECT uid,payout-stake,LEFT(SHA2(UUID(),256),8) FROM battle_seats WHERE bout=? AND stake>0
+            ON DUPLICATE KEY UPDATE profit=profit+VALUES(profit)',[$m['bout']]);
+        pawPublish($m['bout'],$now);
         $champ = battleChampion();
         query('UPDATE battle_bulletins SET published=?,champion=?,crowned=? WHERE bout=?',
             [$now,$champ,(int)($champ!==$before),$m['bout']]);
@@ -155,13 +162,27 @@ function battlePublish(float $now): void {
 
 function battleStandings(int $uid,float $now): array {
     $top = query('SELECT uid,wins,losses FROM battle_podium ORDER BY wins DESC,losses,uid LIMIT 20')->fetchAll();
-    if (!$top) return ['leaders'=>[],'myRank'=>0,'bulletins'=>[]];
+    $bets = query('SELECT uid,profit FROM battle_bet_podium ORDER BY profit DESC,uid LIMIT 20')->fetchAll();
+    $total = count($bets);
+    if ($total===20) {
+        $total = (int)value('SELECT COUNT(*) FROM battle_bet_podium');
+        if ($total>20) $bets[] = row('SELECT uid,profit FROM battle_bet_podium ORDER BY profit,uid DESC LIMIT 1');
+    }
+    $board = ['rows'=>[],'total'=>$total,'myRank'=>0,'myProfit'=>0];
+    if (!$top && !$bets) return ['leaders'=>[],'myRank'=>0,'bulletins'=>[],'betBoard'=>$board];
+    if ($total>20 && !in_array($uid,array_column($bets,'uid'),true)) {
+        $me = row('SELECT profit,1+(SELECT COUNT(*) FROM battle_bet_podium p
+            WHERE p.profit>me.profit OR (p.profit=me.profit AND p.uid<me.uid)) AS place
+            FROM battle_bet_podium me WHERE me.uid=?',[$uid]);
+        $board['myRank'] = (int)($me['place'] ?? 0);
+        $board['myProfit'] = (int)($me['profit'] ?? 0);
+    }
     $rank = (int)value('SELECT 1+(SELECT COUNT(*) FROM battle_podium p
         WHERE p.wins>me.wins OR (p.wins=me.wins AND (p.losses<me.losses OR (p.losses=me.losses AND p.uid<me.uid)))
         ) FROM battle_podium me WHERE me.uid=?',[$uid]);
     $recent = query('SELECT bout,winner,loser,ko,champion,crowned,reveal_at FROM battle_bulletins
         WHERE published IS NOT NULL AND reveal_at>? ORDER BY reveal_at,bout',[$now-90])->fetchAll();
-    $ids = array_column($top,'uid');
+    $ids = array_merge(array_column($top,'uid'),array_column($bets,'uid'));
     foreach ($recent as $m) array_push($ids,$m['winner'],$m['loser'],$m['champion']);
     $ids = array_values(array_unique($ids));
     $marks = implode(',',array_fill(0,count($ids),'?'));
@@ -169,26 +190,35 @@ function battleStandings(int $uid,float $now): array {
     // send account IDs, match access keys or a private profile to strangers.
     $names = [];
     $championPeer = null;
-    $people = query("SELECT p.uid,p.alias_code,u.nickname,d.name,v.visibility,f.status FROM battle_podium p
-        JOIN users u ON p.uid=u.id LEFT JOIN cat_devices d ON d.user_id=p.uid
-        LEFT JOIN cat_profiles v ON v.user_id=p.uid
-        LEFT JOIN cat_friends f ON f.low_id=LEAST(?,p.uid) AND f.high_id=GREATEST(?,p.uid)
-        WHERE p.uid IN ($marks)",[$uid,$uid,...$ids]);
+    $people = query("SELECT u.id AS uid,COALESCE(p.alias_code,g.alias_code) AS alias_code,
+        u.nickname,d.name,v.visibility,f.status FROM users u
+        LEFT JOIN battle_podium p ON p.uid=u.id LEFT JOIN battle_bet_podium g ON g.uid=u.id
+        LEFT JOIN cat_devices d ON d.user_id=u.id LEFT JOIN cat_profiles v ON v.user_id=u.id
+        LEFT JOIN cat_friends f ON f.low_id=LEAST(?,u.id) AND f.high_id=GREATEST(?,u.id)
+        WHERE u.id IN ($marks)",[$uid,$uid,...$ids]);
     foreach ($people as $person) {
         $known = $person['uid']===$uid || $person['status']==='accepted' || $person['visibility']==='public';
-        if ($person['status']==='accepted' && $person['uid']===$top[0]['uid']) $championPeer = $person['uid'];
+        if ($person['status']==='accepted' && $person['uid']===($top[0]['uid'] ?? null)) $championPeer = $person['uid'];
         $names[$person['uid']] = $known ? ($person['name'] ?: $person['nickname']) : '隐身猫·'.$person['alias_code'];
     }
     $leaders = $bulletins = [];
     foreach ($top as $p) {
         $leaders[] = ['name'=>$names[$p['uid']],'wins'=>$p['wins'],'losses'=>$p['losses'],'mine'=>$p['uid']===$uid];
     }
+    foreach ($bets as $index=>$p) {
+        $place = $index===20 ? $total : $index+1;
+        if ($p['uid']===$uid) {
+            $board['myRank'] = $place;
+            $board['myProfit'] = $p['profit'];
+        }
+        $board['rows'][] = ['rank'=>$place,'name'=>$names[$p['uid']],'profit'=>$p['profit'],'mine'=>$p['uid']===$uid];
+    }
     foreach ($recent as $m) {
         $bulletins[] = ['key'=>substr(hash('sha256',$m['bout']),0,24),'winner'=>$names[$m['winner']],
             'loser'=>$names[$m['loser']],'champion'=>$names[$m['champion']],'crowned'=>(bool)$m['crowned'],
             'ko'=>(bool)$m['ko'],'at'=>$m['reveal_at']];
     }
-    return ['leaders'=>$leaders,'championPeer'=>$championPeer,'myRank'=>$rank,'bulletins'=>$bulletins];
+    return ['leaders'=>$leaders,'championPeer'=>$championPeer,'myRank'=>$rank,'bulletins'=>$bulletins,'betBoard'=>$board];
 }
 
 function battleSettle(array $m): void {
@@ -202,6 +232,7 @@ function battleSettle(array $m): void {
             query('UPDATE battle_accounts SET fish=fish+? WHERE uid=?',[$seat['stake'],$seat['uid']]);
             battleBook($seat['uid'],'refund',$id,$at,0,$seat['stake']);
         }
+        query('DELETE FROM paw_bets WHERE bout=?',[$id]);
         query("UPDATE battle_matches SET phase='void' WHERE id=?",[$id]);
         return;
     }
@@ -403,9 +434,17 @@ function battlePoll(array $d,array $b,float $now): ?array {
         $p = battleAccount($uid,$now);
     }
     $matches = [];
+    $wallet=null;
+    if (($b['pawVersion']??0)===1) {
+        $w=pawLoad($uid,$now);
+        $pairs=pawPairs($w);
+        $wallet=pawView($w,$pairs);
+    }
     // Publish active bouts without creating a permanent seat for every polling account.
-    $rows = query("SELECT m.id,m.phase,m.header,m.deadline,m.a,m.b,s.uid,s.side,s.stake,s.payout,b.reveal_at,b.winner
+    $rows = query("SELECT m.id,m.phase,m.header,m.deadline,m.a,m.b,s.uid,s.side,s.stake,s.payout,b.reveal_at,b.winner,
+               p.bout AS reserved,p.award
         FROM battle_matches m LEFT JOIN battle_seats s ON s.bout=m.id AND s.uid=?
+        LEFT JOIN paw_bets p ON p.bout=m.id AND p.uid=s.uid
         LEFT JOIN battle_bulletins b ON b.bout=m.id
         WHERE (m.phase='invite' AND s.uid IS NOT NULL) OR m.phase='sealed'
            OR (m.phase='done' AND m.deadline>? AND (b.reveal_at>? OR
@@ -427,11 +466,17 @@ function battlePoll(array $d,array $b,float $now): ?array {
             // result card only once playback has finished, never at seal time.
             if ($now >= $m['reveal_at']) $v['winnerSide'] = $m['winner']===$m['a'] ? 0 : 1;
         }
+        if ($wallet && $m['phase']!=='invite' && $m['a']!==$uid && $m['b']!==$uid) {
+            $pair=min($m['a'],$m['b']).'-'.max($m['a'],$m['b']);
+            $v['pawEligible']=$m['reserved']!==null || (!$v['stake'] && $m['phase']==='sealed' &&
+                pawCanBet($pairs,$pair));
+            if (isset($v['winnerSide'])) $v['pawReward']=$m['award']??0;
+        }
         $matches[] = $v;
     }
     $last = value("SELECT id FROM battle_matches WHERE (a=? OR b=?) AND phase='done' ORDER BY accepted DESC LIMIT 1",[$uid,$uid]);
     $fed = (int)value("SELECT COUNT(*) FROM battle_ledger WHERE uid=? AND day=? AND kind='feed'",[$uid,battleDay($now)]);
-    return battleStats($p) + battleStandings($uid,$now) + ['effortAck'=>$effortAck,'fedToday'=>$fed,
+    return battleStats($p) + battleStandings($uid,$now) + ['wallet'=>$wallet,'effortAck'=>$effortAck,'fedToday'=>$fed,
         'xp'=>$p['xp'],'need'=>BattleRules::threshold($p['power']),'fish'=>$p['fish'],
         'wins'=>$p['wins'],'losses'=>$p['losses'],'matches'=>$matches,'last'=>$last ?: null,'now'=>$now,'source'=>$p['source']];
 }
@@ -439,12 +484,13 @@ function battlePoll(array $d,array $b,float $now): ?array {
 function battleCommand(array $d,array $b,float $now): never {
     $op = $b['op'] ?? '';
     $fields = ['challenge'=>['peer'],'accept'=>['id'],'decline'=>['id'],'read'=>['id'],
-        'bet'=>['id','side','stake'],'style'=>['style'],'grow'=>['source','event']];
+        'paw'=>['kind','item','event','before'],'bet'=>['id','side','stake','paw'],'style'=>['style'],'grow'=>['source','event']];
     if (!is_string($op) || !isset($fields[$op]) || array_diff(array_keys($b),['op',...$fields[$op]])) fail('不支持的比赛参数');
     $uid = $d['id'];
     battleTick($now);
     $p = battleAccount($uid,$now);
     if ($p['token']!==$d['token']) fail('请先连接新版小聚',409);
+    if ($op==='paw') pawCommand($uid,$b,$now);
     if ($op==='style') {
         if (battleBusy($uid)) fail('战书或比赛进行中，流派已锁定',409);
         if (!is_int($b['style'] ?? null) || !isset(BattleRules::STYLES[$b['style']])) fail('请选择流派');
@@ -507,6 +553,8 @@ function battleCommand(array $d,array $b,float $now): never {
             } else {
                 if ($m['phase']!=='sealed' || $now>=$m['deadline']) fail('已封盘',409);
                 if ($stake>$p['fish']) fail('鱼干不足',409);
+                if (isset($b['paw']) && !is_bool($b['paw'])) fail('奖励选项错误');
+                if ($b['paw']??false) pawReserve($m,$uid,$side,$now);
                 query('UPDATE battle_seats SET side=?,stake=? WHERE bout=? AND uid=?',[$side,$stake,$id,$uid]);
                 query('UPDATE battle_accounts SET fish=fish-? WHERE uid=?',[$stake,$uid]);
                 battleBook($uid,'stake',$id,$now,0,-$stake);

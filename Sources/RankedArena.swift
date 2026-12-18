@@ -4,7 +4,7 @@ import ArcadeArt
 /// Official fights never pass through peer-to-peer duel, local XP or the local fish jar.
 final class RankedArena: NSObject {
     private let visits: VisitCompanion
-    private let cloud = CloudVisitClient.shared
+    private var cloud: CloudVisitClient { visits.network.cloud }
     private var observed = Set<String>()
     private var requested = Set<String>()
     private(set) var watching = Set<String>()
@@ -146,6 +146,7 @@ final class RankedArena: NSObject {
                            onScreen: visits.busyReason?() != .meeting)
     }
 
+    var openFish: (() -> Void)?
     func menu() -> NSMenuItem {
         let root = NSMenuItem(title: "八角笼 · 正式赛", action: nil, keyEquivalent: "")
         let menu = NSMenu()
@@ -163,6 +164,9 @@ final class RankedArena: NSObject {
         guard let state = cloud.battle, let me = cloud.user?.id else { return root }
         add("战力 \(state.power) · 经验 \(state.xp)/\(state.need) · 体力 \(state.stamina)")
         add("\(state.wins) 胜 \(state.losses) 负 · 正式鱼干罐 \(state.fish) 条")
+        if let wallet = state.wallet {
+            add("爪币 \(wallet.balance) · 今日奖励 \(wallet.bets)/2 场 · 购买小鱼干…",["op":"pawStore"])
+        }
         add(String(format: "攻 %.1f · 防 %.1f · 速度 %d · 暴击 %d%% · 闪避 %d%%",
                    Double(state.atk200)/200, Double(state.def200)/200, state.speed, state.crit, state.evade))
         menu.addItem(.separator())
@@ -214,19 +218,33 @@ final class RankedArena: NSObject {
     }
 
     func performAction(_ body: [String:Any]) {
+        var body = body
         guard let op = body["op"] as? String else { return }
+        if op == "pawStore" { openFish?(); return }
         if let id = body["id"] as? String {
             if op == "read" { read(id,live:false); return }
             if op == "watch" {
-                watching.insert(id)
-                if let m = cloud.battle?.matches.first(where: { $0.id == id }), isLive(m),
-                   requested.insert(id).inserted { read(id,live:true) }
-                else { visits.onNotice?("已加入围观") }
+                guard let m = cloud.battle?.matches.first(where: { $0.id == id }) else { return }
+                if isLive(m) {
+                    watching.insert(id)
+                    if requested.insert(id).inserted { read(id,live:true) }
+                } else if m.phase == "sealed" {
+                    // Claim a seat now. Playback still fetches its own report after sealing.
+                    cloud.battleCommand(["op":"read","id":id]) { [weak self] result in
+                        switch result {
+                        case .success:
+                            self?.watching.insert(id)
+                            self?.visits.onNotice?("已加入围观")
+                        case .failure(let error): self?.visits.onNotice?(error.localizedDescription)
+                        }
+                    }
+                }
                 return
             }
             if op == "bet" {
                 guard let m = cloud.battle?.matches.first(where: { $0.id == id }), seconds(m)>0,
                       m.stake == 0, betting.insert(id).inserted else { return }
+                if let eligible = m.pawEligible { body["paw"] = eligible }
             }
         }
         cloud.battleCommand(body) { [weak self] result in

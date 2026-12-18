@@ -355,6 +355,15 @@ public:
         shortcutLift = std::clamp(value,-160,240);
         Defaults::standard().setNumber("CoolCat.ShortcutLift",shortcutLift);
     }
+    bool showNestShortcut = true, showShopShortcut = true;
+    void setShowNestShortcut(bool on) {
+        showNestShortcut=on;
+        Defaults::standard().setBool("CoolCat.ShowNestShortcut",on);
+    }
+    void setShowShopShortcut(bool on) {
+        showShopShortcut=on;
+        Defaults::standard().setBool("CoolCat.ShowShopShortcut",on);
+    }
     bool showToolsShortcut = true;
     void setShowToolsShortcut(bool on) {
         showToolsShortcut = on;
@@ -664,6 +673,8 @@ private:
         shortcutSize = static_cast<int>(std::clamp(d.number("CoolCat.ShortcutSize").value_or(100),75.0,150.0));
         shortcutGap = static_cast<int>(std::clamp(d.number("CoolCat.ShortcutGap").value_or(0),-24.0,180.0));
         shortcutLift = static_cast<int>(std::clamp(d.number("CoolCat.ShortcutLift").value_or(0),-160.0,240.0));
+        showNestShortcut = d.boolean("CoolCat.ShowNestShortcut").value_or(true);
+        showShopShortcut = d.boolean("CoolCat.ShowShopShortcut").value_or(true);
         showToolsShortcut = d.boolean("CoolCat.ShowToolsShortcut").value_or(true);
         showMailShortcut = d.boolean("CoolCat.ShowMailShortcut").value_or(true);
         arenaGloveEffects = d.boolean("CoolCat.ArenaGloveEffects").value_or(true);

@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 out=$(mktemp -d)
 umask 022
 mkdir "$out/xiaoju" "$out/public_html"
-cp common.php cat.php battle.php BattleRules.php chat.php schema.sql ../templates/index.html "$out/xiaoju/"
+cp common.php cat.php battle.php paw.php BattleRules.php chat.php schema.sql ../templates/index.html "$out/xiaoju/"
 mkdir "$out/public_html/static"
 cp ../static/app.js ../static/style.css "$out/public_html/static/"
 # Optional, versioned static files only. No database changes or upload endpoint.

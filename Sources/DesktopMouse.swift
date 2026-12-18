@@ -2,6 +2,7 @@ import AppKit
 
 /// Driven by the same monotonic clock as fishing. Only crossing touchdown emits a save.
 struct DesktopMouse {
+    var castle = false
     enum Stage { case idle, rustle, peek, hiding, leap, outcome, returning }
     private(set) var stage = Stage.idle
     private(set) var start: TimeInterval
@@ -88,7 +89,7 @@ struct DesktopMouse {
     }
     func peekPoint(_ now: Double, reduced: Bool) -> P {
         let sway = reduced ? 0 : sin((now - start) * speed * 4) * 1.8
-        return point(255 + side * 9, 156 - reveal(now, reduced: reduced) * 36 + sway)
+        return point(255 + side * 9, 156 - reveal(now, reduced: reduced) * (castle ? 58 : 36) + sway)
     }
     struct Cat {
         var x: CGFloat = 150
@@ -111,7 +112,7 @@ struct DesktopMouse {
         case .leap:
             if age < 0.28 { return Cat(pose: .crouch, progress: 0.36 + 0.64 * ease(age / 0.28)) }
             let u = min(1, (age - 0.28) / (Self.landing - 0.28))
-            return Cat(x: 150 + 196 * u, height: 4 * 88 * u * (1 - u), pose: .air, progress: u)
+            return Cat(x: 150 + 196 * u, height: 4 * (castle ? 108 : 88) * u * (1 - u), pose: .air, progress: u)
         case .outcome:
             if age < 0.22 { return Cat(x: 346, pose: .land, progress: age / 0.22) }
             if caught && age < 0.94 { return Cat(x: 346, pose: .knockTap, progress: (age - 0.22) / 0.72) }
