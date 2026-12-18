@@ -8,10 +8,12 @@ function breakerNode(): ?string {
     if (!function_exists('proc_open') || !is_file(__DIR__.'/breaker.mjs')) return null;
     if (array_key_exists('breaker_node',$config)) {
         $path=$config['breaker_node'];
-        return is_string($path) && str_starts_with($path,'/') && is_executable($path) ? $path : null;
+        return is_string($path) && str_starts_with($path,'/') && is_file($path) && is_executable($path) ? $path : null;
     }
-    foreach (explode(PATH_SEPARATOR,getenv('PATH')?:'') as $dir) {
-        if (str_starts_with($dir,'/') && is_executable($dir.'/node')) return $dir.'/node';
+    // Shared hosts may only provide Node inside the application's private directory.
+    foreach ([__DIR__.'/runtime', ...explode(PATH_SEPARATOR,getenv('PATH')?:'')] as $dir) {
+        $path=$dir.'/node';
+        if (str_starts_with($dir,'/') && is_file($path) && is_executable($path)) return $path;
     }
     return null;
 }

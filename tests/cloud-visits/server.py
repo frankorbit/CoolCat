@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import shutil
 import socket
 import subprocess
 import sys
@@ -62,6 +63,22 @@ def run(root, target):
     archive = Path(subprocess.check_output(["sh", "package.sh"], cwd=PHP, env=dict(os.environ, TMPDIR=str(root)), text=True).strip())
     with zipfile.ZipFile(archive) as z:
         z.extractall(root)
+    if target == "--http":
+        # Exercise the packaged referee exactly as it runs on a host without Node on PATH.
+        node = shutil.which("node")
+        if not node:
+            raise RuntimeError("Node.js is required for the Breaker HTTP tests")
+        runtime = root / "xiaoju/runtime"
+        runtime.mkdir()
+        (runtime / "node").symlink_to(Path(node).resolve())
+        subprocess.run(["php", "-r", """
+            require 'xiaoju/breaker.php';
+            putenv('PATH=');
+            $config = [];
+            if (breakerNode() !== getcwd().'/xiaoju/runtime/node') exit(1);
+            $config['breaker_node'] = false;
+            if (breakerNode() !== null) exit(2);
+        """], cwd=root, check=True)
     sock = root / "db.sock"
     subprocess.run(["mariadb-install-db", "--no-defaults", f"--datadir={root}/data",
                     "--auth-root-authentication-method=normal"], cwd=root, check=True, stdout=subprocess.DEVNULL)

@@ -12,6 +12,7 @@ preview.png
 preview_siamese.png
 *.log
 dist/
+/server/xiaoju/php/runtime/
 
 # Legacy local animation export replaced by the Windows vector renderer
 /Resources/Windows/Siamese.ccpack
