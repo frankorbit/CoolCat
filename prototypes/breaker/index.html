@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>CoolCat · 桌面破坏赛 · 孔位改装车库</title>
+<style>
+*{box-sizing:border-box}
+:root{--bg:#f4f0e7;--ink:#192d38;--teal:#16796c;--sub:#536875;--paper:#fffdf7;--sun:#ffb74a;--line:#dcded6}
+body{margin:0;background:var(--bg);background-image:radial-gradient(#8a807617 .9px,transparent 1px);background-size:13px 13px;color:var(--ink);font:14px/1.45 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft Yahei",sans-serif}
+button,select,input{font:inherit;color:inherit;accent-color:var(--teal)}
+button,select{border-radius:10px;cursor:pointer;background:var(--paper);border:1px solid var(--line);font-weight:650;transition:background .13s,border-color .13s,transform .13s}
+button{display:inline-flex;align-items:center;justify-content:center;padding:9px 13px;gap:6px;white-space:nowrap}
+button:not(:disabled):hover,select:hover{background:#f2f8f3;border-color:#82a6a1}
+button:not(:disabled):active{transform:translateY(2px)}
+button:disabled{opacity:.42;cursor:default}
+button:focus-visible,select:focus-visible,input:focus-visible,canvas:focus-visible{outline:3px solid #17a993;outline-offset:3px}
+[hidden]{display:none!important}
+select{padding:7px 9px}
+svg{width:18px;height:18px;display:block;flex-shrink:0}
+main{width:min(1190px,96%);margin:0 auto;padding:18px 12px 12px}
+header,.flex,.between,.start,.hud,.trayTitle,.kitbar,.coach,.controls,.gameActions{display:flex;align-items:center;gap:10px}
+header,.between,.trayTitle,.kitbar,.coach{justify-content:space-between}
+header{padding-bottom:16px}
+h1,h2,p,h3{margin:0}h1{font-size:25px;letter-spacing:.03em;font-weight:850;line-height:1.15}h2{font-size:18px;font-weight:800}
+.wordmark{letter-spacing:.18em;font:800 11px/1.6 ui-monospace,Menlo,monospace;color:var(--teal)}
+.brand{gap:12px}.brand canvas{width:56px;height:50px}
+#saving{font-size:12px;color:var(--sub);margin-right:7px}
+#garage{display:grid;grid-template-columns:minmax(0,1fr) 324px;gap:16px}
+.panel{background:var(--paper);border:1px solid #d7d8cc;border-radius:19px;box-shadow:0 4px 0 #1e344008;overflow:hidden}
+.bench{display:flex;flex-direction:column;min-width:0}
+.kitbar{padding:12px 16px;flex-wrap:wrap}
+.kitbar .flex{gap:7px}
+.kitbar button,header button{font-size:13px;min-height:36px}
+.work{position:relative;flex:1;display:flex;align-items:stretch;background:#1a3542;min-height:300px;overflow:hidden}
+#pad,#fight{display:block;width:100%;touch-action:none;user-select:none}
+#pad{width:100%;height:100%;position:absolute;inset:0;cursor:grab}
+.tag{font-size:12px;font-weight:650;color:#a7ded6;border:1px solid #89cdcd48;background:#101f2866;padding:5px 10px;border-radius:8px}
+#meter{position:absolute;top:14px;left:15px;right:15px;pointer-events:none;display:flex;justify-content:space-between}
+#meter .flex{gap:6px}
+#helpLine{position:absolute;bottom:11px;left:6px;right:6px;text-align:center;pointer-events:none;color:#c9dcdf;font-size:12px;text-shadow:0 1px 3px #132831}
+.controls{padding:12px 16px;justify-content:space-between;gap:8px;flex-wrap:wrap;min-height:64px}
+.controls b{font-weight:800}.controls button{font-size:13px}.controls .flex{gap:7px}
+#rot{width:112px;min-width:55px;margin:0}
+#angle{font:600 13px Menlo,monospace;text-align:right;width:42px}
+.remove{color:#a9442b;background:#fff4ed;border-color:#f3d8c7}
+#tray{padding:15px;display:flex;flex-direction:column;gap:11px}
+.trayTitle span{font-size:12px;color:var(--sub)}
+.partgrid{display:grid;gap:7px;grid-template-columns:repeat(3,minmax(0,1fr))}
+#weapons{grid-template-columns:repeat(2,minmax(0,1fr));flex:1}
+.bin{touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab;background:#f6f4eb;position:relative;padding:6px 3px 8px;display:flex;flex-direction:column;gap:0;border-radius:12px;overflow:hidden}
+.bin:hover{transform:translateY(-1px)}.bin:after{content:'+';font:600 16px Menlo,monospace;position:absolute;right:6px;top:2px;color:#78938e}
+.bin canvas{width:100%;height:63px;pointer-events:none}
+.bin span{font-size:11px;line-height:1.4;font-weight:500;color:var(--sub)}
+.bin strong{font-size:13px}
+.bin.selected{background:#fff0ce;border-color:#e99c2e}
+.divider{color:#63737a;font-size:12px;display:flex;align-items:center;gap:8px;font-weight:700}
+.divider:after{content:'';background:#e6e7df;height:1px;flex:1}
+#matchup{grid-column:1/-1;padding:12px 17px;display:flex;align-items:center;gap:18px}
+.vs{font-size:14px;font-weight:750}
+#foePic{width:126px;height:68px;display:block}
+#matchup p,#resultSub{color:var(--sub);font-size:13px;margin-top:4px}
+#foe{font-size:15px;border-color:transparent;background:#eeeee5;padding:6px 8px}
+.primary{border-radius:13px;background:var(--sun);border:2px solid var(--ink);box-shadow:0 3px 0 var(--ink);color:#152d37;font-size:18px;font-weight:850;padding:12px 30px;gap:10px}
+.primary:not(:disabled):hover{background:#ffcb70;border-color:var(--ink);transform:translateY(-1px)}
+.primary svg{width:22px;height:22px}
+#go{min-width:230px;margin-left:auto}
+small{color:var(--sub);font-size:12px}
+footer{margin-top:15px;color:#65757b;font-size:12px;display:flex;gap:12px;justify-content:space-between}
+footer b{color:var(--teal)}
+#floating{position:fixed;pointer-events:none;display:none;z-index:30;width:108px;height:90px;filter:drop-shadow(0 5px 5px #10263848)}
+#arena{padding-bottom:0}
+.field{position:relative;background:#192d38}
+#fight{aspect-ratio:1240/510}
+.hud{padding:14px 22px;background:#182e38;justify-content:space-between;gap:28px;color:white}
+.side{flex:1;min-width:0}.life{height:13px;overflow:hidden;border:2px solid #0c1c25;border-radius:7px;background:#091f2a;margin-top:7px}
+.life div{height:100%;background:repeating-linear-gradient(104deg,#ffc559 0 17px,#fbb344 17px 20px);border-radius:5px}
+#hpB{background:repeating-linear-gradient(104deg,#70dbc6 0 17px,#41c7ae 17px 20px);margin-left:auto}
+.side .between{font-weight:750}.side span{font:700 14px Menlo,monospace}
+#timer{font:bold 27px/1.2 Menlo,monospace;text-align:center;width:95px}
+#notice{position:absolute;top:6%;left:50%;transform:translateX(-50%);text-align:center;max-width:95%;white-space:nowrap;pointer-events:none}
+#notice strong{display:inline-block;background:#182e38;color:#fff7e6;font-weight:850;font-size:clamp(15px,2vw,25px);padding:7px 21px;border:2px solid #fff6d7;border-radius:15px;box-shadow:0 3px 0 #122c3699}
+#notice:empty{display:none}
+#transport{padding:12px 18px 5px;gap:13px;font-size:13px}
+#seek{flex:1;min-width:20px;margin:0;cursor:ew-resize}
+#feed{min-height:18px;color:var(--sub)}
+#play{min-width:78px}
+#stamp{font:12px Menlo,monospace}
+.gameActions{justify-content:space-between;flex-wrap:wrap;padding:10px 18px 17px;gap:12px}
+.gameActions b{font-size:17px}
+.gameActions .primary{font-size:15px;min-width:146px;padding:10px 15px}
+#news{font-weight:650;color:var(--teal)}
+#speed{min-width:76px}
+dialog{width:min(440px,94%);padding:23px;box-shadow:0 18px 60px #0d1b2559;background:var(--paper);color:var(--ink);border:0;border-radius:20px}
+dialog::backdrop{background:#10253077}
+dialog p{font-size:14px;margin:14px 0;line-height:1.8}
+dialog b{color:var(--teal)}
+#toast{position:fixed;z-index:10;bottom:36px;left:50%;transform:translateX(-50%);background:#19353e;color:white;border-radius:12px;padding:12px 20px;pointer-events:none;max-width:90%;white-space:nowrap}
+@media(min-width:900px) and (max-height:800px){main{padding-top:9px}header{padding-bottom:9px}.bin canvas{height:53px}#tray{gap:7px}.controls{padding:9px 13px;min-height:58px}.kitbar{padding:9px 13px}#garage{gap:12px}#matchup{padding:8px 14px}footer{margin-top:9px}}
+@media(max-width:990px){#garage{grid-template-columns:minmax(0,1fr) 276px}.controls{padding:10px;gap:6px}#rot{width:78px}.controls button,.kitbar button{padding:8px}.kitbar{padding:10px;gap:6px}.kitbar h2{font-size:16px}#tray{padding:12px}.work{min-height:300px}#go{min-width:170px}.bin span{font-size:10px}#matchup{gap:10px}}
+@media(max-width:820px){main{width:100%;padding:10px}#garage{grid-template-columns:1fr;gap:10px}#tray{display:grid;grid-template-columns:3fr 4fr;gap:6px;padding:10px}.trayTitle{grid-column:1/-1}.divider{display:none}#weapons{grid-template-columns:repeat(4,minmax(0,1fr))}.partgrid{gap:4px}.bin span{display:none}.bin strong{font-size:12px}.bin canvas{height:52px}#saving{display:none}#matchup{padding:9px 12px}#foePic{width:92px;height:54px}#matchup p{font-size:12px}.primary{font-size:16px;padding:11px 16px}#go{min-width:120px}.work{min-height:310px}footer{flex-wrap:wrap;gap:4px}.hud{padding:10px 14px;gap:10px}#timer{font-size:21px;width:68px}}
+@media(max-width:560px){main{padding:8px}.brand canvas{width:38px;height:40px}.brand{gap:5px}.wordmark{font-size:9px}h1{font-size:19px}header{padding:4px 0 11px}header button{min-height:32px;padding:6px 8px}.kitbar h2,.compact,#foePic,#saving{display:none}.kitbar select{font-size:13px}.kitbar .flex{gap:5px}.work{min-height:244px}#meter{left:8px;right:8px;top:8px}.tag{font-size:10px;padding:4px 7px}#helpLine{font-size:11px;bottom:7px}#tray{grid-template-columns:1fr 1fr;gap:6px}.partgrid,#weapons{grid-template-columns:repeat(4,minmax(0,1fr));grid-column:1/-1}#wheels{grid-template-columns:repeat(3,1fr)}.bin{padding:3px 0 4px}.bin canvas{height:42px}.controls{font-size:12px;gap:6px}.controls button{padding:6px}.controls .flex{gap:4px}#rot{width:75px}#angle{width:35px;font-size:11px}#matchup{flex-wrap:wrap;justify-content:space-between;padding:10px}#matchup p{max-width:230px;font-size:11px}#foe{font-size:13px}#go{min-width:100px;padding:10px}#go svg{display:none}#transport{padding:8px;gap:5px}#play,#speed{padding:6px;min-width:53px;font-size:12px}#stamp{font-size:10px}.gameActions{padding:9px 10px}.gameActions .flex{gap:5px;flex-wrap:wrap}.gameActions .primary{min-width:0;padding:9px 12px}.side .between{font-size:12px}.side span{font-size:11px}.life{height:10px}.hud{padding:11px 8px}.hud #timer{font-size:18px;width:59px}.headerOpts{gap:5px}.gameActions b{font-size:15px}#resultSub{font-size:12px}footer{font-size:11px}}
+.blueprintActions{gap:6px;flex-wrap:wrap}.blueprintActions button{font-size:13px;padding:8px 10px}
+@media(max-width:960px){#matchup{flex-wrap:wrap}#foePic{width:80px}.blueprintActions button{padding:6px;font-size:12px}}
+@media(max-width:740px){#matchup{display:grid;grid-template-columns:1fr auto;gap:8px}#foePic{display:none}#foe{max-width:115px}.blueprintActions{grid-column:1}.blueprintActions button{font-size:12px}#go{grid-column:2;grid-row:1/3;font-size:15px;min-width:99px;padding:10px 8px}#matchup p{font-size:11px}#opText{max-width:290px}}
+@media(max-width:570px){.headerOpts button{font-size:12px;padding:6px 7px}.headerOpts{gap:5px}.brand h1{font-size:17px}.brand{gap:4px}.wordmark{font-size:8px}.brand canvas{width:34px;height:33px}}
+@media(max-width:370px){.brand canvas,.wordmark,#stars{display:none}.headerOpts button{padding:5px}.brand h1{font-size:16px}#go{min-width:87px;font-size:13px}.tag{font-size:9px;padding:3px 5px}}
+#keyMoments{display:flex;align-items:center;gap:7px;overflow:auto;padding:2px 18px 12px}#keyMoments small{flex:none}#keyMoments button{padding:6px 10px;font-size:12px;background:#edf5f0;color:#216653;border-color:#cadcd0}#keyMoments .mine{background:#fff0d5;color:#904f28;border-color:#edd1ad}#keyMoments button:hover{border-color:#26393d}
+#garage{grid-template-columns:minmax(0,1fr) 357px}
+#tray{padding:14px;gap:10px}
+#rack{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:minmax(92px,1fr);gap:6px;flex:1;align-content:start}
+#rack[data-kind="车身"]{grid-template-columns:repeat(2,minmax(0,1fr))}
+#rack .bin{gap:0;padding:4px 2px 5px}
+#rack .bin canvas{height:48px}
+#rack .bin strong{font-size:13px}
+#rack .bin span{font-size:10px}
+#rack[data-kind="车身"] .bin canvas{height:66px}
+#rack[data-kind="车轮"] .bin:after,#rack[data-kind="车身"] .bin:after{content:'⇄'}
+#tabs{display:flex;gap:4px;background:#eeeee6;border-radius:11px;padding:4px}
+#tabs button{flex:1;min-width:0;border-radius:8px;border:0;background:transparent;padding:7px 1px;font-size:13px}
+#tabs [aria-pressed="true"]{background:#203d46;color:#fff}
+#tabs button:not([aria-pressed="true"]):hover{background:#fffcf5}
+#bodyTag{font-size:13px;color:#196957;font-weight:700}
+#helpLine{bottom:11px}.warn{color:#ffcc72!important}
+.controls{padding:11px 13px 6px}
+.controls #installed{max-width:127px}
+.controls button{padding:8px 10px}
+#rot{width:94px}
+#partInfo{color:var(--sub);font-size:12px;padding:0 15px 11px}
+#partInfo:before{content:"◉ ";color:var(--teal)}
+#rack[data-kind="车轮"] button{max-height:145px}
+@media(min-width:821px) and (max-height:805px){
+ #tray{padding:10px;gap:7px}#rack{grid-auto-rows:minmax(78px,1fr)}#rack .bin canvas{height:39px}#rack .bin strong{font-size:12px}
+ #rack[data-kind="车身"] .bin canvas{height:54px}
+}
+@media(max-width:1030px){
+ #garage{grid-template-columns:minmax(0,1fr) 317px}#tray{padding:9px}
+ .kitbar{padding:10px 8px}.kitbar h2{display:none}
+ .controls{padding:10px 9px;gap:6px}.controls button{padding:7px}#rot{width:72px}
+ #rack .bin span{font-size:10px}
+}
+@media(max-width:820px){
+ #garage{display:grid;grid-template-columns:1fr}#tray{display:flex;gap:6px}#rack{grid-template-columns:repeat(6,minmax(0,1fr));grid-auto-rows:73px}
+ #rack[data-kind="车身"]{grid-template-columns:repeat(3,minmax(0,1fr))}
+ #rack[data-kind="车身"] .bin canvas,#rack .bin canvas{height:43px}
+ #tray .trayTitle h2{font-size:16px}.work{min-height:291px}
+}
+@media(max-width:560px){
+ #rack{grid-template-columns:repeat(4,minmax(0,1fr));grid-auto-rows:54px;gap:4px}
+ #rack[data-kind="车身"]{grid-auto-rows:78px}
+ #rack .bin strong{font-size:11px}#rack .bin canvas{height:32px}#rack .bin:after{font-size:12px}
+ .kitbar{padding:8px 7px}.kitbar button{font-size:12px;min-height:31px;padding:5px}
+ #bodyTag{display:none}.work{min-height:243px}#helpLine{font-size:10px}
+ #installed{font-size:12px;padding:6px 3px;max-width:100px!important}#rot{width:59px}#rotate180{font-size:11px}
+ .controls{padding:8px 7px 4px;min-height:46px}.controls button{font-size:12px;padding:6px}
+ #partInfo{font-size:11px;padding:2px 9px 7px}#tray{padding:7px;gap:4px}
+ #tabs{padding:3px}#tabs button{font-size:12px;padding:4px}
+ #tray .trayTitle{display:none}#rotate180{padding:5px 3px}.controls label{display:none}
+ #matchup{padding:7px;gap:6px}#opText{display:none}#foe{max-width:112px}
+}
+/* 切换分类不改变画布坐标系，便于连续拖装。 */
+@media(min-width:821px){
+ #rack{grid-template-rows:repeat(4,minmax(92px,1fr))}
+ #rack[data-kind="车身"]{grid-template-rows:repeat(3,minmax(125px,1fr))}
+
+}
+@media(min-width:821px) and (max-height:805px){
+ #rack{grid-template-rows:repeat(4,minmax(81px,1fr))}
+ #rack[data-kind="车身"]{grid-template-rows:repeat(3,minmax(110px,1fr))}
+}
+@media(max-width:820px){#rack{min-height:152px}}
+@media(max-width:560px){#rack{min-height:170px;align-content:space-evenly}.controls{min-height:47px}}
+#partInfo{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+@media(max-width:550px){#partInfo{font-size:10.5px}}
+#tray{gap:8px}
+#tabs button{gap:3px;white-space:nowrap}
+#tabs small{color:inherit;font:600 10px system-ui;opacity:.72}
+.shelfNav{display:flex;align-items:center;gap:5px}
+.shelfNav button{min-height:31px;padding:0 10px;font:700 22px/1 system-ui}
+#pageText{font:650 12px system-ui;text-align:center;min-width:39px}
+#search{border:1px solid var(--line);border-radius:9px;background:#f8f7f1;padding:5px 9px;min-width:0;flex:1;height:32px;font:500 13px system-ui;color:var(--ink)}
+#search:focus{outline:2px solid var(--teal)}
+#inspire{font-size:12px;background:#e4f3ea;color:#146653;padding:5px 10px;min-height:31px;border-color:#b7daca}
+#rack .empty{grid-column:1/-1;display:flex;align-items:center;gap:12px;justify-content:center;font-size:13px;color:var(--sub)}
+#rack[data-kind="车身"] .bin{cursor:pointer}
+#rack[data-kind="车身"] .bin span{font-size:11px}
+#rack[data-kind="车轮"] .bin.selected:after,#rack[data-kind="车身"] .bin.selected:after{content:"✓";color:var(--teal)}
+@media(min-width:821px) and (max-height:805px){
+ #tray{gap:5px}#rack[data-kind="车身"]{grid-template-rows:repeat(3,minmax(104px,1fr))}
+ #rack{grid-template-rows:repeat(4,minmax(78px,1fr))}
+}
+@media(max-width:560px){
+ #tray{gap:4px}#tray .trayTitle{display:flex}#tray .trayTitle h2{font-size:14px}
+ #tray .trayTitle span{font-size:11px}#inspire{min-height:26px;padding:4px 7px}
+ #search,.shelfNav button{height:27px;min-height:27px}#tabs button{gap:2px}
+ #rack[data-kind="车身"] .bin canvas{height:41px}
+ #rack[data-kind="车身"] .bin span{display:block;font-size:9px;white-space:nowrap}
+}
+#modes{display:flex;gap:4px;padding:4px;background:#e1e4da;border-radius:14px}
+#modes button{border:0;border-radius:10px;background:transparent;min-width:102px;font-size:14px;min-height:35px;color:#39524e}
+#modes button[aria-pressed=true]{background:#193e44;color:#fff;box-shadow:0 2px 3px #18364030}
+#fightMode{display:none;border-radius:10px;background:#193e44;color:#ffdc93;font-size:13px;padding:7px 14px}
+.fighting #modes{display:none}.fighting #fightMode{display:block}
+#launchCheck{background:#e6f3ea;color:#196354;display:flex;padding:8px 15px;align-items:center;gap:12px;font-size:13px;min-height:40px;line-height:1.35;flex-wrap:wrap}
+#launchCheck.problem{background:#ffebda;color:#9e3c25}
+#launchCheck button{min-height:24px;font-size:12px;padding:3px 9px;border-color:#edbf9e;color:#9e3c25}
+.power{display:inline-flex;align-items:center;gap:10px}
+#gaugeTrack{width:92px;height:7px;background:#b4d3c5;border-radius:8px;overflow:hidden}
+#gauge{height:100%;background:#218a75;display:block;border-radius:8px}
+.problem #gauge{background:#df6a43}
+#energy{min-width:75px}
+#checkText{flex:1;min-width:112px}
+.bin .fee{position:absolute;left:3px;top:3px;pointer-events:none;border-radius:6px;padding:1px 3px;font:650 10px/1.2 system-ui;background:#e3ece1;color:#175e54}
+.bin .fee:empty{display:none}
+body[data-mode="league"] #rack[data-kind="车身"] .bin{padding-top:16px}
+body[data-mode="league"] #rack[data-kind="车身"] .bin canvas{height:63px}
+#matchup #threat{font-size:12px;color:#146653}
+#cycleMatch{background:#e7f3ed;border-color:#c9e1d5;color:#146653}
+#matchup{gap:12px}
+#matchup>div:nth-child(2){flex:1}#foePic{flex-shrink:0}#go{min-width:180px}
+#go:disabled{opacity:.55;box-shadow:none}
+#gameMode{color:#146653}
+#matchup .blueprintActions{gap:6px;flex-wrap:wrap;justify-content:end}
+#opText,#threat{line-height:1.42}
+#matchup .blueprintActions button{font-size:13px}
+#rack .bin .fee{max-width:90%}
+@media(max-height:805px) and (min-width:821px){body[data-mode="league"] #rack[data-kind="车身"] .bin canvas{height:48px}#launchCheck{min-height:34px;padding:5px 11px}.work{min-height:270px}}
+@media(max-width:970px){#saving{display:none}#modes button{min-width:80px;padding:6px 10px;font-size:13px}#go{min-width:140px;padding:10px}#opText{display:none}#gaugeTrack{width:50px}#launchCheck{gap:6px;font-size:12px}#matchup .blueprintActions{max-width:190px}}
+@media(max-width:820px){header{flex-wrap:wrap;gap:8px}#modes{order:3}#launchCheck{min-height:32px;padding:5px 9px}#gaugeTrack{width:55px}#modes button{min-height:29px}
+body[data-mode="league"] #rack[data-kind="车身"] .bin canvas{height:35px}#rack .bin .fee{font-size:9px}#matchup .blueprintActions{justify-content:start;max-width:none}}
+@media(max-width:690px){#modes{width:100%;padding:3px}#modes button{flex:1}#fightMode{order:3;margin:auto}#launchCheck{gap:5px;padding:6px 9px}
+#launchCheck.problem .power{width:100%}#matchup{gap:6px}#matchup .blueprintActions button{padding:5px 7px;font-size:11px}#matchup #threat{font-size:10px}#go{min-width:80px}
+#rack .bin .fee{font-size:8px;left:2px;top:2px;padding:1px 2px}
+#rack[data-kind="车身"] .bin span{display:none}body[data-mode="league"] #rack[data-kind="车身"] .bin{padding-top:12px}
+#rack[data-kind="车身"]{grid-auto-rows:68px}#rack{min-height:140px}#launchCheck .power{gap:3px}#energy{min-width:70px}
+#launchCheck.problem #checkText{min-width:134px}#launchCheck button{font-size:11px;padding:3px 6px}
+#matchup .flex{gap:4px}#stars small{font-size:10px}.side .between{flex-wrap:wrap;gap:0}.side span{font-size:10px}
+#cycleMatch{order:-1}#modes{margin:0}#tray{gap:4px}
+}
+
+#launchCheck #openScout{background:#fffdf7;color:#186b5e;border-color:#bad5c9;white-space:nowrap;flex-shrink:0}
+#launchCheck.problem #openScout{display:none}
+#scout{width:min(670px,96%);max-height:91dvh;color:var(--ink);background:#fffcf6;overflow:auto}
+#focusCar{display:flex;margin:12px 0;align-items:center;gap:16px;border-radius:13px;background:#204151;padding:10px;color:white}
+#focusPic{width:34%;height:auto}
+#focusSelect{color:var(--ink);font-weight:750;min-width:120px}#focusRecord{margin:9px 0 5px;font-size:16px;color:#ffdc8b;font-weight:700}
+#focusGear,#scout .scoutNote,#scout small{font-size:12px;line-height:1.65}
+#scout .scoutNote{margin:8px 0}
+#focusGear{color:#ceede2}
+#encounters h3{font-size:14px;margin:13px 0 6px}
+#encounters .cases{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+#encounters button{display:flex;flex-direction:column;align-items:flex-start;gap:3px;background:#f5f4ec;padding:7px 8px;font-size:13px;line-height:1.4;border-radius:9px}
+#encounters button span{font-size:10px;color:#657677;font-weight:500}
+#encounters .favored button{background:#e8f4eb;border-color:#c5dfcc}
+#encounters .difficult button{background:#fff0dc;border-color:#f2dbbe}
+#encounters button:hover{border-color:#1c6863}
+#scout small{display:block;margin-top:12px}
+@media(max-width:560px){
+ #scout{padding:13px}#encounters .cases{grid-template-columns:repeat(3,minmax(0,1fr))}#focusCar{gap:5px}#focusRecord{font-size:13px}#focusGear{font-size:11px}
+ #launchCheck{font-size:11px}#launchCheck .power{gap:2px}#gaugeTrack{width:39px}#launchCheck #openScout{font-size:10px}#checkText{min-width:100px}
+}
+@media(max-width:390px){#gaugeTrack{display:none}#energy{min-width:60px}#launchCheck.problem #gaugeTrack{display:block}}
+#axles{flex-wrap:wrap}
+#axles button{font-size:12px;padding:7px 10px}
+#axles button[aria-pressed="true"]{color:white;background:var(--teal);border-color:var(--teal)}
+#wheelDeck{padding:0 14px 12px}
+#wheelLead{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:7px;font-size:13px}
+#wheelNote{font-size:12px;color:var(--teal);font-weight:600}
+#wheelPower{margin-left:auto;color:var(--sub);font-size:12px;font-variant-numeric:tabular-nums}
+#wheelNote.conflict{color:#b04422}
+#wheelStats{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));background:#f0f4ee;border-radius:10px;padding:7px 0;row-gap:6px}
+#wheelStats div{text-align:center;font-size:11px;color:var(--sub);border-left:1px solid #dbe4db}
+#wheelStats div:first-child{border-left:none}
+#wheelStats b{display:block;font-size:14px;color:var(--ink);font-variant-numeric:tabular-nums;white-space:nowrap}
+#wheelStats strong{color:var(--teal);font-weight:800}
+#wheelStats em{margin:0 3px;font-style:normal;color:#7b958c}
+@media(max-width:1020px){#wheelStats b{font-size:12px}#wheelStats em{margin:0 1px}}
+@media(max-width:620px){#axles{gap:4px}#axles button{padding:5px 7px;font-size:11px}#wheelDeck{padding:2px 8px 8px}#wheelStats{grid-template-columns:repeat(3,minmax(0,1fr))}#wheelStats div:nth-child(4){border-left:none}#wheelLead{gap:5px;font-size:11px;margin-bottom:4px}#wheelPower{font-size:10px}#wheelNote{font-size:11px}}
+#mountBar{display:flex;align-items:center;gap:12px;background:#e9eee9;padding:9px 14px;border-bottom:1px solid #dce3da;min-height:52px}
+#mountHead,#snapButton{font-size:12px;white-space:nowrap;color:#334f55}
+#snapButton{background:#fffdf7;border-color:#b7c8bb;padding:6px 9px}
+#snapButton[aria-pressed=true]{color:#146653;background:#f4fff6;border-color:#8ebaa5}
+#mountList{display:flex;flex:1;gap:7px;min-width:0}
+#mountList button{--pin:#ffb765;--deep:#8a410a;--tint:#fff1db;flex:1;min-width:0;gap:6px;padding:5px 6px;font-size:12px;background:var(--paper);border-color:#cad7cc;color:#32454e;transition:background .1s,border-color .1s}
+#mountList [data-kind=D]{--pin:#86d6ff;--deep:#0c597f;--tint:#e5f6ff}
+#mountList [data-kind=U]{--pin:#d3aeff;--deep:#6436a0;--tint:#f4eaff}
+#mountList i{min-width:20px;height:20px;display:grid;place-items:center;border-radius:50%;background:var(--pin);font-style:normal;font-size:11px;font-weight:850;color:#182d38}
+#mountList span{overflow:hidden;text-overflow:ellipsis}
+#mountList .current,#mountList .lit,#mountList button:hover,#mountList [aria-pressed=true]{background:var(--tint);border-color:var(--pin);color:var(--deep)}
+#mountList .vacant{border-style:dashed}
+#mountList .over,#mountList [aria-pressed=true]{box-shadow:inset 0 0 0 1px var(--deep)}
+#freeNote{font-size:12px;color:#415d63}
+@media(max-width:1000px){#mountBar{padding:7px 9px;gap:8px}#mountList{gap:4px}#mountList button{gap:4px;padding:5px 3px;font-size:11px}}
+@media(max-width:620px){#mountBar{gap:5px;padding:6px 7px;min-height:46px}#mountHead{display:none}#mountList button{font-size:10px;gap:3px}#mountList i{min-width:16px;height:16px;font-size:10px}#snapButton{padding:4px 5px;font-size:10px;white-space:normal;max-width:56px}#freeNote{font-size:11px}body[data-mode=free] #mountList button{flex-direction:column;gap:1px;padding:3px 0px}#mountList span{max-width:100%}}
+#scoutTabs{display:flex;gap:4px;margin:12px 0;background:#eceee8;border-radius:11px;padding:4px}
+#scoutTabs button{flex:1;background:none;border:none;padding:7px;font-size:13px}
+#scoutTabs button[aria-pressed=true]{background:#224550;color:white}
+#sortFrames{font-size:12px}
+#meterLine,#frameRows .frameRow{display:grid;grid-template-columns:16% 32% repeat(4,1fr);gap:0;align-items:center;width:100%;font-size:12px;text-align:center}
+#meterLine{position:sticky;top:-1px;background:#f1f0e8;border-radius:9px;z-index:1;padding:6px 0;color:#3f555e}
+#frameRows .frameRow{padding:4px 0;border:0;border-radius:0;border-bottom:1px solid #e1e4db;background:transparent}
+#frameRows .frameRow:hover{background:#edf4ed}
+.frameRow canvas{display:block;width:100%;height:auto}
+.frameRow span:first-of-type{text-align:left;padding-left:6px;white-space:normal}
+#frameRows .frameRow small em{font-style:normal;display:inline-block;white-space:nowrap;margin-right:4px}
+#frameRows .frameRow small{font-weight:500;color:#536875;font-size:10px;margin:2px 0 0;line-height:1.4}
+.frameRow .score{margin:0 5px;padding:5px 0;background:linear-gradient(90deg,#85c4b3 var(--rate),#e2ece5 var(--rate)) bottom/100% 4px no-repeat;font-variant-numeric:tabular-nums}
+.frameRow .total{color:#156659;font-weight:850;background-image:linear-gradient(90deg,#efab51 var(--rate),#f9e9cd var(--rate))}
+@media(max-width:550px){#meterLine,#frameRows .frameRow{grid-template-columns:17% 27% repeat(4,1fr);font-size:10.5px}#frameRows .frameRow small{font-size:9px}#frameRows .frameRow small em{margin-right:1px}#frameRows .score{margin:0 3px}#scoutTabs button{font-size:12px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+ <div class="flex brand"><canvas id="logo" width="168" height="150"></canvas><div><p class="wordmark">COOLCAT / GARAGE 05</p><h1>桌面破坏赛</h1></div></div>
+ <nav id="modes" aria-label="比赛模式"><button id="league">竞技模式</button><button id="free">自由改装</button></nav>
+ <b id="fightMode"></b>
+ <div class="flex headerOpts"><span id="saving"></span><button id="exportKit">导出蓝图</button><button id="sound" aria-label="切换音效"></button><button id="how">玩法说明</button></div>
+</header>
+<section id="garage">
+ <div class="bench panel">
+  <div class="kitbar">
+   <div class="flex"><h2>改装台</h2><select id="preset" aria-label="选择战车蓝图"></select><span id="bodyTag"></span></div>
+   <div class="flex"><button id="undo">撤销</button><button id="clear">清配件</button><button id="restore">重置</button></div>
+  </div>
+  <div id="launchCheck">
+   <div class="power"><b id="energy"></b><div id="gaugeTrack"><i id="gauge"></i></div></div>
+   <span id="checkText" role="status"></span><button id="locate">定位</button><button id="freeLink">切自由</button><button id="openScout">对阵图鉴</button>
+  </div>
+  <div class="work">
+   <canvas id="pad" tabindex="0" role="application" aria-label="战车改装区。选中车轮后换轮。其他零件可用方向键换孔，Q E 调整角度，删除键拆下"></canvas>
+   <div id="meter"><div class="flex"><span id="weight" class="tag"></span><span id="count" class="tag"></span><span id="spanAxis" class="tag"></span></div><span class="tag">车头向右 →</span></div>
+   <div id="helpLine"></div>
+  </div>
+  <div id="mountBar">
+   <b id="mountHead"></b><button id="snapButton" hidden></button>
+   <div id="mountList" role="group" aria-label="点击安装孔进行定点安装或替换"></div>
+   <span id="freeNote" hidden>可自由移动武器和装置，轮轴仍然固定</span>
+  </div>
+  <div class="controls">
+   <div class="flex"><b id="sel" hidden></b><select id="installed" aria-label="选中车上的零件"></select><button id="cycle" hidden>切换</button></div>
+   <div class="flex" id="rotBox"><label for="rot">角度</label><input id="rot" type="range" min="-180" max="180" value="0" step="1"><span id="angle"></span><button id="rotate180" title="调转 180 度">调头</button></div>
+   <div id="axles" class="flex" role="group" aria-label="选择要替换的车轮" hidden></div>
+   <div class="flex" id="toolActions"><button id="copy">复制</button><button class="remove" id="remove">拆下</button></div>
+  </div>
+  <div id="partInfo"></div>
+  <section id="wheelDeck" hidden aria-label="车轮参数">
+   <div id="wheelLead"><b id="wheelName"></b><span id="wheelNote"></span><span id="wheelPower"></span></div>
+   <div id="wheelStats" aria-live="polite"></div>
+  </section>
+ </div>
+ <aside class="panel" id="tray">
+  <div class="trayTitle"><h2>零件架</h2><span id="shelfCount"></span><button id="inspire" title="自动选一辆车再换装一件武器，可撤销">灵感车</button></div>
+  <div id="tabs" role="group" aria-label="零件分类"></div>
+  <div class="shelfNav"><input id="search" type="search" placeholder="搜索名称或效果" aria-label="搜索全部车身和配件"><button id="rackPrev" aria-label="上一页">‹</button><b id="pageText" aria-live="polite"></b><button id="rackNext" aria-label="下一页">›</button></div>
+  <div id="rack"></div>
+ </aside>
+ <div id="matchup" class="panel">
+  <canvas id="foePic" width="378" height="204"></canvas>
+  <div><div class="flex"><span class="vs">挑战</span><select id="foe" aria-label="选择对手"></select><span id="stars"></span></div><p id="opText"></p><p id="threat"></p></div>
+  <div class="flex blueprintActions"><button id="cycleMatch" title="依次试驾三组相互克制的预设，可撤销">克制试驾</button><button id="importKit">载入对手</button><button id="useKit" hidden>装到我的车</button></div><input id="blueprintFile" type="file" accept=".json,application/json" hidden><button class="primary" id="go">开战</button>
+ </div>
+</section>
+<section id="arena" class="panel" hidden>
+ <div class="hud">
+  <div class="side"><div class="between"><b>阿橘 · 我方</b><span id="aLife"></span></div><div class="life"><div id="hpA"></div></div></div>
+  <div id="timer">18.0</div>
+  <div class="side"><div class="between"><span id="bLife"></span><b id="opName"></b></div><div class="life"><div id="hpB"></div></div></div>
+ </div>
+ <div class="field"><canvas id="fight" width="2480" height="1020" aria-label="刚体战车自动对战"></canvas><div id="notice"></div></div>
+ <div class="flex" id="transport"><button id="play">暂停</button><input id="seek" type="range" min="0" max="1" value="0" step="1" aria-label="对局回放"><span id="stamp"></span><button id="speed">1×</button></div>
+ <div class="gameActions"><div><b id="headline"></b><p id="resultSub"></p></div>
+ <div class="flex"><button id="back">回车库</button><button id="retry">重赛</button><button class="primary" id="jump">弹跳</button><button class="primary" id="next" hidden>下个对手</button></div></div>
+<div id="keyMoments" hidden></div>
+</section>
+<footer><span id="tips">选择轮位更换车轮，选中武器后可以调角度。<b>十字圆点</b>标记重心。</span><span>单机试玩 · 对手为本地蓝图</span></footer>
+</main>
+<canvas id="floating" width="324" height="270"></canvas>
+<div id="toast" role="status" hidden></div>
+<dialog id="scout" aria-labelledby="scoutTitle">
+ <div class="between"><h2 id="scoutTitle">对阵图鉴</h2><button id="closeScout" aria-label="关闭图鉴">关闭</button></div>
+ <div id="scoutTabs"><button id="presetToggle">预设战绩</button><button id="frameToggle">底盘对比 · 24</button></div>
+ <div id="framePanel" hidden>
+  <div class="between"><b>同装备换底盘</b><select id="sortFrames" aria-label="底盘排序"><option value="default">按车库顺序</option><option value="3">按总分</option><option value="0">按飞旋锯得分</option><option value="1">按长尾箭得分</option><option value="2">按打桩机得分</option></select></div>
+  <p class="scoutNote">全车越野轮，武器装在最靠前的可用孔。三组装备各打其余 23 款底盘，胜 1 分，平 0.5 分。点击一行可载入该底盘的首套车库预设。</p>
+  <div id="meterLine"><b>底盘</b><b>孔位</b><b>飞旋锯<br>吹风机</b><b>长尾箭<br>锅盖盾</b><b>打桩机<br>补丁盒</b><b>总分<br> / 69</b></div>
+  <div id="frameRows"></div>
+  <small>每组均已互换左右位置，取单侧成绩，不含镜像。得分只代表这三种组合。装置默认靠后，锅盖盾靠前。此处数据供选车参考，不影响对战。</small>
+ </div>
+ <div id="presetPanel">
+ <div id="focusCar"><canvas id="focusPic" width="428" height="258"></canvas><div><select aria-label="查看预设战绩" id="focusSelect"></select><div id="focusRecord"></div><div id="focusGear"></div></div></div>
+ <p class="scoutNote">选择对手即可将双方载入改装台，可撤销。下方战绩来自 33 套原装蓝图的竞技实测，改装后胜负可能变化。</p>
+ <div id="encounters"></div>
+ <small>Chrome 实测 · 528 组对阵均已换边验证，另有 33 场同车对战全部平局。统计排除同车对战，每个对手计一次。</small>
+ </div>
+</dialog>
+<dialog id="guide">
+<div class="between"><h2>怎么打破坏赛</h2><button id="closeGuide">关闭</button></div>
+<p><b>竞技模式</b>　双方自动驾驶、自动开火、自动弹跳自救。轻型、中型、重型车身分别有 21、20、19 点功率。必须有一只车轮露出车底和一件武器。炮口和射线要避开车身，每件武器或装置须独占一个兼容孔位。功率超限时可继续改装。</p>
+<p><b>重复配件</b>　竞技中重复的非轮配件每多一件，新增费用再加 2。多把同款武器的单件威力降低。维修、拦截各有共享冷却，应急电源每车限触发一次。零件架显示再装一件的费用。</p>
+<p><b>克制试驾</b>　每次加载一组实测对阵，下一组由上局对手出战。切削武器打重甲更有效，近战专拆炮管，雷达拦弹，反射镜还能削弱光束。支点、轮径和角度都会改变结果。</p>
+<p><b>自由改装</b>　不限功率，默认按孔安装。关闭孔位吸附后可自由摆放和叠装武器、装置。重新开启吸附、进入竞技或换底盘时会自动对齐，装不下的配件会卸回架上，可点撤销。两种模式分别记录挑战胜场。</p>
+<p><b>挑选</b>　各分类数字为匹配数量，用左右箭头翻页。点击「灵感车」能得到一辆随机改装车，撤销可找回上一辆。</p>
+<p><b>装车</b>　橙孔装近战和远程武器，蓝孔装辅助装置，紫孔通用。点击孔位栏后点配件可定点安装，也能直接拖入高亮孔。占用时替换，空白处松手取消，拖出车身拆下。关掉吸附后最多 12 件，包含车轮。清配件会保留车轮。</p>
+<p><b>换轮</b>　两种模式均使用固定轮位，巡游巴士有中轮。先选车轮再点击新轮，或把新轮直接拖到旧轮上。悬停或按住新轮可对比属性。基础轮速是轮缘的目标线速度。驱动力越大越容易起步，抓地不足会打滑。实际车速还受载重和特效影响。大轮抬高底盘，前后轮径不同会改变车身倾角。</p>
+<p><b>调校</b>　重心落在轮子之间更稳。安装角从水平向右顺时针计，摆臂类会在此基础上蓄力。同车零件不互撞。方向键换到相邻空孔，关闭吸附后微调位置，Q / E 转动武器，Delete 拆下。重叠时用改装台下方的下拉框指定零件。拖动黄色旋钮可直接旋转。</p>
+<p><b>蓝图</b>　点击「导出蓝图」保存这辆车，把 JSON 文件交给朋友。对方用同一个试玩页点击「载入对手」即可挑战，也可以装到自己的车上继续改。</p>
+<p><b>决胜</b>　开战后两车自动驱动，碰撞会损坏车身和配件。车身耐久归零或翻倒超过 3.35 秒就落败。18 秒到时，竞技比较取整后的剩余耐久百分比，自由改装比较剩余点数。相同则平局。</p>
+<p><b>自救</b>　自由改装中按空格或点「弹跳」越过对手的铲子，翻车后也能试着翻回来。需要接地，每次冷却 2.8 秒。拖动进度条可以回看，点击「回到现场」再接着玩。</p>
+</dialog>
+<script src="simulation/engine.js"></script>
+<script src="simulation/catalog.js"></script>
+<script src="simulation/chassis-parts.js"></script>
+<script src="simulation/presets.js"></script>
+<script src="simulation/motion.js"></script>
+<script src="simulation/special.js"></script>
+<script src="simulation/arsenal.js"></script>
+<script src="simulation/league.js"></script>
+<script src="simulation/tuning.js"></script>
+<script src="simulation/axles.js"></script>
+<script src="simulation/mounts.js"></script>
+<script src="simulation/round.js"></script>
+<script src="render/vehicle.js"></script>
+<script src="render/chassis.js"></script>
+<script src="render/effects.js"></script>
+<script src="render/shells.js"></script>
+<script src="render/tools.js"></script>
+<script src="garage/share.js"></script>
+<script src="garage/mount-ui.js"></script>
+<script src="garage/wheel-ui.js"></script>
+<script src="garage/garage.js"></script>
+<script src="garage/bench.js"></script>
+<script src="garage/arena.js"></script>
+<script src="garage/modes.js"></script>
+<script src="garage/compare-frames.js"></script>
+<script src="garage/scout.js"></script>
+<script src="garage/app.js"></script>
+</body></html>
