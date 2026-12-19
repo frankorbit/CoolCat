@@ -23,6 +23,7 @@ extension CatRenderer {
     struct WalkerPose {
         var pose: RoamPose
         var poseAge: CGFloat = 0
+        var sitRemaining: CGFloat?
         var desktopActor = false
         // A contact tells the renderer how to interpret the existing motion
         // channels, including at zero extension between two strokes.

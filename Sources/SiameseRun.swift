@@ -26,6 +26,13 @@ struct SiameseRun {
         var limp = false
         // How much of the walking tail curl remains after push-off.
         var walkCurl: CGFloat = 0
+        var siameseGait = false
+        // Blend the shoulder ruff and the foot perspective through a pivot.
+        var chestDepth: CGFloat = 0
+        var supportWeight: CGFloat = 0
+        var seatedTail: [CGPoint] = []
+        var fold: CGFloat = 0
+        var headTilt: CGFloat = 0
         // Signed world-space projection used only by the tiger locomotion rig.
         var tigerAxis: CGFloat? = nil
     }

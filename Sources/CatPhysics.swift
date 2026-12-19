@@ -1569,6 +1569,15 @@ final class CatPhysics {
         dance.force(move, atBeat: Int(beatPhase / (2 * .pi)))
     }
 
+    func previewSiameseTurn() {
+        siamese.previewTurn(at: time)
+    }
+
+    func previewSiameseTyping() {
+        siamese.press(.j, at: time - 0.126)
+        keyGlow[.j] = 1
+    }
+
     func debugForceIdle(_ action: IdleAction, age: CGFloat) {
         debugAllowIdle = true
         idle.force(action, age: age)

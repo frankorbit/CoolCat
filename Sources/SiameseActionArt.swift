@@ -17,9 +17,29 @@ extension SiameseActionFrame {
         let art = SiameseActionArt(g: g, f: self, skin: response.skin)
         g.saveGState()
         g.concatenate(transform)
-        art.cat(showSign: false, response: response)
+        if supportWeight > 0 {
+            var joined = pose
+            joined.walkCurl = supportWeight
+            joined.siameseGait = true
+            joined.supportWeight = supportWeight
+            let detail = SiameseRunArt.JumpDetail(pitch: pitch, curl: tail2, shadow: supportWeight)
+            let shared = SiameseRunArt(g: g, time: supportClock, p: joined, jump: detail, response: response)
+            // Align the two vector styles on identical bones, switching
+            // only the lighting and silhouette while the cat is at rest.
+            let v = min(1, supportWeight * 2)
+            g.mixSiameseInk(v, first: {
+                art.cat(showSign: false, response: response)
+            }, second: { shared.draw() })
+        } else {
+            art.cat(showSign: false, response: response)
+        }
         g.restoreGState()
-        if action == .butterfly { art.butterfly() }
+        if action == .butterfly {
+            g.setAlpha(1 - supportWeight)
+            g.beginTransparencyLayer(auxiliaryInfo: nil)
+            art.butterfly()
+            g.endTransparencyLayer()
+        }
     }
 
     func draw(in g: CGContext, bounds: CGRect) {
@@ -194,7 +214,14 @@ private struct SiameseActionArt: SiameseInk {
         let p = f.pose
         let art = SiameseRunArt(
             g: g, time: f.time, p: p, jump: .init(pitch: f.pitch, curl: f.tail2, shadow: 0), bodyRotation: f.rotation, response: response)
-        tail()
+        if f.supportWeight > 0 {
+            var joined = p
+            joined.walkCurl = f.supportWeight
+            joined.siameseGait = true
+            SiameseRunArt(g: g, time: f.supportClock, p: joined, jump: art.jump, response: response).tail()
+        } else {
+            tail()
+        }
         for (leg, fore) in [(p.farRear, false), (p.farFront, true)] {
             if f.action == .climb || (f.action == .wave && fore) {
                 coat(flexed(leg, fore: fore), leg, fore: fore, far: true)

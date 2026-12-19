@@ -115,6 +115,8 @@ struct SiameseActionFrame {
     var prop = CGPoint.zero
     var propAngle: CGFloat = 0
     var power: CGFloat = 0
+    var supportWeight: CGFloat = 0
+    var supportClock: CGFloat = 0
     var points: [CGPoint] {
         [head, shoulder, waist, hip, tip] + [front, farFront, rear, farRear].flatMap { [$0.joint, $0.wrist, $0.toe] }
     }
@@ -523,5 +525,66 @@ struct SiameseActionFrame {
             tail(airborne, .init(x: 192, y: 346), .init(x: 219, y: 128), .init(x: 243, y: 218))
             blink = bounce
         }
+    }
+}
+
+extension SiameseActionFrame {
+    mutating func joinSupport(_ rest: SiameseRun.Pose, at edge: CGFloat, clock: CGFloat) {
+        let u = min(1, max(0, (0.29 - edge) / 0.24))
+        guard u > 0 else { return }
+        supportClock = clock
+        let t = u * u * (3 - 2 * u)
+        supportWeight = t
+        spine(t, rest.head, rest.shoulder, rest.waist, rest.hip, 0)
+        tail(t, rest.tailBend, tail2, rest.tailTip)
+        func chain(_ leg: SiameseRun.Leg) -> SiameseChain {
+            .init(leg.joint.x, leg.joint.y, leg.wrist.x, leg.wrist.y, leg.toe.x, leg.toe.y)
+        }
+        front.toward(chain(rest.front), t)
+        farFront.toward(chain(rest.farFront), t)
+        rear.toward(chain(rest.rear), t)
+        farRear.toward(chain(rest.farRear), t)
+        glance *= 1 - t
+        size += (1 - size) * t
+        // At touchdown a completed somersault is 2π, already upright.
+        // Only interpolate the residual angle, never unwind the full turn.
+        rotation = rotation.remainder(dividingBy: 2 * .pi) * (1 - t)
+    }
+
+    // One full stride per 148 design points. During stance the derivative
+    // of each toe's local x w.r.t. distance is exactly +1 (left-facing rig).
+    static func prowl(distance: CGFloat, age: CGFloat) -> Self {
+        var f = SiameseAction.stalk.frame(at: min(1.55, age))
+        f.offset = 0
+        let length: CGFloat = 148
+        let t = distance / length
+        let low = f.ease(0.12, 1.45)
+        let rock = sin(2 * .pi * t)
+        let dip = low * cos(4 * .pi * t)
+        f.shoulder.y += 5 * dip
+        f.hip.y -= 4 * dip
+        f.head.y += 3 * dip
+        f.tip.y += 16 * rock * low
+        f.tail2.y -= 12 * rock * low
+        func step(_ base: CGFloat, _ delay: CGFloat, _ fore: Bool, _ far: Bool) -> SiameseChain {
+            let phase = t - delay - floor(t - delay)
+            let swing = min(1, phase / 0.29)
+            let reach = swing * swing * (3 - 2 * swing)
+            let lift = sin(.pi * swing) * sin(.pi * swing)
+            let dx = length * (phase + 0.355 - reach)
+            let x = base + dx
+            let y: CGFloat = (far ? 451 : 455) - (fore ? 31 : 23) * lift
+            if fore {
+                return .init(base + 29 + dx * 0.45, 345 + 63 * low - 15 * lift,
+                             x + 15, y - 19 - 9 * lift, x, y)
+            }
+            return .init(77 + dx * 0.26 - (far ? 43 : 0), 321 + 46 * low - 9 * lift,
+                         base + 44 + dx * 0.60, 373 + 36 * low - 17 * lift, x, y)
+        }
+        f.front = step(-113 - 28 * low, 0.12, true, false)
+        f.farFront = step(-142 - 28 * low, 0.62, true, true)
+        f.rear = step(106 - 30 * low, 0.87, false, false)
+        f.farRear = step(135 - 30 * low, 0.37, false, true)
+        return f
     }
 }

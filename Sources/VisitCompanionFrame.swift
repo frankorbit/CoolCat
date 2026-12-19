@@ -175,6 +175,7 @@ extension VisitCompanion {
                              time: CGFloat, coop: VisitCoopContext) -> [RoamEvent] {
         var current = visitors[index]
         let petID = current.profile.petSpec?.id ?? current.profile.petID
+        current.roam.usesSiamesePivot = petID == SiamesePet.id
         current.roam.artMagnification = CatRenderer.desktopMagnification(for: petID)
         let artUnit = host.scale * current.roam.artMagnification
         let before = current.roam.pos

@@ -13,14 +13,14 @@ struct SiameseSit {
     let tail: [CGPoint]
     let wrapping: Bool
     private(set) var front = CGPoint(x: 287, y: 465)
-    let farFront = CGPoint(x: 229, y: 461)
+    private(set) var farFront = CGPoint(x: 229, y: 461)
 
     struct HindLeg {
         let knee, hock, paw: CGPoint
         let planted: Bool
     }
 
-    init(at t: CGFloat, limp: Bool = false) {
+    init(at t: CGFloat, limp: Bool = false, live: Bool = false, clock: CGFloat = 0) {
         if limp {
             front.x += 9
             front.y -= 23 + 7 * cos(min(1, max(0, t)) * .pi)
@@ -34,6 +34,11 @@ struct SiameseSit {
             let s = sin(.pi * ease(start, end))
             return s * s
         }
+        // Match the resting walk in the 768-wide sit study. Release the
+        // forefeet only after the haunches have taken the load.
+        let entry: CGFloat = live ? 1 - ease(0.33, 0.93) : 0
+        front.x -= 16 * entry
+        farFront.x += 13 * entry
         let down = ease(0.36, 1.35)
         let tuck = ease(0.69, 1.31)
         let lean = pulse(0.17, 0.91)
@@ -43,21 +48,25 @@ struct SiameseSit {
         fold = tuck
         tilt = ease(2.17, 2.77) + 0.10 * pulse(2.54, 2.95)
         blink = max(pulse(1.30, 1.57), pulse(3.54, 3.84))
-        let chest = CGPoint(x: 302 - 10 * lean - 5 * down, y: 266 + 8 * lean - 13 * tuck + 10 * settle + breath)
+        let chest = CGPoint(x: 302 - 10 * lean - 5 * down - 22 * entry,
+                            y: 266 + 8 * lean - 13 * tuck + 10 * settle + breath + 4 * entry)
         shoulder = chest
-        head = CGPoint(x: chest.x - 48 + 12 * down + 5 * tilt, y: chest.y - 81 + 4 * lean + 5 * tilt)
-        let pelvis = CGPoint(x: 486 - 83 * down - 14 * lean, y: 263 + 125 * down + 4 * settle)
+        head = CGPoint(x: chest.x - 48 + 12 * down + 5 * tilt - 25.5 * entry,
+                       y: chest.y - 81 + 4 * lean + 5 * tilt + 25.5 * entry)
+        let pelvis = CGPoint(x: 486 - 83 * down - 14 * lean - 13 * entry, y: 263 + 125 * down + 4 * settle + 7 * entry)
         hip = pelvis
         func leg(far: Bool) -> HindLeg {
             let step = far ? ease(0.14, 0.49) : ease(0.51, 1.01)
             let lift = sin(step * .pi)
-            let x: CGFloat = far ? 447 - 115 * step : 612 - 240 * step
+            let initial: CGFloat = live ? (far ? 519 : 490) : (far ? 447 : 612)
+            let x = initial + ((far ? 332 : 372) - initial) * step
             let y: CGFloat = (far ? 461 : 465) - (far ? 31 : 46) * lift
             let knee = CGPoint(
                 x: pelvis.x - (far ? 54 : 2) - 25 * step + (far ? 38 : -4) * tuck,
                 y: pelvis.y + 34 - 18 * tuck - 14 * lift)
             let hock = CGPoint(
-                x: (far ? 488 : 583) - (far ? 102 : 157) * step + 7 * lift,
+                x: (far ? 488 : 583) - (far ? 102 : 157) * step + 7 * lift
+                    + (live ? (far ? 53 : -79) * (1 - step) : 0),
                 y: 378 + 63 * down + 15 * tuck - 33 * lift)
             return HindLeg(knee: knee, hock: hock, paw: CGPoint(x: x, y: y), planted: step == 0 || step == 1)
         }
@@ -98,6 +107,21 @@ struct SiameseSit {
         curve[5].y += 8 * sweep
         curve[6].x += 43 * sweep
         curve[6].y -= 11 * sweep
+        if live {
+            // Sample the two curved spans at their knots. These are
+            // interpolating Catmull-Rom points, not Bezier handles.
+            let sway = 1.41 * clock
+            let rise = 6 * cos(sway-0.62)
+            let swing = 15 * sin(sway+0.35)
+            let tip = 20 * sin(sway-0.39)
+            let hook = [CGPoint(x: 487, y: 251), CGPoint(x: 539+swing*0.15, y: 229), CGPoint(x: 569+swing*0.67, y: 179),
+                        CGPoint(x: 589+swing, y: 126+rise), CGPoint(x: 619+swing*0.45+tip*0.26, y: 75+rise),
+                        CGPoint(x: 663+tip*0.74, y: 63+rise), CGPoint(x: 678+tip+9*sin(sway-1.12), y: 99+rise)]
+            for i in curve.indices {
+                curve[i].x += (hook[i].x - curve[i].x) * entry
+                curve[i].y += (hook[i].y - curve[i].y) * entry
+            }
+        }
         tail = curve
     }
 

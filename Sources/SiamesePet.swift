@@ -17,9 +17,8 @@ struct VectorCatRig {
     private var nuzzling = false
     private var lastBusy: CGFloat = 0
 
-    // The cub rises almost a full head height. Keep the interrupted gesture's
-    // original clock and wind down its joints over the incoming strike.
-    private struct CubRelease {
+    // Wind down the interrupted gesture on its own clock over the incoming strike.
+    private struct GestureRelease {
         let action: IdleAction?
         let phase: CGFloat
         let start: CGFloat
@@ -37,12 +36,12 @@ struct VectorCatRig {
             }
         }
     }
-    private var cubRelease: CubRelease?
+    private var gestureRelease: GestureRelease?
 
     mutating func press(_ key: PhysicalKey, at time: CGFloat) {
         lastBusy = time
         if idle != nil || nuzzleStart != nil {
-            cubRelease = CubRelease(action: idle, phase: actionTime, start: time,
+            gestureRelease = GestureRelease(action: idle, phase: actionTime, start: time,
                                     nuzzlePhase: nuzzleStart.map { time - $0 })
         }
         typing.press(key, at: time)
@@ -60,8 +59,8 @@ struct VectorCatRig {
         nuzzling = nuzzle
         if let start = nuzzleStart, time - start >= 6.28 { nuzzleStart = nil }
         self.idle = nuzzleStart == nil && point == nil ? idle : nil
-        if let release = cubRelease, time - release.start > 0.72 || self.idle != nil || nuzzleStart != nil || point != nil {
-            cubRelease = nil
+        if let release = gestureRelease, time - release.start > 0.72 || self.idle != nil || nuzzleStart != nil || point != nil {
+            gestureRelease = nil
         }
         if idle != nil || point != nil || nuzzleStart != nil || busy { lastBusy = time }
         if let idle { actionTime = age / idle.duration * 7.6 }
@@ -82,10 +81,9 @@ struct VectorCatRig {
     }
 
     static func head(in physics: CatPhysics, skin: VectorCatSkin?, context: CGContext?) -> CGPoint {
-        // The cub can move nearly a full head height while rising. Evaluate
-        // the rendering transform without painting or mutating the rig.
-        if skin == .tiger, let context,
-           let center = physics.siamese.draw(in: context, physics: physics, skin: .tiger, measureHead: true) {
+        // Use the same transform for low stretches, turns and the return to typing.
+        if let skin, skin == .siamese || skin == .tiger, let context,
+           let center = physics.siamese.draw(in: context, physics: physics, skin: skin, measureHead: true) {
             return center
         }
         var look = SiameseLookAround.Pose()
@@ -107,17 +105,24 @@ struct VectorCatRig {
     // Hit tests have no canvas. A one-pixel context supplies the same
     // affine transform stack as the desktop pass, with no paint operations.
     static func head(in physics: CatPhysics) -> CGPoint {
-        let tiger = CatSettings.shared.customPetID == VectorCatSkin.tiger.rawValue
-        let probe = tiger ? CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0) : nil
-        return head(in: physics, skin: tiger ? .tiger : nil, context: probe)
+        let skin = VectorCatSkin(petID: CatSettings.shared.customPetID)
+        return head(in: physics, skin: skin, context: physics.siamese.headProbe)
+    }
+
+    private let headProbe = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8,
+                                      bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0)
+
+    // Only used on a fresh, offscreen model. No OS input, keystroke stats or idle director.
+    mutating func previewTurn(at time: CGFloat) {
+        update(at: time, idle: .lookAround, age: IdleAction.lookAround.duration * 1.8 / 7.6,
+               nuzzle: false, stroke: nil)
     }
 
     @discardableResult
     func draw(in ctx: CGContext, physics: CatPhysics, skin: VectorCatSkin = .siamese,
               paintWristWrap: Bool = true, measureHead: Bool = false) -> CGPoint? {
         let now = physics.time
-        let release = skin == .tiger ? cubRelease : nil
+        let release = skin == .siamese || skin == .tiger ? gestureRelease : nil
         let age = release.map { max(0, now - $0.start) } ?? 0
         let handoff = release?.action == .patMouse || release?.action == .lickPaw
         let elapsed = age * (handoff ? 1.6 : 1.08)
@@ -277,6 +282,14 @@ extension VectorCatRig {
             // straddle the wall, with room for the toes inside the panel.
             ctx.translateBy(x: 130 * frame.size, y: -320)
             frame.height = 0
+            if skin == .siamese {
+                // Stagger the hocks without displacing the gripping pads.
+                frame.rear.joint.x += 14
+                frame.rear.joint.y -= 12
+                frame.farRear.joint.x -= 10
+                frame.farRear.joint.y += 9
+                frame.waist.x += 6
+            }
             protect(&frame, pose: p)
             reaction.mirrored = direction < 0
             frame.drawLive(in: ctx, response: reaction)
@@ -285,12 +298,57 @@ extension VectorCatRig {
         var mouth = CGPoint(x: feet.x - direction * 48, y: feet.y - 54)
         let transfer = p.trick.map { min($0.time, $0.kind.duration - $0.time) }
         let landing = p.pose == .land ? (p.landProgress ?? 0.5) : 0
-        if (transfer ?? 1) < 0.05 || landing >= 0.95 {
+        let supported = (transfer ?? 1) < 0.05 || landing >= 0.95
+        if skin == .siamese && (supported || (p.trick == nil &&
+            (p.pose == .walk || p.pose == .run || p.pose == .stand))) {
+            // One articulated silhouette across the full speed range, including
+            // the planted pose at the two ends of a trick or landing.
+            var gait = p
+            if supported || p.pose == .stand {
+                gait.runBlend = 0
+                gait.moveBlend = 0
+            }
+            let step = transition(gait, cycles: cycles, scale: scale, skin: skin)
+            let heading = p.turnScale ?? p.facing
+            // Both ink passes share the same projected joints. Only the
+            // handedness of the facial markings and rim light changes.
+            let edge = min(1, abs(heading) / 0.125)
+            let opposite = edge < 0.005 ? 0.5 : 0.5 * (1 - edge * edge * (3 - 2 * edge))
+            ctx.mixSiameseInk(opposite, first: {
+                SiameseRunArt.draw(in: ctx, feet: feet, scale: scale, facing: heading,
+                                   time: p.time, pose: step, response: reaction)
+            }, second: {
+                SiameseRunArt.draw(in: ctx, feet: feet, scale: scale, facing: heading < 0 ? 1 : -1,
+                                   time: p.time, pose: step.reflected(), response: reaction)
+            })
+            mouth = CGPoint(x: feet.x + direction * (step.head.x - 25) * unit,
+                            y: feet.y + (step.head.y - 400) * unit)
+        } else if skin == .siamese && p.trick == nil && [.crouch, .air, .land].contains(p.pose) {
+            let preparation = p.crouchProgress ?? 0.5
+            let t: CGFloat
+            if p.pose == .air {
+                t = SiameseJump.takeoff + p.air * (SiameseJump.touchdown - SiameseJump.takeoff)
+            } else if p.pose == .crouch {
+                t = 0.25 + preparation * (SiameseJump.takeoff - 0.25)
+            } else {
+                t = SiameseJump.touchdown + 0.6 * landing
+            }
+            let jump = SiameseJump(at: t, limp: p.injuries.contains(.limp))
+            let braking = p.pose == .land && p.skidding
+            let source = braking ? skid(landing, limp: p.injuries.contains(.limp)) : jump.pose
+            let u = min(1, max(0, p.pose == .crouch ? 1 - preparation / 0.56 : (landing - 0.43) / 0.52))
+            let weight = u * u * (3 - 2 * u)
+            let step = source.supported(by: support(p), weight: weight)
+            let detail = SiameseRunArt.JumpDetail(pitch: jump.detail.pitch * (1 - weight), curl: jump.detail.curl,
+                                                   shadow: jump.detail.shadow * (1 - weight) + weight)
+            SiameseRunArt.draw(in: ctx, feet: feet, scale: scale, facing: p.facing,
+                               time: p.time, pose: step, jump: braking || weight == 1 ? nil : detail, response: reaction)
+        } else if supported {
             // Start and finish on the same support polygon as the first step.
             let rest = SiameseWalk.stride(phase: 0, limp: p.injuries.contains(.limp), amount: 0)
             SiameseWalkArt.draw(in: ctx, feet: feet, scale: scale, facing: p.facing,
                                 time: p.time, pose: rest, response: reaction)
-        } else if var frame = actionFrame(p) {
+        } else if var frame = actionFrame(p, skin: skin) {
             if let transfer { frame.gather(at: transfer) }
             if skin == .tiger && p.pose == .sign && holdingBoard {
                 // The foreground grip is painted with the board. Fold both
@@ -306,6 +364,15 @@ extension VectorCatRig {
             ctx.scaleBy(x: strike * unit, y: unit)
             ctx.translateBy(x: 0, y: -470)
             reaction.mirrored = strike < 0
+            if skin == .siamese {
+                // Keep the action skeleton but let its resting joints and
+                // paint converge on the very same gait as the next step.
+                if let transfer {
+                    frame.joinSupport(support(p), at: transfer, clock: p.time)
+                } else if p.pose == .curl {
+                    frame.joinSupport(support(p), at: 0.05 + 0.72 * p.curl, clock: p.time)
+                }
+            }
             frame.drawLive(in: ctx, response: reaction)
             ctx.restoreGState()
             let head = frame.head.applying(frame.transform)
@@ -316,23 +383,32 @@ extension VectorCatRig {
                                time: p.time, pose: settle(braking, progress: landing, pose: p), response: reaction)
         } else if tigerStride {
             // One set of bones spans rest, acceleration, full gallop and reversal.
-            let step = transition(p, cycles: cycles, scale: scale, tiger: true)
+            let step = transition(p, cycles: cycles, scale: scale, skin: skin)
             SiameseRunArt.draw(in: ctx, feet: feet, scale: scale, facing: -1,
                                 time: p.time, pose: step, response: reaction)
             mouth = CGPoint(x: feet.x + (step.head.x - 46 + 32.5 * reaction.frontal) * unit,
                             y: feet.y + (step.head.y - 492) * unit)
         } else if transitioning(p) && (p.runBlend ?? (p.pose == .run ? 1 : 0)) > 0.125 {
-            let step = transition(p, cycles: cycles, scale: scale)
+            let step = transition(p, cycles: cycles, scale: scale, skin: skin)
             let facing: CGFloat = (p.turnScale ?? p.facing) < 0 ? -1 : 1
             SiameseRunArt.draw(in: ctx, feet: feet, scale: scale, facing: facing,
                                time: p.time, pose: step, response: reaction)
         } else {
             switch p.pose {
             case .sit:
-                let s = SiameseSit(at: p.poseAge, limp: p.injuries.contains(.limp))
+                let live = skin == .siamese
+                let rise = max(0, (p.sitRemaining ?? 10) - 1.0/60) * 3.05
+                let age = live ? min(p.poseAge, rise) : p.poseAge
+                let s = SiameseSit(at: age, limp: p.injuries.contains(.limp), live: live, clock: p.time)
                 let size = CGSize(width: SiameseSit.stage.width * unit, height: SiameseSit.stage.height * unit)
                 let rect = CGRect(x: feet.x - size.width / 2, y: feet.y - 500 * unit, width: size.width, height: size.height)
-                s.draw(in: ctx, bounds: rect, facing: p.facing, response: reaction)
+                if live {
+                    let step = s.approach(standing: support(p))
+                    SiameseRunArt.draw(in: ctx, feet: feet, scale: scale, facing: p.facing,
+                                       time: p.time, pose: step, response: reaction)
+                } else {
+                    s.draw(in: ctx, bounds: rect, facing: p.facing, response: reaction)
+                }
                 mouth = CGPoint(x: feet.x + direction * (s.head.x - 409) * unit, y: feet.y + (s.head.y - 410) * unit)
             case .crouch, .air, .land:
                 let t: CGFloat
@@ -395,7 +471,15 @@ extension VectorCatRig {
         frame.front.joint.x += 6 * load
     }
 
-    private static func actionFrame(_ p: Walker) -> SiameseActionFrame? {
+    static func support(_ p: Walker) -> SiameseRun.Pose {
+        var planted = p
+        planted.turnScale = nil
+        planted.runBlend = 0
+        planted.moveBlend = 0
+        return transition(planted, cycles: 0, scale: walkerScale)
+    }
+
+    private static func actionFrame(_ p: Walker, skin: VectorCatSkin) -> SiameseActionFrame? {
         if let trick = p.trick {
             let action: SiameseAction
             switch trick.kind {
@@ -417,10 +501,41 @@ extension VectorCatRig {
         }
         switch p.pose {
         case .stalk:
+            if skin == .siamese {
+                let distance = p.phase / (2 * .pi) * RoamDirector.creepStride * SiameseRun.units / walkerScale
+                return .prowl(distance: distance, age: p.poseAge)
+            }
             var frame = SiameseAction.stalk.frame(at: min(3.7, p.poseAge))
             frame.offset = 0
             return frame
-        case .wiggle: return SiameseAction.wiggle.frame(at: 0.8 + min(1.6, p.poseAge))
+        case .wiggle:
+            var f = SiameseAction.wiggle.frame(at: 0.8 + min(1.6, p.poseAge))
+            if skin == .siamese {
+                // Lower the sternum between two visible, planted forepaws.
+                f.head.y -= 23
+                f.shoulder.y -= 14
+                f.front.toe.x -= 38
+                f.front.wrist.x -= 24
+                f.farFront.toe.x -= 51
+                f.farFront.wrist.x -= 35
+                f.farRear.toe.x += 17
+                f.farRear.joint.y -= 8
+                // Transfer from the last creeping step before loading the
+                // hind legs for the pounce. No restart of the paw cycle.
+                if p.poseAge < 0.25 {
+                    let d = p.phase / (2 * .pi) * RoamDirector.creepStride * SiameseRun.units / walkerScale
+                    let last = SiameseActionFrame.prowl(distance: d, age: 1.55)
+                    let u = max(0, p.poseAge / 0.25)
+                    let hold = 1 - u * u * (3 - 2 * u)
+                    f.spine(hold, last.head, last.shoulder, last.waist, last.hip, last.pitch)
+                    f.tail(hold, last.tail1, last.tail2, last.tip)
+                    f.front.toward(last.front, hold)
+                    f.farFront.toward(last.farFront, hold)
+                    f.rear.toward(last.rear, hold)
+                    f.farRear.toward(last.farRear, hold)
+                }
+            }
+            return f
         case .sign: return SiameseAction.sign.frame(at: min(1.5, p.poseAge))
         case .curl: return SiameseAction.sleep.frame(at: p.curl * (2.55 + 0.74 * sin(p.time * 0.6)))
         case .pawShake: return SiameseAction.pawSnow.frame(at: p.shake * SiameseAction.pawSnow.duration)

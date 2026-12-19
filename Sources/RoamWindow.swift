@@ -119,6 +119,7 @@ extension RoamWindow {
             petting: decor.petting, musicBeat: decor.musicBeat,
             musicNotes: decor.musicNotes, headphones: decor.headphones
         )
+        pose.sitRemaining = roam.sitRemaining
         pose.trick = roam.trick
         if let look { pose.apply(look) }
         pose.injuries = decor.injuries

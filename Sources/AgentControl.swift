@@ -695,11 +695,19 @@ enum CustomPetPreviewRenderer {
             ("正脸", { _ in }),
             ("侧头 · 耳机", { p in
                 p.headphonesOn.value = 1
+                if normalized.id == SiamesePet.id {
+                    p.previewSiameseTurn()
+                    return
+                }
                 p.headYaw.value = -0.7
                 p.headPitch.value = -0.2
                 p.headTilt.value = -0.08
             }),
             ("打字", { p in
+                if normalized.id == SiamesePet.id {
+                    p.previewSiameseTyping()
+                    return
+                }
                 let l = KeyboardLayout.canvasPoint(for: .j)
                 let r = KeyboardLayout.canvasPoint(for: .f)
                 p.leftPaw.x.value = l.x; p.leftPaw.y.value = l.y

@@ -290,6 +290,90 @@ for facing: CGFloat in [-1, 1] {
         heights.append(height)
     }
 }
+// Probe the actual reversal and both joints of the action handoff, not
+// just the ends of the route or the old walk / run blend threshold.
+do {
+    func delta(_ a: CatRenderer.WalkerPose, _ b: CatRenderer.WalkerPose) -> Int {
+        let left = pixels(walker(a)), right = pixels(walker(b))
+        return stride(from: 3, to: left.count, by: 4).reduce(0) { n, i in
+            n + (abs(Int(left[i]) - Int(right[i])) >= 64 ? 1 : 0)
+        }
+    }
+    for side: CGFloat in [-1, 1] {
+        var p = basic
+        p.facing = side
+        for k in [RoamPose.walk, .run] {
+            p.pose = k
+            for injury in [false,true] {
+                p.injuries = injury ? [.limp] : []
+                for n in 0..<8 {
+                    p.phase = CGFloat(n) * .pi / 4
+                    var left = p, right = p
+                    left.turnScale = -0.0001
+                    right.turnScale = 0.0001
+                    let a = SiamesePet.transition(left, cycles: p.phase/(2 * .pi), scale: SiamesePet.walkerScale)
+                    let b = SiamesePet.transition(right, cycles: p.phase/(2 * .pi), scale: SiamesePet.walkerScale)
+                    for (l, r) in [(a.head,b.head), (a.front.toe,b.front.toe), (a.farFront.toe,b.farFront.toe),
+                                   (a.rear.toe,b.rear.toe), (a.farRear.toe,b.farRear.toe), (a.tailTip,b.tailTip)] {
+                        precondition(hypot(l.x+r.x,l.y-r.y) < 0.2, "Pivot swapped a joint")
+                    }
+                    precondition(delta(left,right) < 50, "Pivot flipped the silhouette")
+                }
+            }
+        }
+        p.injuries = []
+        p.pose = .stand
+        for kind in RoamDirector.Trick.allCases {
+            for start in [false,true] {
+                var a = p, b = p
+                a.trick = (kind, start ? 0.0499 : kind.duration-0.0499)
+                b.trick = (kind, start ? 0.0501 : kind.duration-0.0501)
+                precondition(delta(a,b) < 50, "Changed leg shape at \(kind) handoff")
+            }
+        }
+        for brake in [false,true] {
+            var a = p, b = p
+            a.pose = .land
+            a.skidding = brake
+            a.landProgress = 0.9499
+            b = a
+            b.landProgress = 0.9501
+            precondition(delta(a,b) < 50)
+        }
+        var s = p
+        s.pose = .sit
+        s.poseAge = 4
+        s.sitRemaining = 0.01
+        precondition(delta(s,p) < 50)
+        s.pose = .crouch
+        s.crouchProgress = 0
+        precondition(delta(s,p) < 50)
+    }
+    // A completed turn must not unwind through a second revolution
+    // when the landing joins the planted pose.
+    for i in 0...16 {
+        let edge = CGFloat(i) / 60
+        let duration = RoamDirector.Trick.backflip.duration
+        var f = SiameseAction.flip.frame(at: (1-edge/duration)*SiameseAction.flip.duration)
+        f.gather(at: edge)
+        f.joinSupport(SiamesePet.support(basic), at: edge, clock: 2)
+        precondition(abs(f.rotation) < 0.01, "Backflip rewound on landing")
+    }
+    var steps = 0
+    for i in 0..<296 {
+        let a = SiameseActionFrame.prowl(distance: CGFloat(i), age: 4)
+        let b = SiameseActionFrame.prowl(distance: CGFloat(i+1), age: 4.01)
+        for (l,r) in [(a.front,b.front),(a.farFront,b.farFront),(a.rear,b.rear),(a.farRear,b.farRear)] {
+            if l.toe.y == r.toe.y && l.toe.y >= 451 {
+                precondition(abs(r.toe.x - l.toe.x - 1) < 0.001, "Sliding support paw")
+                steps += 1
+            }
+        }
+    }
+    precondition(steps > 750)
+    print("PASS: projected turn, stand / sit, jump, five trick seams and prowl support")
+}
+
 var route = RoamDirector(random: { 0.72 })
 route.artMagnification = magnification
 let testFloor = RoamSurface(id: 0, minX: 0, maxX: 1440, y: 24)
@@ -371,6 +455,75 @@ func advance(_ model: CatPhysics, _ i: Int, mouse: Bool = false, keys: [Physical
         leftMouseDown: mouse, rightMouseDown: false, lastMouseMoveTime: mouse ? t : 0,
         lastMouseClickTime: mouse ? t : 0, lastKeyActivityTime: keys.isEmpty ? 90 : t)
     model.step(dt: 1/60, windowFrameInScreen: .zero, scripted: input)
+}
+// Exercise the integrated rig. Testing the gesture curves independently
+// misses a dropped release, a stale hit ellipse or a renderer swap.
+do {
+    func changedAlpha(_ a: CGImage, _ b: CGImage) -> Int {
+        let lhs = pixels(a), rhs = pixels(b)
+        precondition(lhs.count == rhs.count)
+        var count = 0
+        for i in stride(from: 3, to: lhs.count, by: 4) {
+            if abs(Int(lhs[i]) - Int(rhs[i])) >= 64 { count += 1 }
+        }
+        return count
+    }
+    let phases: [(IdleAction, CGFloat)] = [
+        (.stretch, 0.41), (.lookAtTail, 0.37), (.lickPaw, 0.28), (.patMouse, 0.32),
+        (.knead, 0.215), (.lookAround, 0.38), (.slowBlink, 0.28), (.yawn, 0.325)
+    ]
+    for (action, phase) in phases {
+        let model = CatPhysics()
+        model.debugNight = false
+        model.debugHoliday = HolidaySeason.none
+        model.debugForceIdle(action, age: action.duration * phase)
+        for i in 0...2 { advance(model, i) }
+        let old = seated(model)
+        if action == .stretch {
+            func hit(_ x: CGFloat, _ y: CGFloat) -> CatHitZone {
+                CatRenderer.hitTest(point: CGPoint(x: x, y: y), physics: model, showPermissionPill: false)
+            }
+            precondition(hit(150, 190) == .head && hit(152, 100) == .none)
+        }
+        model.debugAllowIdle = false
+        model.triggerKeyDown(.j, at: 100.05)
+        advance(model, 3, keys: [.j])
+        let first = seated(model)
+        precondition(model.currentIdleAction == nil && (model.keyGlow[.j] ?? 0) > 0)
+        precondition(changedAlpha(old, first) < 1500, "Dropped gesture: \(action)")
+        for i in 4...49 { advance(model, i, keys: [.j]) }
+        precondition(changedAlpha(old, seated(model)) > 1500, "Stuck gesture: \(action)")
+    }
+    for direction: CGFloat in [-1, 1] {
+        for phase: CGFloat in [0, 1.5, 3, 4.5] {
+            var p = basic
+            p.facing = direction
+            p.phase = phase
+            p.moveBlend = 1
+            p.pose = .run
+            p.runBlend = 0.1249
+            let slow = walker(p)
+            p.runBlend = 0.1251
+            precondition(changedAlpha(slow, walker(p)) < 40, "Walk/run contour jump")
+            p.runBlend = 1
+            precondition(changedAlpha(slow, walker(p)) > 300, "Missing gallop")
+        }
+    }
+    let url = output.appendingPathComponent("siamese-preview.png")
+    try CustomPetPreviewRenderer.render(spec, to: url.path)
+    let sheet = NSBitmapImageRep(data: try Data(contentsOf: url))!.cgImage!
+    func tile(_ i: Int) -> CGImage {
+        sheet.cropping(to: CGRect(x: i * 720 + 100, y: 365, width: 430, height: 200))!
+    }
+    // Exclude labels and headphones. A resting paw must not pass as typing.
+    func tileData(_ i: Int) -> Data {
+        let image = tile(i)
+        return pixels(canvas(430, 200) { $0.draw(image, in: CGRect(x: 0, y: 0, width: 430, height: 200)) })
+    }
+    let neutral = tileData(0), typing = tileData(2)
+    let shifted = zip(neutral, typing).filter { abs(Int($0.0) - Int($0.1)) > 12 }.count
+    precondition(shifted > 5000, "Typing preview did not reach the keys")
+    print("PASS: 8 gesture releases, stretch hit zones, mirrored speed transitions and typing preview")
 }
 // A visiting Siamese must use its own look even when a neutral sprite
 // pack is present and the host's accessory setting differs.
@@ -474,7 +627,12 @@ do {
         model.debugNight = false
         MyInjuries.shared.state.add([.bump], at: Date())
         for i in 0..<174 { advance(model, i) }
-        let offset = SiamesePet.head(in: model).y - 123
+        // Measure the injury relative to the same frame's breathing/tilt.
+        let injured = MyInjuries.shared.state
+        let injuredY = SiamesePet.head(in: model).y
+        MyInjuries.shared.state = InjuryState()
+        let offset = injuredY - SiamesePet.head(in: model).y
+        MyInjuries.shared.state = injured
         precondition(enabled ? offset > 12 : abs(offset) < 1, "idle reflex, enabled=\(enabled), y=\(offset)")
         model.triggerKeyDown(.j, at: 102.9)
         advance(model, 174, keys: [.j])

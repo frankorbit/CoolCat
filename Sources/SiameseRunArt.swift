@@ -60,6 +60,55 @@ struct SiameseRunArt: SiameseInk {
                 // Keep the shoulder shadow continuous across the torso.
                 light.limb(p.front.root, p.front.joint, radius: 32, power: 0.55)
             }
+            if skin == .siamese {
+                // Two planes of fur follow the ribcage, separate from the
+                // leg shading. Work in the spine basis even on a vertical wall.
+                let reach = hypot(h.x - s.x, h.y - s.y)
+                let strength = (1 - p.chestDepth) * min(1, reach / 135) * (1 - 0.56 * p.fold)
+                inside(body) {
+                    g.translateBy(x: s.x, y: s.y)
+                    g.rotate(by: axis)
+                    let m = reach * 0.5
+                    let top = (w.y-s.y)*cos(axis) - (w.x-s.x)*sin(axis)
+                    let flank = path(14, -14)
+                        .c(m*0.6, top+14, m*1.1, top+26, reach-19, -27)
+                        .q(reach-28, 8, m+13, top+19)
+                        .l(m+33, top+16)
+                        .q(m-4, top+51, 14, -14)
+                    fill(flank, 0xbb6251, 0.17 * strength)
+                    fill(path(18,-29).q(m,top+7,reach-22,-42)
+                        .q(m+6,top+28,18,-29), 0xfff1ce, 0.46 * strength)
+                    fill(path(10,24).q(m,top+55,reach-18,8)
+                        .l(reach+28,106).l(-32,100),0x9c4b45,0.13 * strength)
+                }
+                inside(rear) {
+                    let k = p.rear.joint
+                    g.translateBy(x: h.x, y: h.y)
+                    g.rotate(by: atan2(h.x-k.x, k.y-h.y))
+                    fill(path(-4,-50).q(-59,-29,-44,21)
+                        .q(-41,-11,-4,-50),0xfff1d3,0.62 * strength)
+                    fill(path(-35,-10).q(-41,29,7,58)
+                        .q(-29,26,-25,6).l(-31,12).q(-35,6,-35,-10),
+                         0xa35247,0.37 * strength)
+                }
+                inside(front) {
+                    let e = p.front.joint
+                    g.translateBy(x: s.x, y: s.y)
+                    g.rotate(by: atan2(s.x-e.x, e.y-s.y))
+                    fill(path(30,-18).q(57,14,23,56).l(27,40)
+                        .q(15,56,5,58).q(37,21,30,-18),0xa45143,0.30*strength)
+                    fill(path(-24,-12).q(-29,27,6,46).q(-18,15,-13,-16),
+                         0xffefd3,0.68 * strength)
+                }
+            }
+            if p.siameseGait {
+                // Tie the fur breaks and reflected light to the same moving
+                // sockets in both gaits. Foreshorten them through a turn.
+                let side = 1 - p.chestDepth
+                let elbow = p.front.joint
+                light.limb(s, elbow, radius: 36, power: 0.45 * side)
+                light.shadow(w.x, w.y + 40, 80, 36, 0.24 * side)
+            }
             light.shadow(p.head.x + 17, p.head.y + 11, 112, 61, 0.5)
         }
         // When a leg folds against the flank the coat blend can reach
@@ -96,16 +145,17 @@ struct SiameseRunArt: SiameseInk {
         Self(g: g, time: time, p: pose, jump: jump, response: response).draw()
     }
 
-    private func draw() {
+    func draw() {
         let legs = [p.front, p.farFront, p.rear, p.farRear]
         let float = min(1, (455 - legs.map { $0.toe.y }.max()!) / 95)
         let shadow = jump?.shadow ?? 1
-        glow(jump == nil ? 0 : -54, 467, jump == nil ? 265 - 60 * float : 203, 11, 0x522539, (0.18 - 0.09 * float) * shadow)
+        let airWeight = jump == nil ? 0 : 1 - p.supportWeight
+        glow(-54 * airWeight, 467, (265 - 60 * float) * (1 - airWeight) + 203 * airWeight, 11, 0x522539, (0.18 - 0.09 * float) * shadow)
         for leg in legs {
             glow(leg.toe.x, leg.toe.y > 451 ? 469 : 463, 57, 6, 0x4a2631, 0.29 * shadow * max(0, (leg.toe.y - 414) / 41))
         }
         tail()
-        let back = limb(p.farRear, fore: false)
+        let back = limb(p.farRear, fore: false, far: true)
         let other = limb(p.farFront, fore: true, far: true)
         drawLeg(back, p.farRear, fore: false, far: true)
         drawLeg(other, p.farFront, fore: true, far: true)
@@ -153,7 +203,7 @@ struct SiameseRunArt: SiameseInk {
             // Let the folded forearm pass in front of the breast.
             g.saveGState()
             g.translateBy(x: s.x - 48, y: s.y - 34)
-            g.scaleBy(x: 0.84, y: 0.78)
+            g.scaleBy(x: 1 - 0.16 * airWeight, y: 1 - 0.22 * airWeight)
             g.translateBy(x: 48 - s.x, y: 34 - s.y)
             ruff()
             g.restoreGState()
@@ -167,6 +217,10 @@ struct SiameseRunArt: SiameseInk {
             g.restoreGState()
         } else {
             ruff()
+        }
+        if p.fold > 0 {
+            glow(p.hip.x, 469, 101, 10, 0x54212d, 0.22 * p.fold)
+            if p.seatedTail.count == 7 && p.seatedTail[6].x < p.hip.x + 174 { tail(wrapping: true) }
         }
         // Seat the wrap above the paw, even at maximum foreshortening.
         var cuff = p.front.wrist
@@ -185,24 +239,26 @@ struct SiameseRunArt: SiameseInk {
         let a = p.shoulder
         let b = p.waist
         let c = p.hip
-        if p.tigerAxis != nil {
+        if p.tigerAxis != nil || p.siameseGait {
             // One smooth contour from rump to shoulder. Two capsules left
             // a notch at the waist and exposed their caps during gallop.
             let l = a.x < c.x ? a : c
             let r = a.x < c.x ? c : a
             let width = r.x - l.x
-            let side = min(1, width / 135)
+            let side = max(p.fold, min(1, width / 135))
             let mid = (l.y + r.y) * 0.5
             let flex = min(32, max(-36, b.y - mid)) * side
             let left = mid + (l.y - mid) * side
             let right = mid + (r.y - mid) * side
             let top = flex * 1.06 + 7 * side
-            let low = flex * 0.72 - 13 * side
+            let low = flex * 0.72 - 13 * side + 48 * p.fold
+            let sit = p.fold
             return path(l.x - 66, left)
                 .c(l.x - 66, left-42, l.x-36, left-68, l.x, left-68)
-                .c(l.x+width*0.36, left-68+top, r.x-width*0.36, right-68+top, r.x, right-68)
-                .c(r.x+37, right-68, r.x+66, right-40, r.x+66, right)
-                .c(r.x+66, right+36, r.x+38, right+61, r.x, right+61)
+                .c(l.x+width*0.36, left-68+top+42*sit, r.x-width*0.36+23*sit, right-68+top-52*sit,
+                   r.x+12*sit, right-68-15*sit)
+                .c(r.x+37+35*sit, right-68, r.x+66+13*sit, right-40, r.x+66+11*sit, right)
+                .c(r.x+66+11*sit, right+36, r.x+38, right+61+20*sit, r.x, right+61+15*sit)
                 .c(r.x-width*0.38, right+61+low, l.x+width*0.38, left+61+low, l.x, left+61)
                 .c(l.x-36, left+61, l.x-66, left+38, l.x-66, left)
         }
@@ -245,8 +301,8 @@ struct SiameseRunArt: SiameseInk {
 
     func limb(_ leg: SiameseRun.Leg, fore: Bool, far: Bool = false) -> CGPath {
         let result = CGMutablePath()
-        let r: CGFloat = fore ? 48 : 55
-        let elbow: CGFloat = jump == nil ? (fore ? 28 : 36) : (fore ? 24 : 31)
+        let r: CGFloat = (fore ? 48 : 55) - p.chestDepth * (fore ? 13 : 22)
+        let elbow: CGFloat = jump == nil && !p.siameseGait ? (fore ? 28 : 36) : (fore ? 24 : 31)
         let wrist: CGFloat = p.tigerAxis != nil ? (fore ? 19 : 22) : (fore ? 17 : 19)
         let pad: CGFloat = 15
         // Adjacent round spans share a solid cap. A folded wrist retains
@@ -258,7 +314,7 @@ struct SiameseRunArt: SiameseInk {
             result.addPath(LimbSpan(leg.joint, elbow, leg.wrist, wrist, bend: fore ? 0.13 : -0.16).path)
         }
         result.addPath(LimbSpan(leg.wrist, wrist, leg.toe, pad, bend: fore ? -0.15 : 0.14).path)
-        let extensionX: CGFloat = (-3 - 8 * flatness(leg, fore: fore, range: 40)) * (p.tigerAxis ?? 1)
+        let extensionX: CGFloat = (-3 - 8 * flatness(leg, fore: fore, range: 40)) * (p.tigerAxis ?? (1 - p.chestDepth))
         let padEnd = point(leg.toe.x + extensionX, leg.toe.y + 1.7)
         result.addPath(LimbSpan(leg.toe, pad, padEnd, 12.8).path)
         return result
@@ -266,7 +322,7 @@ struct SiameseRunArt: SiameseInk {
 
     private func flatness(_ leg: SiameseRun.Leg, fore: Bool, range: CGFloat = 41) -> CGFloat {
         let contact = max(0, min(1, (leg.toe.y - 410) / range))
-        if jump == nil { return contact }
+        if jump == nil || p.siameseGait { return contact }
         // The rear feet roll onto the tips of the toes at launch.
         return fore ? contact : contact * min(1, max(0, (leg.wrist.x - leg.toe.x + 8) / 45))
     }
@@ -279,7 +335,7 @@ struct SiameseRunArt: SiameseInk {
         if far { stroke(shape, 0x843f2e, 2.9) }
         var palette =
             far ? [0xc08263, 0xe1a278, 0xc98761, 0x905137, 0x633226] : [0xffe2bc, 0xffd4ab, 0xe9a77e, 0xa55f40, 0x663226]
-        if jump != nil, !far {
+        if jump != nil, !far, !p.siameseGait {
             palette = [0xffe2bc, 0xffd4ab, 0xffcc9f, 0xe69d72, 0xab6343, 0x733927]
         }
         palette = skin.ramp(far ? .farLeg : .coat, palette)
@@ -292,7 +348,7 @@ struct SiameseRunArt: SiameseInk {
                 g.drawRadialGradient(ramp, startCenter: d, startRadius: 12, endCenter: d,
                                      endRadius: max(109, length + 34), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
             }
-        } else if jump != nil {
+        } else if jump != nil && !p.siameseGait {
             // When a leg folds, shade along the lower limb instead of
             // squashing the whole coat gradient between hip and toes.
             let fold = max(0, min(1, (148 - (d.y - a.y)) / 86))
@@ -309,7 +365,10 @@ struct SiameseRunArt: SiameseInk {
                 SiameseLight(g, rotation: bodyRotation).limb(a, b, radius: fore ? 37 : 46, power: 0.62)
             }
             let light = SiameseLight(g, rotation: bodyRotation)
-            if far { fill(shape, 0x401b2c, 0.115) }
+            if p.chestDepth > 0 {
+                glow(d.x, d.y-48, 35, 115, fore ? 0xf6b388 : 0x562539, 0.5*p.chestDepth)
+            }
+            if far { fill(shape, 0x401b2c, skin == .siamese ? 0.24 : 0.115) }
             light.limb(b, c, radius: fore ? 22 : 26, power: far ? 0.55 : 0.91)
             if p.tigerAxis != nil {
                 glow(d.x, d.y, 61, 67, 0xfff2cf, 1)
@@ -321,9 +380,20 @@ struct SiameseRunArt: SiameseInk {
             light.shadow(d.x, d.y, 55, 54, skin == .tiger ? 0.21 : (far ? 0.53 : 0.46))
             light.round(d.x, d.y, 21, 16, far ? 0.42 : 0.6)
             let flat = flatness(leg, fore: fore)
+            if skin == .siamese && flat > 0 {
+                // The creases rise from the sole on a planted foot.
+                for offset: CGFloat in [-16, -4] {
+                    stroke(path(d.x + offset, d.y + 15)
+                        .q(d.x + offset + 5, d.y + 6, d.x + offset - 2, d.y - 3),
+                           0x351619, 1.5, 0.90 * flat)
+                }
+                stroke(path(d.x - 21, d.y + 9).q(d.x - 21, d.y - 4, d.x - 9, d.y - 9),
+                       0xffce7c, 2, 0.82 * flat)
+                g.setAlpha(1 - flat)
+            }
             // Rotate a planted paw through the front view instead of
             // changing the sign of a zero-length toe vector.
-            let side = p.tigerAxis ?? 1
+            let side = p.tigerAxis ?? (1 - p.chestDepth)
             let toward = (1 - side * side) * flat
             let angle = atan2((d.y - c.y) * (1 - flat) + 30 * toward,
                               (d.x - c.x) * (1 - flat) - 30 * flat * side)
@@ -336,10 +406,10 @@ struct SiameseRunArt: SiameseInk {
         }
     }
 
-    private func tail() {
+    func tail(wrapping: Bool = false) {
         let h = p.hip
         let t = p.tailTip
-        let yaw = p.tigerAxis ?? 1
+        let yaw = p.tigerAxis ?? (1 - p.chestDepth)
         let root = point(h.x + 14 * yaw, h.y - 19)
         // Split the jump curve at half time so landing, sprint and walk
         // all have two cubic spans with a common tangent at the bend.
@@ -373,11 +443,28 @@ struct SiameseRunArt: SiameseInk {
             d = point(t.x - 8 * yaw,t.y - 69)
         }
         let swing = 15 * sin(sway + 0.35)
-        let base = path(root.x,root.y)
+        var base = path(root.x,root.y)
         base.addCurve(to: blend(center,205+swing,116+rise),
                       control1: blend(a,174,234), control2: blend(b,187+swing,185+rise))
-        base.addCurve(to: blend(t,294+hook+9*sin(sway-1.12),99+rise),
-                      control1: blend(c,223+swing,47+rise), control2: blend(d,313+hook,35+rise))
+        let tipHeight: CGFloat = p.siameseGait ? 89 : 99
+        let hookHeight: CGFloat = p.siameseGait ? 15 : 35
+        base.addCurve(to: blend(t,294+hook+9*sin(sway-1.12),tipHeight+rise),
+                      control1: blend(c,223+swing,47+rise), control2: blend(d,313+hook,hookHeight+rise))
+        if p.seatedTail.count == 7 {
+            // Keep the same flowing tail when the hindquarters fold. Its
+            // last arc crosses in front only after reaching the floor.
+            let nodes = p.seatedTail
+            let start = wrapping ? 2 : 0
+            base = CGMutablePath()
+            base.move(to: nodes[start])
+            for i in start..<6 {
+                let a = nodes[max(0,i-1)], b = nodes[i], c = nodes[i+1], d = nodes[min(6,i+2)]
+                base.c(b.x+(c.x-a.x)/6,b.y+(c.y-a.y)/6,c.x-(d.x-b.x)/6,c.y-(d.y-b.y)/6,c.x,c.y)
+            }
+        }
+        g.saveGState()
+        defer { g.restoreGState() }
+        if wrapping { g.clip(to: CGRect(x: -124, y: 400, width: 222, height: 98)) }
         let tail = base.copy(strokingWithWidth: 36 - 5*curl, lineCap: .round, lineJoin: .round, miterLimit: 2)
         shade(tail, skin.ramp(.tail, [0x995340, 0x633325, 0x804331, 0x502219]), t.x, t.y - 46, h.x, h.y)
         inside(tail) {
@@ -390,6 +477,32 @@ struct SiameseRunArt: SiameseInk {
 
     func ruff() {
         if let yaw = p.tigerAxis { tigerRuff(axis: yaw); return }
+        if skin == .siamese {
+            let side = 1 - p.chestDepth
+            let x = p.shoulder.x - 42 * side
+            let y = p.shoulder.y
+            let a = p.head
+            let bib = path(a.x-43,a.y-13)
+                .c(a.x-32,a.y+20,x-61,y-37,x-60,y+10)
+                .l(x-48,y+2).q(x-55,y+21,x-36,y+37)
+                .l(x-39,y+19).q(x-31,y+44,x-12,y+50)
+                .l(x-17,y+36).q(x-7,y+49,x,y+61)
+                .q(x+11,y+45,x+17,y+32).l(x+15,y+48)
+                .q(x+34,y+36,x+38,y+20).l(x+39,y+33)
+                .q(x+56,y+17,x+52,y-5)
+                .c(x+54,y-22,a.x+49,a.y+12,a.x+58,a.y-12)
+            shade(bib, [0xa75a50,0xf4ba8e,0xffeac2,0xffefcf,0xe7a275], a.x,a.y-12,x,y+64)
+            inside(bib) {
+                fill(path(x-40,y-15).q(x-46,y+21,x-17,y+46)
+                    .q(x-34,y+6,x-27,y-15),0xba6047,0.26)
+                fill(path(x+41,y-29).q(x+15,y+17,x+19,y+45)
+                    .q(x+52,y+19,x+41,y-29),0xc06850,0.26)
+                fill(path(x-16,y-9).q(x-22,y+17,x-2,y+38)
+                    .q(x+14,y+9,x+29,y-12).q(x+2,y+14,x-16,y-9),0xfff8dc,0.83)
+            }
+            stroke(bib,0xa85640,1.55,0.9)
+            return
+        }
         let x = p.head.x
         let y = p.head.y
         let a = p.shoulder
@@ -415,7 +528,10 @@ struct SiameseRunArt: SiameseInk {
     func head() {
         g.saveGState()
         defer { g.restoreGState() }
-        g.translateBy(x: p.head.x, y: p.head.y)
+        // At frontal yaw the nose sits at x=370 in a face drawn about
+        // x=397 at half scale. Centre it on the projected skull.
+        g.translateBy(x: p.head.x + 13.5 * p.chestDepth, y: p.head.y)
+        g.rotate(by: p.headTilt)
         g.rotate(by: jump?.pitch ?? (-0.032 * p.running + 0.036 * p.running * sin(2 * .pi * p.phase)))
         // Reverse the roll with the direction of travel, not the entire head.
         if let yaw = p.tigerAxis { g.rotate(by: -0.084 * (1-yaw)) }
@@ -496,5 +612,27 @@ extension SiameseRunArt {
         bib.addCurve(to: point(head.x+55,head.y-11),control1: point(x+61,y-24),control2: point(head.x+47,head.y+7))
         shade(bib, [0xb9745b,0xffdfc6,0xfffaef,0xffefd3,0xe8b18d], head.x,head.y-24,x,y+55)
         stroke(bib,0xc37151,1.2,0.64)
+    }
+}
+
+extension CGContext {
+    // Interpolate premultiplied ink in isolation. Two source-over passes
+    // would make opaque fur translucent at the midpoint.
+    func mixSiameseInk(_ amount: CGFloat, first: () -> Void, second: () -> Void) {
+        if amount <= 0 { first(); return }
+        if amount >= 1 { second(); return }
+        saveGState()
+        beginTransparencyLayer(auxiliaryInfo: nil)
+        setAlpha(1 - amount)
+        beginTransparencyLayer(auxiliaryInfo: nil)
+        first()
+        endTransparencyLayer()
+        setAlpha(amount)
+        setBlendMode(.plusLighter)
+        beginTransparencyLayer(auxiliaryInfo: nil)
+        second()
+        endTransparencyLayer()
+        endTransparencyLayer()
+        restoreGState()
     }
 }

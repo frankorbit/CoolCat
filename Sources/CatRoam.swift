@@ -418,6 +418,12 @@ struct RoamDirector {
     private(set) var gaitPhase: CGFloat = 0
     /// 本机侧身画面相对标准漫游画布的倍率。不改变世界速度、跳跃距离和客人坐标。
     var artMagnification: CGFloat = 1
+    var usesSiamesePivot = false
+    // Finish rising on the same surface, before the route starts moving.
+    var sitRemaining: CGFloat? {
+        if case .sit(let left) = activity { return left }
+        return nil
+    }
     /// 同样的路程，大猫迈的步数更少，支撑爪才能停在地面上。
     var artPhase: CGFloat { gaitPhase / artMagnification }
     private(set) var surfaceID: Int?
@@ -949,7 +955,10 @@ struct RoamDirector {
             } else {
                 currentSpeed = max(targetSpeed, currentSpeed - decel * dt)
             }
-            let step = min(dist, currentSpeed * k * dt)
+            // Pivot over the support paw before accelerating out of a U-turn.
+            let turn = min(1, max(0, (turnScale * facing + 0.25) / 1.25))
+            let drive = usesSiamesePivot ? turn * turn * (3 - 2 * turn) : 1
+            let step = min(dist, currentSpeed * k * dt * drive)
             pos.x += step * facing
             // 飞奔步幅约 88 点（~2.7 次轻快大跳/秒），走路步幅约 44 点
             gaitPhase += step / ((run ? Self.runStride : Self.walkStride) * k) * .pi * 2
@@ -1233,7 +1242,9 @@ struct RoamDirector {
             let u = min(1, abs(target - pos.x) / max(1, 6 * lastScale))
             moveBlend = min(moveBlend, u * u * (3 - 2 * u))
         }
-        let turnStep = (runBlend > 0.35 ? 14 : 9.5) * dt
+        // Give the enlarged rig time for two separate paw placements.
+        let rate: CGFloat = usesSiamesePivot ? (runBlend > 0.35 ? 6.5 : 5.0) : (runBlend > 0.35 ? 14 : 9.5)
+        let turnStep = rate * dt
         if turnScale < facing {
             turnScale = min(facing, turnScale + turnStep)
         } else if turnScale > facing {

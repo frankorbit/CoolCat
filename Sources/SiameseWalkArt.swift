@@ -663,16 +663,17 @@ struct SiameseFace: SiameseInk {
 
     func draw() {
         ears()
-        let face = path(192, 290)
+        let facing = skin == .siamese ? frontal : 0
+        let face = path(192, 290 + 33 * facing)
             .c(249, 305, 215, 195, 355, 170)
             .q(343, 150, 366, 117).q(351, 151, 374, 164)
             .q(364, 99, 444, 101).q(389, 112, 393, 161)
             .q(411, 124, 458, 145).q(414, 137, 408, 172)
-            .c(526, 209, 489, 342, 563, 349)
-            .q(536, 369, 504, 371).l(528, 375)
+            .c(526, 209, 489, 342, 563 - 15*facing, 349 - 26*facing)
+            .q(536-20*facing, 369-11*facing, 504, 371-13*facing).l(528-13*facing, 375-10*facing)
             .q(328, 433, 294, 401)
             .q(216, 349, 202, 322).l(222, 330)
-            .q(198, 311, 192, 290)
+            .q(198, 311+22*facing, 192, 290+33*facing)
         shade(face, skin.ramp(.coat, [0xffe4b7, 0xfff3d1, 0xffe0b7, 0xffceaa, 0xc08574]), 311, 102, 386, 420)
         inside(face) {
             glow(473, 254, 105, 159, 0xe48d69, 0.44)
@@ -758,7 +759,64 @@ struct SiameseFace: SiameseInk {
         }
     }
 
+    // Use one ear silhouette in the frontal plane. Both ear bases stay
+    // behind the forehead as they fan out, even with an ear dressing.
+    private func pivotEars() {
+        let u = frontal
+        let upright = min(1, u * 1.18)
+        for right in [false,true] {
+            g.saveGState()
+            defer { g.restoreGState() }
+            func mix(_ x: CGFloat, _ y: CGFloat, _ a: CGFloat, _ b: CGFloat) -> CGPoint {
+                let tx = right ? 740-a : a
+                return point(x + (tx-x)*upright, y + (b-y)*upright)
+            }
+            let root = right ? point(489,241) : point(295,201)
+            let roll = right ? 0.031*sin(time*2.8+1)+0.17*sweep : 0.027*sin(time*3.1)+0.14*sweep
+            g.translateBy(x: root.x,y: root.y)
+            g.rotate(by: roll*(1-upright))
+            g.translateBy(x: -root.x,y: -root.y)
+            let a = right ? mix(525,341,225,302) : mix(236,258,225,302)
+            let b = right ? mix(591,320,171,260) : mix(197,219,171,260)
+            let c = right ? mix(658,112,148,104) : mix(225,92,148,104)
+            let tip = right ? mix(608,119,181,80) : mix(261,54,181,80)
+            let d = right ? mix(593,117,208,57) : mix(277,35,208,57)
+            let e = right ? mix(500,157,308,137) : mix(304,65,308,137)
+            let base = right ? mix(415,197,358,185) : mix(394,180,358,185)
+            let ear = path(a.x,a.y)
+            ear.addCurve(to: tip,control1:b,control2:c)
+            ear.addCurve(to: base,control1:d,control2:e)
+            shade(ear,[0x8c493c,0x522620,0x793b30],tip.x,tip.y,a.x,a.y)
+            stroke(ear,0x53231d,2.8)
+            g.saveGState()
+            g.translateBy(x: tip.x,y: tip.y+14)
+            g.scaleBy(x:0.74,y:0.86)
+            g.translateBy(x:-tip.x,y:-tip.y)
+            shade(ear,[0xe99176,0xae564a,0x693029],tip.x,tip.y,a.x,a.y)
+            stroke(ear,0x713128,2.5)
+            g.restoreGState()
+            let tx = (a.x+base.x)*0.5
+            let ty = (a.y+base.y)*0.5
+            g.saveGState()
+            let cx = tx + (tip.x-tx)*0.32
+            let cy = ty + (tip.y-ty)*0.32
+            g.translateBy(x:cx,y:cy)
+            g.rotate(by: atan2(tip.y-ty,tip.x-tx) + .pi/2)
+            g.scaleBy(x:right ? -1:1,y:1)
+            glow(0,-14,46,53,0xffb487,0.34)
+            stroke(path(-42,5).q(-43,-47,-8,-83),0xffc288,2.7,0.85)
+            fill(path(-34,3).q(-27,-38,-3,-44).l(-18,-23)
+                 .q(-13,-27,10,-29).l(-5,-15).q(10,-20,24,-5).l(16,23),0xffdfb7)
+            g.restoreGState()
+            if !right { earDetail?(g,ear) }
+        }
+    }
+
     private func ears() {
+        if skin == .siamese && frontal > 0 {
+            pivotEars()
+            return
+        }
         g.saveGState()
         g.translateBy(x: 295, y: 201)
         let swivel = 0.027 * sin(time * 3.1) - 0.06 * turn + 0.14 * sweep

@@ -60,9 +60,12 @@ extension VectorCatRig {
 
     // Build the pivot from joint positions, keeping the thickness of the
     // legs and skull independent of the projected length of the spine.
-    static func transition(_ p: Walker, cycles: CGFloat, scale: CGFloat, tiger: Bool = false) -> SiameseRun.Pose {
+    static func transition(_ p: Walker, cycles: CGFloat, scale: CGFloat,
+                           skin: VectorCatSkin = .siamese) -> SiameseRun.Pose {
+        let tiger = skin == .tiger
+        let siamese = skin == .siamese
         let u = 1 - min(1, abs(p.turnScale ?? 1))
-        let turn = tiger ? 0 : u * u * (3 - 2 * u)
+        let turn: CGFloat = (tiger || siamese) ? 0 : u * u * (3 - 2 * u)
         let speed = min(1, max(0, p.runBlend ?? (p.pose == .run ? 1 : 0)))
         let run = speed * speed * (3 - 2 * speed) * (1 - turn)
         let motion = tiger && p.pose == .stand ? 0 : min(1, max(0, p.moveBlend ?? 1))
@@ -71,7 +74,21 @@ extension VectorCatRig {
         let sprint = SiameseRun(cycles: 4).pose(at: SiameseRun.launch + (1 + runPhase) * SiameseRun.period, limp: limp)
         let walkPhase = (cycles * RoamDirector.walkStride / (scale * SiameseWalk.strideLength)).truncatingRemainder(dividingBy: 1)
         let walk = SiameseWalk.stride(phase: walkPhase, limp: limp, amount: motion)
-        let rest = SiameseActionFrame.walkSupport.pose
+        var support = SiameseActionFrame.walkSupport
+        if siamese {
+            // Carry the shoulder roll and opposite hip motion of the walk
+            // into the gallop. Pads stay in route coordinates during stance.
+            let weight = walk.weight
+            let chest = weight * (2.7 * cos(2 * walk.phase + 0.50) - 2.5) - 4.5 * walk.unload
+            let shoulder = 7 * weight * cos(walk.phase + 0.14)
+            let hip = 3.2 * weight * cos(2 * walk.phase + 2.85)
+            support.shoulder = support.shoulder.shifted(shoulder, chest)
+            support.hip = support.hip.shifted(5.5 * weight * cos(walk.phase + 1.32), hip)
+            support.waist.y += (chest + hip) * 0.5
+            support.head = support.head.shifted(0.23 * shoulder - 3.5 * weight,
+                                                chest * 0.31 - 5 * weight - 6 * walk.unload)
+        }
+        let rest = support.pose
         func mix(_ a: CGPoint, _ b: CGPoint, _ t: CGFloat) -> CGPoint {
             CGPoint(x:a.x + (b.x-a.x)*t, y:a.y + (b.y-a.y)*t)
         }
@@ -91,12 +108,31 @@ extension VectorCatRig {
             let x = side * (front ? 33 : 60)
             let step: CGFloat = protect ? 35 : (front ? max(0, side * (p.turnScale ?? 1)) * 48 : 0)
             let toe = body(a.toe.shifted(stride,-lift), b.toe, CGPoint(x:x,y:(front ? 455 : 435)-step))
-            let wrist = body(a.wrist.shifted(stride*0.81,-lift), b.wrist, CGPoint(x:x,y:a.wrist.y-step))
-            let joint = body(a.joint.shifted(stride*0.39,-lift*0.5),b.joint,CGPoint(x:x+9,y:a.joint.y-step/2))
-            return .init(root:body(a.root,b.root,root.shifted(side*23,7)),joint:joint,wrist:wrist,toe:toe,
+            var hand = a.wrist.shifted(stride * 0.81, -lift)
+            var bend = a.joint.shifted(stride * 0.39, -lift * 0.5)
+            if siamese {
+                // Keep a separate hock above and behind the rear toes, even
+                // when the stifle swings forward past the planted foot.
+                let flex = foot.flex
+                if front {
+                    hand = a.toe.shifted(7 + 0.89 * stride - 9 * flex, -20 - lift - 10 * flex)
+                    bend.x = a.joint.x + 0.24 * stride + 11 * flex
+                } else {
+                    hand = CGPoint(x: (far ? 157 : 120) + 0.49 * stride + 10 * flex,
+                                   y: (far ? 365 : 373) - 0.49 * lift)
+                    bend = CGPoint(x: (far ? 103 : 89) + (far ? 0.33 : 0.19) * stride - 14 * flex,
+                                   y: 316 - 9 * flex)
+                }
+            }
+            let wrist = body(hand, b.wrist, CGPoint(x:x,y:a.wrist.y-step))
+            let joint = body(bend,b.joint,CGPoint(x:x+9,y:a.joint.y-step/2))
+            let gather = siamese && far && !front ? run * min(1, max(0, (451 - toe.y) / 64)) : 0
+            return .init(root:body(a.root,b.root,root.shifted(side*23,7)),
+                         joint:joint.shifted(9*gather,12*gather),wrist:wrist.shifted(23*gather,16*gather),
+                         toe:toe.shifted(15*gather,19*gather),
                          planted:run > 0.5 ? b.planted : lift < 1)
         }
-        let stride = SiameseRun.Pose(distance:0,phase:runPhase,running:run,blink:turn*turn*0.8,
+        var stride = SiameseRun.Pose(distance:0,phase:runPhase,running:run,blink:turn*turn*0.8,
                      head:head,shoulder:shoulder,waist:body(rest.waist,sprint.waist,CGPoint(x:0,y:260)),hip:hip,
                      tailBend:body(rest.tailBend,sprint.tailBend,CGPoint(x:24,y:146)),
                      tailTip:body(rest.tailTip,sprint.tailTip,CGPoint(x:0,y:131)),
@@ -105,6 +141,10 @@ extension VectorCatRig {
                      rear:leg(rest.rear,sprint.rear,walk.rear,front:false,far:false),
                      farRear:leg(rest.farRear,sprint.farRear,walk.farRear,front:false,far:true), limp: limp,
                      walkCurl: (1-run)*(1-turn))
+        stride.siameseGait = siamese
+        if siamese, let yaw = p.turnScale, abs(yaw) < 1 {
+            return stride.pivot(yaw: yaw, destination: p.facing)
+        }
         if !tiger { return stride }
         return stride.projectTiger(heading: p.turnScale ?? p.facing, time: p.time, walk: walk)
     }
@@ -192,5 +232,121 @@ extension SiameseRun.Pose {
                      front: limb(front,true,true), farFront: limb(farFront,true,false),
                      rear: limb(rear,false,true), farRear: limb(farRear,false,false),
                      limp: limp, walkCurl: walkCurl*(1-depth), tigerAxis: side)
+    }
+}
+
+extension SiameseRun.Pose {
+    // The paw lanes are in screen space. Changing the drawing basis must
+    // never swap their identity. Lead with the chin, then the shoulder,
+    // keeping the hips and hooked tip on the trailing side for longer.
+    func pivot(yaw: CGFloat, destination: CGFloat) -> Self {
+        let local: CGFloat = yaw < 0 ? 1 : -1
+        let turn = local * destination
+        let side = sin(abs(yaw) * .pi / 2)
+        let depth = 1 - side * side
+        let u = yaw * destination
+        func project(_ a: CGPoint, _ lead: CGFloat, _ level: CGFloat) -> CGPoint {
+            CGPoint(x: a.x * side + turn * lead * depth, y: a.y + (level - a.y) * depth)
+        }
+        let chest = project(shoulder, 9, 265)
+        let rump = project(hip, 4, 248)
+        func limb(_ a: SiameseRun.Leg, _ fore: Bool, _ near: Bool) -> SiameseRun.Leg {
+            let lane: CGFloat = (near ? 1 : -1) * turn
+            let width: CGFloat = fore ? 36 : 63
+            let root = fore ? chest : rump
+            let origin = fore ? shoulder : hip
+            let x = (a.root.x - origin.x) * side + lane * (fore ? 29 : 34) * depth
+            let socket = root.shifted(x, 7)
+            let beat: CGFloat = (near == fore ? -0.38 : 0.38) + (fore ? -0.06 : 0.06)
+            let swing = max(0, 1 - abs(u - beat) / 0.43)
+            let protect = fore && near && limp
+            let lift: CGFloat = protect ? 40 : (fore && limp ? 0 : (fore ? 47 : 32) * swing * swing * (3 - 2 * swing))
+            let floor: CGFloat = (fore ? 455 : 426) - lift
+            let pad = width * lane + (fore ? 10 : 2) * turn
+            func place(_ v: CGPoint, _ target: CGFloat, _ y: CGFloat) -> CGPoint {
+                CGPoint(x: side * v.x + target * depth, y: v.y + (y - v.y) * depth)
+            }
+            // Keep the load-bearing foot in its own lane until lift-off.
+            // The opposite diagonal takes over as the shoulders pass centre.
+            let stride = min(1, max(0, (abs(u) - 0.06) / 0.82))
+            let blend = stride * stride * (3 - 2 * stride)
+            let xPad = pad + (a.toe.x - pad) * blend
+            let toe = CGPoint(x: xPad, y: floor + (a.toe.y - floor) * blend)
+            let wrist = CGPoint(x: xPad + (a.wrist.x-a.toe.x) * side + lane * (fore ? 0 : 7) * depth,
+                                y: toe.y + (a.wrist.y-a.toe.y)*side - (fore ? 24 : 56)*(1-side))
+            let joint = place(a.joint, pad + lane * (fore ? 6 : -9), (fore ? 350 : 320) - lift * 0.44)
+            return .init(root: socket, joint: joint, wrist: wrist, toe: toe, planted: toe.y >= 450)
+        }
+        var result = Self(distance: distance, phase: phase, running: running * side * side, blink: 0.10 * depth,
+                          head: project(head, 25, 185), shoulder: chest, waist: project(waist, -5, 259), hip: rump,
+                          tailBend: project(tailBend, 95, 209), tailTip: project(tailTip, 154, 145),
+                          front: limb(front,true,true), farFront: limb(farFront,true,false),
+                          rear: limb(rear,false,true), farRear: limb(farRear,false,false),
+                          limp: limp, walkCurl: walkCurl * (1 - depth), siameseGait: true)
+        result.chestDepth = depth
+        return result
+    }
+
+    // Join the actual standing rig, including the wrists and hocks. The
+    // contact polygon alone is insufficient when the leg folds back on itself.
+    func supported(by rest: Self, weight t: CGFloat) -> Self {
+        func mix(_ a: CGPoint, _ b: CGPoint) -> CGPoint {
+            a.shifted((b.x-a.x)*t, (b.y-a.y)*t)
+        }
+        func leg(_ a: SiameseRun.Leg, _ b: SiameseRun.Leg) -> SiameseRun.Leg {
+            .init(root: mix(a.root,b.root), joint: mix(a.joint,b.joint), wrist: mix(a.wrist,b.wrist),
+                  toe: mix(a.toe,b.toe), planted: t > 0.5 ? b.planted : a.planted)
+        }
+        return .init(distance: distance, phase: phase, running: running*(1-t), blink: blink*(1-t),
+                     head: mix(head,rest.head), shoulder: mix(shoulder,rest.shoulder),
+                     waist: mix(waist,rest.waist), hip: mix(hip,rest.hip),
+                     tailBend: mix(tailBend,rest.tailBend), tailTip: mix(tailTip,rest.tailTip),
+                     front: leg(front,rest.front), farFront: leg(farFront,rest.farFront),
+                     rear: leg(rear,rest.rear), farRear: leg(farRear,rest.farRear),
+                     limp: rest.limp, walkCurl: t, siameseGait: true, supportWeight: t)
+    }
+}
+
+extension SiameseRun.Pose {
+    func reflected() -> Self {
+        func flip(_ p: CGPoint) -> CGPoint { CGPoint(x: -p.x, y: p.y) }
+        func limb(_ a: SiameseRun.Leg) -> SiameseRun.Leg {
+            .init(root: flip(a.root), joint: flip(a.joint), wrist: flip(a.wrist), toe: flip(a.toe), planted: a.planted)
+        }
+        return .init(distance: distance, phase: phase, running: running, blink: blink,
+                     head: flip(head), shoulder: flip(shoulder), waist: flip(waist), hip: flip(hip),
+                     tailBend: flip(tailBend), tailTip: flip(tailTip), front: limb(front), farFront: limb(farFront),
+                     rear: limb(rear), farRear: limb(farRear), limp: limp, walkCurl: walkCurl,
+                     siameseGait: true, chestDepth: chestDepth)
+    }
+}
+
+extension SiameseSit {
+    func approach(standing: SiameseRun.Pose) -> SiameseRun.Pose {
+        func local(_ p: CGPoint) -> CGPoint { p.shifted(-384,-10) }
+        let u = min(1, time / 0.46)
+        let a = u * u * (3 - 2 * u)
+        if a == 0 { return standing }
+        func mix(_ b: CGPoint, _ c: CGPoint) -> CGPoint { b.shifted((c.x-b.x)*a,(c.y-b.y)*a) }
+        let s = local(shoulder), h = local(hip)
+        func back(_ leg: HindLeg, _ rest: SiameseRun.Leg, _ far: Bool) -> SiameseRun.Leg {
+            .init(root: h.shifted(far ? -12 : 6, far ? 18 : 10),
+                  joint: mix(rest.joint,local(leg.knee)), wrist: mix(rest.wrist,local(leg.hock)),
+                  toe: local(leg.paw), planted: leg.planted)
+        }
+        func arm(_ toe: CGPoint, _ rest: SiameseRun.Leg, _ far: Bool) -> SiameseRun.Leg {
+            let pad = local(toe)
+            return .init(root: s.shifted(far ? -29 : 8,7),
+                         joint: mix(rest.joint, s.shifted(far ? -39 : 7, 93)),
+                         wrist: mix(rest.wrist,pad.shifted(8,-22)), toe: mix(rest.toe,pad), planted: pad.y >= 450)
+        }
+        let waist = CGPoint(x: (s.x+h.x)*0.5, y: (s.y+h.y)*0.5 + 11 - 24*fold)
+        return .init(distance: 0, phase: 0, running: 0, blink: blink,
+                     head: local(head), shoulder: s, waist: waist, hip: h,
+                     tailBend: local(tail[3]), tailTip: local(tail[6]),
+                     front: arm(front,standing.front,false), farFront: arm(farFront,standing.farFront,true),
+                     rear: back(rear,standing.rear,false), farRear: back(farRear,standing.farRear,true),
+                     limp: standing.limp, walkCurl: 1 - a, siameseGait: true,
+                     seatedTail: tail.map(local), fold: fold, headTilt: 0.175 * tilt - 0.025 * lower)
     }
 }
