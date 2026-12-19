@@ -380,6 +380,7 @@ final class CloudVisitClient: ObservableObject {
             if let standingsSince, battle?.leaders != nil { body["standingsSince"] = standingsSince }
             body["battleVersion"] = 2
             body["pawVersion"] = 1
+            body["lotteryVersion"] = 1
             body["breakerVersion"] = 1
             body["adaptiveSync"] = 1
             body["roaming"] = roaming

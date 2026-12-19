@@ -25,6 +25,7 @@ final class RankedArena: NSObject {
         // Keep the card on screen while waiting for the first post-fight poll.
         return end + 10 - state.now > CACurrentMediaTime() - receivedAt
     }
+    var playing: Bool { replay != nil || glove.active != 0 }
     private var replay: (match: ArenaMatch, start: Double, window: ArenaWindow)?
     private let styles = ["均衡", "迅捷", "强攻", "坚韧"]
 
@@ -71,8 +72,8 @@ final class RankedArena: NSObject {
                     ArenaLibrary.shared.prepare(m.fighters[0].card, m.fighters[1].card)
                 }
                 if m.phase == "invite" && mine == 1 {
-                    if !CatSettings.shared.showArenaShortcut || CatSettings.shared.fullClickThrough {
-                        visits.onNotice?("「\(a)」邀请你参加正式赛，打开串门 → 八角笼应战")
+                    if CatSettings.shared.fullClickThrough {
+                        visits.onNotice?("「\(a)」邀请你参加正式赛，按住 ⌥ 点八角笼应战")
                     }
                 } else if m.phase == "sealed", mine != nil {
                     visits.onNotice?("已应战，封盘后自动开播")

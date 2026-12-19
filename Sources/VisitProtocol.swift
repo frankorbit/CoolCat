@@ -661,12 +661,21 @@ struct VisitMailbox {
     /// 最近的在前面
     private(set) var letters: [Letter] = []
     static let capacity = 10
-    private(set) var unread = 0
-    mutating func markRead() { unread = 0 }
+    private var unreadIndices = Set<Int>()
+    var unread: Int { unreadIndices.count }
+    mutating func markRead() { unreadIndices.removeAll() }
+    mutating func markRead(_ letter: Letter) {
+        if let index = letters.firstIndex(of:letter) { unreadIndices.remove(index) }
+    }
+    func isUnread(_ letter: Letter) -> Bool {
+        guard let index = letters.firstIndex(of:letter) else { return false }
+        return unreadIndices.contains(index)
+    }
 
     mutating func receive(from sender: String, text: String, at date: Date, imageData: Data? = nil) {
         letters.insert(Letter(from: sender, text: VisitLetter.clean(text), date: date, imageData: imageData), at: 0)
-        unread = min(Self.capacity, unread + 1)
+        unreadIndices = Set(unreadIndices.map { $0 + 1 }.filter { $0 < Self.capacity })
+        unreadIndices.insert(0)
         if letters.count > Self.capacity { letters.removeLast(letters.count - Self.capacity) }
     }
 }

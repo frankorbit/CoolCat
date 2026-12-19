@@ -30,7 +30,8 @@ def running(args, cwd):
 
 
 def local_server(site, port):
-    return running(["php", "-S", f"127.0.0.1:{port}", "-t", "public_html", str(PHP / "router.php")], site)
+    # Test cases change the private fixture configuration between requests.
+    return running(["php", "-d", "opcache.enable=0", "-S", f"127.0.0.1:{port}", "-t", "public_html", str(PHP / "router.php")], site)
 
 
 def call(port, path, body=None):

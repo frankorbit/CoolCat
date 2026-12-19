@@ -7,7 +7,24 @@ struct PawWallet: Decodable, Equatable {
     let opened: Bool
     let items: [String]
 }
+struct FishLottery: Decodable, Equatable {
+    struct Letter: Decodable, Equatable, Identifiable {
+        let day, hits, prize, seen: Int
+        let number, draw: String
+        var id: Int { day }
+    }
+    struct Page: Decodable {
+        let letters: [Letter]
+        let more: Bool
+    }
+    let day, unread: Int
+    let sales, more: Bool
+    let ticket, previous: String?
+    let letters: [Letter]
+}
+
 struct BattleState: Decodable {
+    var lottery: FishLottery?
     var wallet: PawWallet?
     let power, xp, need, stamina, style, wins, losses, fish: Int
     let atk200, def200, speed, crit, evade: Int

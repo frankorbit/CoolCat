@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/BattleRules.php';
 require_once __DIR__.'/paw.php';
+require_once __DIR__.'/lottery.php';
 require_once __DIR__.'/breaker.php';
 
 // Called inside relayLock(): device replacement, unfriend, invitations and settlement
@@ -417,6 +418,11 @@ function battlePoll(array $d,array $b,float $now): ?array {
         return null;
     }
     battleTick($now);
+    $lottery = [];
+    if (($b['lotteryVersion'] ?? 0) === 1) {
+        lotteryTick($now, $uid);
+        $lottery = ['lottery'=>lotteryView($uid, battleDay($now))];
+    }
     $card = [];
     foreach (['breed','coat','eye','petID','accessory'] as $field) {
         $s = $b['card']->$field ?? '';
@@ -500,20 +506,21 @@ function battlePoll(array $d,array $b,float $now): ?array {
         && !value('SELECT 1 FROM battle_bulletins WHERE published>=? LIMIT 1',[$since])
         && !value("SELECT 1 FROM battle_matches WHERE phase='carDone' AND deadline>=? LIMIT 1",[$since]);
     $standings = $reuse ? ['reuseStandings'=>true] : battleStandings($uid,$now);
-    return battleStats($p) + $standings + ['roamLease'=>$lease,'wallet'=>$wallet,'breaker'=>$breaker?breakerPoll($uid,$w,$pairs,$p['fish'],$now):null,'effortAck'=>$effortAck,'fedToday'=>$fed,
+    return battleStats($p) + $standings + $lottery + ['roamLease'=>$lease,'wallet'=>$wallet,'breaker'=>$breaker?breakerPoll($uid,$w,$pairs,$p['fish'],$now):null,'effortAck'=>$effortAck,'fedToday'=>$fed,
         'xp'=>$p['xp'],'need'=>BattleRules::threshold($p['power']),'fish'=>$p['fish'],
         'wins'=>$p['wins'],'losses'=>$p['losses'],'matches'=>$matches,'last'=>$last ?: null,'now'=>$now,'source'=>$p['source']];
 }
 
 function battleCommand(array $d,array $b,float $now): never {
     $op = $b['op'] ?? '';
-    $fields = ['breaker'=>['action','peer','car','id','stake','side'],'challenge'=>['peer'],'accept'=>['id'],'decline'=>['id'],'read'=>['id'],
+    $fields = ['lottery'=>['action','day','number','event','before'],'breaker'=>['action','peer','car','id','stake','side'],'challenge'=>['peer'],'accept'=>['id'],'decline'=>['id'],'read'=>['id'],
         'paw'=>['kind','item','event','before'],'bet'=>['id','side','stake','paw'],'style'=>['style'],'grow'=>['source','event']];
     if (!is_string($op) || !isset($fields[$op]) || array_diff(array_keys($b),['op',...$fields[$op]])) fail('不支持的比赛参数');
     $uid = $d['id'];
     battleTick($now);
     $p = battleAccount($uid,$now);
     if ($p['token']!==$d['token']) fail('请先连接新版小聚',409);
+    if ($op==='lottery') lotteryCommand($uid,$b,$now);
     if ($op==='breaker') breakerCommand($d,$b,$now);
     if ($op==='paw') pawCommand($uid,$b,$now);
     if ($op==='style') {

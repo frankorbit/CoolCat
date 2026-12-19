@@ -30,7 +30,7 @@ struct CloudVisitSection: View {
                 if !pending.isEmpty { requestsCard }
                 directoryCard
             }
-            Text("小聚 · \(CloudVisitClient.website.host!)\n同一账号同时支持一台 CoolCat。串门和带话在「互动」页操作，始终需要双方同意好友申请。连接使用 HTTPS，转发内容可由服务器访问，并非端到端加密。")
+            Text("小聚 · \(CloudVisitClient.website.host!)\n同一账号同时支持一台 CoolCat。串门和带话在本页下方操作，始终需要双方同意好友申请。连接使用 HTTPS，转发内容可由服务器访问，并非端到端加密。")
                 .font(.system(size: 11)).foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }

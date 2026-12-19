@@ -1384,6 +1384,7 @@ private final class PreviewSettingsHost: SettingsHost {
     func uninstall(_ agent: CodingAgent) {}
     func runDemo(_ demo: SettingsDemo) {}
     func feedPet() { physics.feed() }
+    func launchShortcut(_ key: ArcadeKey) {}
     var roamPlatformStatus: String { "现在有 2 处能跳" }
     func visitSettingsChanged() {}
     func setVisitDoor(_ door: VisitDoorMode) { CatSettings.shared.visitDoorMode = door }

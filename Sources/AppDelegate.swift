@@ -165,13 +165,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         catView.physics.onHomeCare = { [weak self] in self?.recordHomeCare() }
         arcadeDock.openBreaker = { [weak self] in
             guard let self else { return }
-            if self.breakerWindow?.isVisible == true { self.breakerWindow?.orderOut(nil) }
-            else { self.openBreaker() }
+            self.openBreaker()
         }
         arcadeDock.openShop = { [weak self] in
             guard let self else { return }
-            if self.pawShop?.isVisible == true { self.pawShop?.hideShop() }
-            else { self.openShop() }
+            self.openShop()
         }
         arcadeDock.homeSelection = { [weak self] in
             guard let self else { return nil }
@@ -179,15 +177,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if self.pawShop?.isVisible == true { return .shop }
             return self.desktopHome != nil || self.homeWindow?.isVisible == true ? .nest : nil
         }
-        arcadeDock.closeNest = { [weak self] in
-            guard let self else { return false }
-            self.pawShop?.hideShop()
-            if self.homeWindow?.isVisible == true { self.homeWindow?.close(); return true }
-            if self.desktopHome != nil { self.stopDesktopHome(); return true }
-            return false
-        }
         arcadeDock.nestRows = { [weak self] in self?.nestRows() ?? [] }
-        arcadeDock.makeMenu = { [weak self] in self?.buildMenu() ?? NSMenu() }
+        arcadeDock.feed = { [weak self] in self?.feedCat() }
+        arcadeDock.sendNote = { [weak self] in self?.sendNote(peerID:$0) }
+        arcadeDock.toggleFocus = { [weak self] in self?.toggleFocusModeFromMenu() }
+        arcadeDock.timerItem = { [weak self] in self?.focusMenuItem() ?? NSMenuItem() }
+        arcadeDock.lottery.shop = { [weak self] in self?.ranked.openFish?() }
+        arcadeDock.lottery.notice = { [weak self] message in
+            guard let self, self.visits.arenaBout == nil, self.visits.ringside == nil,
+                  !self.ranked.playing else { return }
+            self.visits.onNotice?(message)
+        }
         catView.onRightClickMenu = { [weak self] _ in self?.arcadeDock.openTools() }
 
         // Wire dual-layer InputEngine -> CatPhysics
@@ -530,26 +530,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         visItem.target = self
         menu.addItem(visItem)
 
+        let play = NSMenu()
+        menu.addItem(withTitle:"小窝与游戏",action:nil,keyEquivalent:"").submenu = play
         let desktopItem = NSMenuItem(title: desktopHome == nil ? "桌面小家" : "收起小家",
                                      action: #selector(toggleDesktopHome), keyEquivalent: "")
         desktopItem.target = self
         desktopItem.isEnabled = desktopHome != nil || desktopHomeAvailable
-        menu.addItem(desktopItem)
+        play.addItem(desktopItem)
         if let desktopHome {
             let controls = NSMenuItem(title: "家具与玩法", action: nil, keyEquivalent: "")
             desktopHome.menuNeedsUpdate(desktopHome.menu)
             controls.submenu = desktopHome.menu.copy() as? NSMenu
-            menu.addItem(controls)
+            play.addItem(controls)
         }
         let homeItem = NSMenuItem(title: "窗口小家", action: #selector(openHome), keyEquivalent: "")
         homeItem.target = self
         homeItem.isEnabled = homeAvailable
         if !homeAvailable { homeItem.toolTip = "小猫正在忙，稍后再来" }
-        menu.addItem(homeItem)
-        let shop = menu.addItem(withTitle: "小窝商店…", action:#selector(openShop),keyEquivalent:"")
+        play.addItem(homeItem)
+        let shop = play.addItem(withTitle: "小窝商店…", action:#selector(openShop),keyEquivalent:"")
         shop.target = self
         shop.isEnabled = true
-        menu.addItem(withTitle: "桌面破坏赛…", action: #selector(openBreaker), keyEquivalent: "").target = self
+        play.addItem(withTitle: "桌面破坏赛…", action: #selector(openBreaker), keyEquivalent: "").target = self
 
         let fed = physics.mealsToday
         let feedTitle = !visits.activeVisitors.isEmpty
@@ -575,11 +577,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(kickItem)
         let visitItem = visitMenuItem()
         menu.addItem(visitItem)
-        let boardItem = NSMenuItem(title: "八角笼排行榜", action: #selector(openStandings), keyEquivalent: "")
-        boardItem.target = self
-        boardItem.isEnabled = isPetVisible
-        menu.addItem(boardItem)
-
         let bond = physics.bond
         let bondText = bond.nextLevel.map { "💞 Lv\(bond.level.level) \(bond.level.title) · \(bond.points)/\($0.threshold)" }
             ?? "💞 Lv\(bond.level.level) \(bond.level.title) · 满级"
@@ -589,11 +586,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         menu.addItem(.separator())
 
+        #if DEBUG
         let previewTitle = siamesePreview == nil ? "预览暹罗猫动作" : "关闭暹罗猫预览"
         menu.addItem(withTitle: previewTitle, action: #selector(toggleSiamesePreview), keyEquivalent: "").target = self
         menu.addItem(withTitle: "试放暹罗串门动画包", action: #selector(previewVisitPack), keyEquivalent: "").target = self
 
-        let settingsItem = NSMenuItem(title: "设置…", action: #selector(openSettings), keyEquivalent: ",")
+        #endif
+        let settingsItem = NSMenuItem(title: "全部设置…", action: #selector(openSettings), keyEquivalent: ",")
         settingsItem.target = self
         menu.addItem(settingsItem)
 
@@ -603,29 +602,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         menu.addItem(.separator())
 
+        let about = NSMenu()
+        menu.addItem(withTitle:"关于 CoolCat",action:nil,keyEquivalent:"").submenu = about
         if !Self.updateChecksEnabled {
             // CoolCat 暂无自己的发布地址：不检查更新，只显示版本号
             let versionItem = NSMenuItem(title: "CoolCat v\(currentAppVersion)", action: nil, keyEquivalent: "")
             versionItem.isEnabled = false
-            menu.addItem(versionItem)
+            about.addItem(versionItem)
         } else if let ver = availableUpdateVersion {
             let title = isUpdating ? "⏳ 正在下载更新 \(ver)..." : "🆕 发现新版本 \(ver) — 点击自动更新"
             let updateItem = NSMenuItem(title: title, action: #selector(openUpdateDownload), keyEquivalent: "")
             updateItem.target = self
             updateItem.isEnabled = !isUpdating
-            menu.addItem(updateItem)
+            about.addItem(updateItem)
         } else {
             let checkItem = NSMenuItem(title: "检查更新 (当前 v\(currentAppVersion))", action: #selector(manualCheckForUpdates), keyEquivalent: "")
             checkItem.target = self
-            menu.addItem(checkItem)
+            about.addItem(checkItem)
         }
 
         let quitItem = NSMenuItem(title: "退出 CoolCat", action: #selector(quitApp), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
-        for (i, item) in [feedItem,focusModeItem,timerItem,visitItem,settingsItem,desktopItem,visItem].enumerated() {
-            item.identifier = NSUserInterfaceItemIdentifier("shortcut.\(i)")
+        let care = NSMenu()
+        let anchor = menu.index(of:feedItem)
+        for item in [feedItem,focusModeItem,timerItem,bondItem] {
+            menu.removeItem(item)
+            care.addItem(item)
         }
+        menu.insertItem(withTitle:"喂食与专注",action:nil,keyEquivalent:"",at:anchor).submenu = care
         PaperArt.decorate(menu)
 
         return menu
@@ -839,7 +844,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    @objc private func openStandings() { arcadeDock.openStandings() }
 
     @objc private func toggleVisibility() {
         isPetVisible.toggle()
@@ -1035,6 +1039,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let home = overlayWindow.frame
         let visible = screen.visibleFrame
         let magnification = CatRenderer.desktopMagnification(for: settings.customPetID)
+        roam.usesSiamesePivot = settings.customPetID == SiamesePet.id
         if roam.artMagnification != magnification {
             roam.artMagnification = magnification
             lastSurfaceScan = 0
@@ -1406,11 +1411,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification,
                                                            object: nil, queue: .main) { [weak cloud] _ in cloud?.refresh() }
-        cloud.onPawLogout = { [weak self] in self?.changeWallet(nil) }
+        cloud.onPawLogout = { [weak self] in
+            self?.arcadeDock.dismiss()
+            self?.arcadeDock.lottery.reset()
+            self?.changeWallet(nil)
+        }
         ranked.openFish = { [weak self] in self?.pawShop?.show(1) }
         cloud.onBattle = { [weak self,weak cloud] state in
             guard let self else { return }
             self.ranked.receive(state)
+            self.arcadeDock.lottery.sync(state)
             self.changeWallet(state.wallet == nil ? nil : cloud?.user?.id)
             if self.pawOwner != nil {
                 do {
@@ -2656,6 +2666,15 @@ extension AppDelegate: SettingsHost {
     }
 
     func feedPet() { feedCat() }
+    func launchShortcut(_ key: ArcadeKey) {
+        switch key {
+        case .shop: openShop()
+        case .breaker: openBreaker()
+        case .nest: openHome()
+        case .visit: settingsController?.present(pane:.social)
+        default: break
+        }
+    }
 
     func runDemo(_ demo: SettingsDemo) {
         switch demo {

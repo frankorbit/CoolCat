@@ -20,6 +20,7 @@ protocol SettingsHost: AnyObject {
     func install(_ agent: CodingAgent)
     func uninstall(_ agent: CodingAgent)
     func runDemo(_ demo: SettingsDemo)
+    func launchShortcut(_ key: ArcadeKey)
     func feedPet()
     /// 窗口跳台现在的情况：几处能跳，或者为什么一处都没有
     var roamPlatformStatus: String { get }
@@ -152,12 +153,13 @@ final class CatPreviewModel: ObservableObject {
 // MARK: - Panes
 
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general, appearance, interaction, social, bond, music, life, meeting, claude, codex, agy
+    case shortcuts, general, appearance, interaction, social, bond, music, life, meeting, claude, codex, agy
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
+        case .shortcuts: return "快捷入口"
         case .general: return "通用"
         case .appearance: return "外观"
         case .interaction: return "互动"
@@ -174,6 +176,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
+        case .shortcuts: return "square.grid.2x2.fill"
         case .general: return "gearshape.fill"
         case .appearance: return "paintpalette.fill"
         case .interaction: return "hand.point.up.left.fill"
@@ -190,6 +193,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
 
     var tint: Color {
         switch self {
+        case .shortcuts: return Color.orange
         case .general: return Color(red: 0.55, green: 0.56, blue: 0.60)
         case .appearance: return Color(red: 0.98, green: 0.58, blue: 0.20)
         case .interaction: return Color(red: 0.26, green: 0.62, blue: 0.98)
@@ -211,9 +215,16 @@ struct SettingsRootView: View {
     @ObservedObject var store: SettingsStore
     /// 由窗口控制器持有：窗口关闭时停掉 30fps 渲染
     @ObservedObject var preview: CatPreviewModel
-    @State private var selection: SettingsPane?
+    @State private var selection: SettingsPane
+    @State private var hovered: SettingsPane?
+    private let groups: [(String,[SettingsPane])] = [
+        ("小猫与外观",[.shortcuts,.appearance]),
+        ("陪伴与互动",[.interaction,.music,.life,.bond,.meeting]),
+        ("社交与账号",[.social]),
+        ("系统与联动",[.general,.claude,.codex,.agy])
+    ]
 
-    init(store: SettingsStore, preview: CatPreviewModel, initial: SettingsPane = .general) {
+    init(store: SettingsStore, preview: CatPreviewModel, initial: SettingsPane = .shortcuts) {
         self.store = store
         self.preview = preview
         _selection = State(initialValue: initial)
@@ -224,21 +235,21 @@ struct SettingsRootView: View {
             VStack(spacing: 0) {
                 // 标题栏透明：给红绿灯留出位置，侧栏背景一直铺到窗口顶部
                 Color.clear.frame(height: 40)
-                List(selection: $selection) {
-                    ForEach(SettingsPane.allCases) { pane in
-                        HStack(spacing: 9) {
-                            if pane == .agy {
-                                AntigravityIcon()
-                            } else {
-                                SettingsIcon(symbol: pane.symbol, tint: pane.tint)
+                ScrollView {
+                    VStack(alignment:.leading,spacing:12) {
+                        ForEach(groups.indices,id:\.self) { index in
+                            VStack(alignment:.leading,spacing:2) {
+                                Text(groups[index].0)
+                                    .font(.system(size:11,weight:.semibold))
+                                    .foregroundColor(.secondary)
+                                    .padding(.leading,9).padding(.bottom,2)
+                                ForEach(groups[index].1) { pane in
+                                    sidebarButton(pane)
+                                }
                             }
-                            Text(pane.title).font(.system(size: 13))
                         }
-                        .padding(.vertical, 2)
-                        .tag(pane)
-                    }
+                    }.padding(.horizontal,10).padding(.vertical,8)
                 }
-                .listStyle(SidebarListStyle())
             }
             .frame(width: 196)
             .background(SidebarMaterial())
@@ -247,16 +258,17 @@ struct SettingsRootView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    Text((selection ?? .general).title)
+                    Text(selection.title)
                         .font(.system(size: 22, weight: .bold))
                         .padding(.top, 4)
-                    page(for: selection ?? .general)
+                    page(for: selection)
                 }
                 .padding(.horizontal, 28)
                 .padding(.top, 46)
                 .padding(.bottom, 28)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .id(selection)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(NSColor.windowBackgroundColor))
         }
@@ -265,13 +277,38 @@ struct SettingsRootView: View {
         .onAppear { store.startTicking(); preview.start() }
     }
 
+    private func sidebarButton(_ pane: SettingsPane) -> some View {
+        let current = selection == pane
+        return Button(action:{ selection = pane }) {
+            HStack(spacing:9) {
+                if pane == .agy { AntigravityIcon() }
+                else { SettingsIcon(symbol:pane.symbol,tint:pane.tint) }
+                Text(pane.title).font(.system(size:13,weight:current ? .semibold : .regular))
+                Spacer(minLength:2)
+                if current { Circle().fill(pane.tint).frame(width:6,height:6) }
+            }
+            .foregroundColor(.primary)
+            .padding(.horizontal,9).frame(height:32)
+            .background(RoundedRectangle(cornerRadius:8)
+                .fill(current ? pane.tint.opacity(0.18) : Color.primary.opacity(hovered == pane ? 0.07 : 0)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PlainButtonStyle())
+        .accessibility(addTraits:current ? .isSelected : [])
+        .onHover { inside in
+            if inside { hovered = pane }
+            else if hovered == pane { hovered = nil }
+        }
+    }
+
     @ViewBuilder
     private func page(for pane: SettingsPane) -> some View {
         switch pane {
+        case .shortcuts: ShortcutPane(store:store)
         case .general: GeneralPane(store: store)
         case .appearance: AppearancePane(store: store, preview: preview)
         case .interaction: InteractionPane(store: store)
-        case .social: CloudVisitSection()
+        case .social: SocialPane(store:store)
         case .bond: BondPane(store: store, preview: preview)
         case .music: MusicPane(store: store)
         case .life: LifePane(store: store)
@@ -601,10 +638,8 @@ private struct GeneralPane: View {
 
 // MARK: - Appearance
 
-private struct AppearancePane: View {
+private struct ShortcutPane: View {
     @ObservedObject var store: SettingsStore
-    @ObservedObject var preview: CatPreviewModel
-
     private func adjustment(_ title: String, _ key: ReferenceWritableKeyPath<CatSettings,Int>,
                             _ range: ClosedRange<Double>, _ step: Double, _ unit: String) -> some View {
         let value = store.binding(key)
@@ -614,6 +649,71 @@ private struct AppearancePane: View {
             Text("\(value.wrappedValue)"+unit).font(.system(size: 12, design: .monospaced)).frame(width: 70, alignment: .trailing)
         }
     }
+
+    private func option(_ key: ArcadeKey, _ path: ReferenceWritableKeyPath<CatSettings,Bool>) -> some View {
+        SettingsRow(title:key.title) {
+            Button("打开") { store.host.launchShortcut(key) }
+            Toggle("",isOn:store.binding(path)).labelsHidden().toggleStyle(SwitchToggleStyle()).controlSize(.small)
+        }
+    }
+    var body: some View {
+        VStack(alignment:.leading,spacing:18) {
+            SettingsCard(title:"快捷菜单",footer:"关闭入口后，仍可在这里打开。右键小猫也能展开快捷菜单。") {
+                SettingsRow(title:"桌面固定显示") {
+                    Label("邮件",systemImage:"envelope.fill")
+                    Label("八角笼",systemImage:"bolt.fill")
+                    Label("设置",systemImage:"gearshape.fill")
+                }.font(.system(size:12,weight:.medium))
+                RowDivider()
+                option(.visit,\.showVisitShortcut)
+                RowDivider()
+                option(.nest,\.showNestShortcut)
+                RowDivider()
+                option(.shop,\.showShopShortcut)
+                RowDivider()
+                option(.breaker,\.showBreakerShortcut)
+            }
+            SettingsCard {
+                DisclosureGroup("高级布局") {
+                    SettingsRow(title: "菜单风格") {
+                        Picker("", selection: store.binding(\.shortcutTheme)) {
+                            Text("像素街机").tag(0)
+                            Text("美式漫画贴纸").tag(1)
+                            Text("奶油风").tag(2)
+                        }.labelsHidden().pickerStyle(SegmentedPickerStyle()).frame(width: 310)
+                    }
+                    RowDivider()
+                    SettingsRow(title: "靠近键盘哪一侧") {
+                        Picker("", selection: store.binding(\.shortcutSide)) {
+                            Text("自动").tag(0)
+                            Text("左侧").tag(1)
+                            Text("右侧").tag(2)
+                        }.labelsHidden().pickerStyle(SegmentedPickerStyle()).frame(width: 240)
+                    }
+                    RowDivider()
+                    adjustment("图标与面板大小", \.shortcutSize, 75...150, 5, "%")
+                    RowDivider()
+                    adjustment("水平间距", \.shortcutGap, -24...180, 4, " pt")
+                    RowDivider()
+                    adjustment("上下位置", \.shortcutLift, -160...240, 5, " pt")
+                    RowDivider()
+                    ActionRow(title: "快捷键布局", subtitle: "数值越大，离键盘越远或位置越高", button: "恢复默认") {
+                        let s = CatSettings.shared
+                        s.shortcutSide = 0
+                        s.shortcutSize = 100
+                        s.shortcutGap = 0
+                        s.shortcutLift = 0
+                        store.objectWillChange.send()
+                    }
+                }.padding(12)
+            }
+        }
+    }
+}
+
+private struct AppearancePane: View {
+    @ObservedObject var store: SettingsStore
+    @ObservedObject var preview: CatPreviewModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -683,52 +783,6 @@ private struct AppearancePane: View {
                 }
                 RowDivider()
                 ToggleRow(title: "显示键帽字符", isOn: store.binding(\.showKeyLegends))
-            }
-            SettingsCard(title: "键盘旁的快捷键", footer: "点图标展开，再点一次、点空白处或按 Esc 收起。") {
-                SettingsRow(title: "菜单风格") {
-                    Picker("", selection: store.binding(\.shortcutTheme)) {
-                        Text("像素街机").tag(0)
-                        Text("美式漫画贴纸").tag(1)
-                        Text("奶油风").tag(2)
-                    }.labelsHidden().pickerStyle(SegmentedPickerStyle()).frame(width: 310)
-                }
-                RowDivider()
-                SettingsRow(title: "靠近键盘哪一侧") {
-                    Picker("", selection: store.binding(\.shortcutSide)) {
-                        Text("自动").tag(0)
-                        Text("左侧").tag(1)
-                        Text("右侧").tag(2)
-                    }.labelsHidden().pickerStyle(SegmentedPickerStyle()).frame(width: 240)
-                }
-                RowDivider()
-                adjustment("图标与面板大小", \.shortcutSize, 75...150, 5, "%")
-                RowDivider()
-                adjustment("水平间距", \.shortcutGap, -24...180, 4, " pt")
-                RowDivider()
-                adjustment("上下位置", \.shortcutLift, -160...240, 5, " pt")
-                RowDivider()
-                ActionRow(title: "快捷键布局", subtitle: "数值越大，离键盘越远或位置越高", button: "恢复默认") {
-                    let s = CatSettings.shared
-                    s.shortcutSide = 0
-                    s.shortcutSize = 100
-                    s.shortcutGap = 0
-                    s.shortcutLift = 0
-                    store.objectWillChange.send()
-                }
-                RowDivider()
-                ToggleRow(title: "常用操作（也可右键小猫）", isOn: store.binding(\.showToolsShortcut))
-                RowDivider()
-                ToggleRow(title: "信箱", isOn: store.binding(\.showMailShortcut))
-                RowDivider()
-                ToggleRow(title: "擂台", isOn: store.binding(\.showArenaShortcut))
-                RowDivider()
-                ToggleRow(title: "串门", isOn: store.binding(\.showVisitShortcut))
-                RowDivider()
-                ToggleRow(title: "小窝", isOn: store.binding(\.showNestShortcut))
-                RowDivider()
-                ToggleRow(title: "商店", isOn: store.binding(\.showShopShortcut))
-                RowDivider()
-                ToggleRow(title: "桌面破坏赛", isOn: store.binding(\.showBreakerShortcut))
             }
         }
     }
@@ -908,6 +962,76 @@ extension KeyboardTheme {
 
 // MARK: - Interaction
 
+private struct SocialPane: View {
+    @ObservedObject var store: SettingsStore
+    @AppStorage("CoolCat.Lottery.alert") private var alerts = true
+    var body: some View {
+        VStack(alignment:.leading,spacing:18) {
+            CloudVisitSection()
+            SettingsCard(title:"邮件") {
+                ToggleRow(title:"开奖提醒",subtitle:"关闭后仍会收到开奖信，奖金自动入账。",isOn:$alerts)
+            }
+            SettingsCard(title: "八角笼") {
+                ToggleRow(title: "正式赛拳套特效",
+                          subtitle: "下战书时拳套飞出，收到挑战时飞入并展开战书，应战后双方击拳。关闭后仍可从八角笼应战。",
+                          isOn: store.binding(\.arenaGloveEffects))
+            }
+            SettingsCard(title: "串门 🏠",
+                         footer: "同一局域网直接连接；登录小聚后，也能与双方同意的公网好友串门。只共享猫咪资料、互动和主动发送的带话或附图，不共享屏幕。首次局域网连接会请求「本地网络」权限") {
+                ToggleRow(title: "和朋友的猫互相串门",
+                          subtitle: "局域网里的同事或已连接的公网好友：小猫闲着时自己决定去谁家，走出屏幕边去他那儿溜达一圈；"
+                              + "他的猫也会从你屏幕边跳进来，头上顶着名字，先跑来跟你的猫打招呼。你开会时不接待客人",
+                          isOn: store.binding(\.visits) { _ in store.host.visitSettingsChanged() })
+                if CatSettings.shared.visits {
+                    RowDivider()
+                    SettingsRow(title: "门", subtitle: CatSettings.shared.visitDoorMode.detail) {
+                        Picker("", selection: Binding(get: { CatSettings.shared.visitDoorMode },
+                                                      set: { store.host.setVisitDoor($0); store.refresh() })) {
+                            ForEach(VisitDoorMode.allCases, id: \.self) { door in
+                                PaperArt.label(door.shortTitle).tag(door)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(SegmentedPickerStyle())
+                        .frame(width: 228)
+                    }
+                    RowDivider()
+                    let peers = store.host.visitPeers
+                    if let problem = store.host.visitProblem {
+                        InfoRow(title: "局域网", value: problem, valueColor: .orange)
+                    } else if peers.isEmpty {
+                        InfoRow(title: "可串门的朋友", value: "暂无在线朋友；公网好友需要双方登录并开启串门")
+                    }
+                    ForEach(peers) { peer in
+                        if peer.door.isShut && !peer.canKnock {
+                            InfoRow(title: "「\(peer.name)」", value: "\(peer.door.icon) \(peer.door.peerStatus)")
+                        } else {
+                            SettingsRow(title: "「\(peer.name)」", subtitle: peer.canKnock ? "🚪 关着门，要先敲门" : "同事的猫") {
+                                HStack(spacing: 6) {
+                                    Button(peer.canKnock ? "敲门" : "去串门") { store.host.visit(peerID: peer.id) }
+                                    Button("带话…") { store.host.sendNote(peerID: peer.id) }
+                                        .disabled(!peer.acceptsLetters)
+                                }
+                                .disabled(CatSettings.shared.visitDoorMode.staysHome)
+                            }
+                        }
+                    }
+                    RowDivider()
+                    VisitNotesSection(store: store)
+                }
+                RowDivider()
+                SettingsRow(title: "客人预览", subtitle: "预览用：假装「阿橘」带话来串门（不走网络）") {
+                    HStack(spacing: 6) {
+                        Button(action: { store.host.runDemo(.visit) }) { PaperArt.label("💌 信封") }
+                        Button(action: { store.host.runDemo(.visitFullScreen) }) { PaperArt.label("📜 全屏") }
+                        Button(action: { store.host.runDemo(.visitUrgent) }) { PaperArt.label("🚨 加急") }
+                    }
+                }
+            }
+        }
+    }
+}
+
 private struct InteractionPane: View {
     @ObservedObject var store: SettingsStore
 
@@ -979,63 +1103,6 @@ private struct InteractionPane: View {
                 RowDivider()
                 ActionRow(title: "推东西 😼", subtitle: "预览用：叼着一样小东西出门，跑到窗口边上把它推下去", button: "推吧") {
                     store.host.runDemo(.knock)
-                }
-            }
-            SettingsCard(title: "八角笼") {
-                ToggleRow(title: "正式赛拳套特效",
-                          subtitle: "下战书时拳套飞出，收到挑战时飞入并展开战书，应战后双方击拳。关闭后仍可从擂台或串门菜单应战。",
-                          isOn: store.binding(\.arenaGloveEffects))
-            }
-            SettingsCard(title: "串门 🏠",
-                         footer: "同一局域网直接连接；登录小聚后，也能与双方同意的公网好友串门。只共享猫咪资料、互动和主动发送的带话或附图，不共享屏幕。首次局域网连接会请求「本地网络」权限") {
-                ToggleRow(title: "和朋友的猫互相串门",
-                          subtitle: "局域网里的同事或已连接的公网好友：小猫闲着时自己决定去谁家，走出屏幕边去他那儿溜达一圈；"
-                              + "他的猫也会从你屏幕边跳进来，头上顶着名字，先跑来跟你的猫打招呼。你开会时不接待客人",
-                          isOn: store.binding(\.visits) { _ in store.host.visitSettingsChanged() })
-                if CatSettings.shared.visits {
-                    RowDivider()
-                    SettingsRow(title: "门", subtitle: CatSettings.shared.visitDoorMode.detail) {
-                        Picker("", selection: Binding(get: { CatSettings.shared.visitDoorMode },
-                                                      set: { store.host.setVisitDoor($0); store.refresh() })) {
-                            ForEach(VisitDoorMode.allCases, id: \.self) { door in
-                                PaperArt.label(door.shortTitle).tag(door)
-                            }
-                        }
-                        .labelsHidden()
-                        .pickerStyle(SegmentedPickerStyle())
-                        .frame(width: 228)
-                    }
-                    RowDivider()
-                    let peers = store.host.visitPeers
-                    if let problem = store.host.visitProblem {
-                        InfoRow(title: "局域网", value: problem, valueColor: .orange)
-                    } else if peers.isEmpty {
-                        InfoRow(title: "可串门的朋友", value: "暂无在线朋友；公网好友需要双方登录并开启串门")
-                    }
-                    ForEach(peers) { peer in
-                        if peer.door.isShut && !peer.canKnock {
-                            InfoRow(title: "「\(peer.name)」", value: "\(peer.door.icon) \(peer.door.peerStatus)")
-                        } else {
-                            SettingsRow(title: "「\(peer.name)」", subtitle: peer.canKnock ? "🚪 关着门，要先敲门" : "同事的猫") {
-                                HStack(spacing: 6) {
-                                    Button(peer.canKnock ? "敲门" : "去串门") { store.host.visit(peerID: peer.id) }
-                                    Button("带话…") { store.host.sendNote(peerID: peer.id) }
-                                        .disabled(!peer.acceptsLetters)
-                                }
-                                .disabled(CatSettings.shared.visitDoorMode.staysHome)
-                            }
-                        }
-                    }
-                    RowDivider()
-                    VisitNotesSection(store: store)
-                }
-                RowDivider()
-                SettingsRow(title: "客人预览", subtitle: "预览用：假装「阿橘」带话来串门（不走网络）") {
-                    HStack(spacing: 6) {
-                        Button(action: { store.host.runDemo(.visit) }) { PaperArt.label("💌 信封") }
-                        Button(action: { store.host.runDemo(.visitFullScreen) }) { PaperArt.label("📜 全屏") }
-                        Button(action: { store.host.runDemo(.visitUrgent) }) { PaperArt.label("🚨 加急") }
-                    }
                 }
             }
             SettingsCard(title: "键盘和鼠标") {

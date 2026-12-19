@@ -132,3 +132,15 @@ INSERT IGNORE INTO battle_bet_podium(uid,profit,alias_code)
  WHERE s.stake>0 AND m.phase='done' AND (b.bout IS NULL OR b.published IS NOT NULL)
  GROUP BY s.uid;
 INSERT IGNORE INTO xj_locks(id) VALUES (6);
+
+CREATE TABLE IF NOT EXISTS lottery_draws (
+ day INT PRIMARY KEY, number CHAR(3) CHARACTER SET ascii NOT NULL, drawn DOUBLE NOT NULL
+) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS lottery_tickets (
+ uid INT NOT NULL, day INT NOT NULL, number CHAR(3) CHARACTER SET ascii NOT NULL,
+ request_id BINARY(32) NOT NULL, bought DOUBLE NOT NULL, hits TINYINT, prize TINYINT,
+ settled DOUBLE, seen TINYINT NOT NULL DEFAULT 0,
+ PRIMARY KEY(uid,day), UNIQUE(uid,request_id), INDEX(settled,day), INDEX(uid,seen,day),
+ FOREIGN KEY(uid) REFERENCES battle_accounts(uid)
+) ENGINE=InnoDB;
+INSERT IGNORE INTO xj_locks(id) VALUES (7);

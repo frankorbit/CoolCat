@@ -127,3 +127,20 @@ clang++ -std=c++17 -pthread -I windows/src/core tests/cloud-visits/polling.cpp -
 - 客户端在小聚轮询中发送 `breakerVersion=1`。仅支持此版本的在线好友列入可挑战对象。比赛操作通过 `/api/cat/battle` 的 `op=breaker` 发出，比赛阶段与八角笼隔离。轮询沿用现有隐私设置，封盘前不下发配件、起跑偏移或结果。回放使用锁定蓝图与起跑参数重演，胜负和账目以服务端记录为准。
 - 60 秒内可应战或拒绝。同一对好友间隔 10 分钟。应战后 45 秒内开放单边押注，每人一次，每次 1～5 条正式鱼干。胜方按押注额比例分配整个奖池，整数余量按最大余数、同余量按账号编号分配。单边池、平局、作废全部退款且释放爪币名额。
 - 从仓库根目录执行 `python3 tests/cloud-visits/server.py --http`。测试会创建临时 MariaDB 和 4 个本地账号。发布前确认 PHP 所使用的用户可以运行 Node.js，并用新版客户端验证两名好友和两名观众的完整流程。
+
+## 鱼干彩票升级
+
+- 备份数据库和当前站点。保留原有 xiaoju/config.php、xiaoju/runtime 和静态动画包，按上方目录结构合并新包。先升级服务端，再分发 Mac 包。旧服务器不会向已登录客户端返回购票能力。
+- 首次访问 /healthz 会按 schema.sql 增量建表。核对 lottery_draws、lottery_tickets 和 xj_locks 中的标记 7。确认运行 PHP 的账号能读取站点私有目录，CLI PHP 已启用 pdo_mysql。首次执行下面的命令可验证连接。请将路径换成主机上的实际路径。
+- 用站点账号每分钟执行一次。北京时间零点后第一次运行会为上期生成统一号码，按每批 50 张结算，漏跑后也会补算过期票。新版客户端的同步轮询也会补结算。没有定时任务且无人连接时，会延后至下次同步。CLI 文件必须留在网站根目录以外。
+
+```sh
+/usr/bin/php /home/USER/xiaoju/lottery-cron.php
+```
+
+```cron
+* * * * * /usr/bin/php /home/USER/xiaoju/lottery-cron.php
+```
+
+- config.php 可设置 'lottery_sales' => false 暂停新增购票。默认开启。停售期间保留定时任务、查询与开奖信。回滚前先停售并结清最后一期，保留两张彩票表和 battle_ledger 中的 lotteryBuy、lotteryWin 流水。
+- 首次验收可在隔离环境运行 `python3 tests/cloud-visits/server.py --http`。Mac 原生联调使用 `bash tests/lottery/run.sh "$(mktemp -d)"`，仅连接临时本机服务。线上不要手改期号、余额或开奖结果。

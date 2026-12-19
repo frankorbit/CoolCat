@@ -252,6 +252,7 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/SiameseActionArt.swift"
     "$ROOT/Sources/OverlayWindow.swift"
     "$ROOT/Sources/ArcadeDock.swift"
+    "$ROOT/Sources/Lottery.swift"
     "$ROOT/Sources/BreakerWindow.swift"
     "$ROOT/Sources/HomeRules.swift"
     "$ROOT/Sources/HomeStore.swift"

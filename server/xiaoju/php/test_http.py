@@ -290,6 +290,105 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(response.status_code, code, response.json)
         return response.json.get('match', response.json)
 
+    def test_lottery(self):
+        import concurrent.futures
+        from pathlib import Path
+        root = Path(os.environ['XJ_TEST_SOCKET']).parent/'xiaoju'
+        def state(i):
+            return self.ready(i, lotteryVersion=1)['lottery']
+        self.assertNotIn('lottery',self.ready(0))
+        sql("DROP TABLE lottery_tickets,lottery_draws; DELETE FROM xj_locks WHERE id=7")
+        day = state(0)['day']
+        self.assertEqual(state(1)['previous'],state(0)['previous'])
+        state(2)
+        buy = dict(action='buy',day=day,event='a'*32,number='007')
+        for num in ['',None,7,'00','1000',' 00','-01','００７','007\n']:
+            self.command(0,'lottery',400,**dict(buy,number=num))
+        self.command(0,'lottery',400,**buy,price=0)
+        self.command(0,'lottery',409,**dict(buy,day=day-1))
+        sql('UPDATE battle_accounts SET fish=0 WHERE uid=1')
+        self.command(0,'lottery',409,**buy)
+        self.assertIsNone(state(0)['ticket'])
+        sql('UPDATE battle_accounts SET fish=5 WHERE uid=1')
+        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+            orders = list(pool.map(lambda id:self.cat(0,'battle',dict(buy,op='lottery',event=id*32)), 'ab'))
+        self.assertEqual(sorted(r.status_code for r in orders),[200,409])
+        buy['event']='ab'[next(i for i,r in enumerate(orders) if r.status_code==200)]*32
+        self.assertEqual(self.command(0,'lottery',**buy)['fish'],4)
+        self.command(0,'lottery',409,**dict(buy,number='333'))
+        self.assertIsNone(state(1)['ticket'])
+        for i,num in enumerate(['007','000','999']):
+            if i: self.command(i,'lottery',**dict(buy,number=num))
+            self.assertEqual(state(i)['ticket'],num)
+        self.assertEqual(sql('SELECT SUM(fish) FROM battle_accounts'),'12')
+        sql(f"UPDATE lottery_tickets SET day=day-1; UPDATE battle_ledger SET ref={day-1} WHERE kind='lotteryBuy'; "
+            f"UPDATE lottery_draws SET number='070' WHERE day={day-1}; UPDATE battle_accounts SET fish_day=fish_day-1")
+        for _ in range(2):
+            subprocess.run(['php',str(root/'lottery-cron.php')],check=True)
+        for i,(hits,prize) in enumerate([(1,2),(2,5),(0,0)]):
+            s=state(i)
+            self.assertEqual(s['unread'],1)
+            self.assertEqual(s['letters'],[dict(day=day-1,number=['007','000','999'][i],draw='070',hits=hits,prize=prize,seen=0)])
+            self.assertEqual(self.ready(i)['fish'],5+prize)
+        self.command(0,'lottery',**dict(buy,day=day-1))
+        self.assertIsNone(state(0)['ticket'])
+        self.command(0,'lottery',409,**buy)
+        for _ in range(2): self.command(0,'lottery',action='read',day=day-1)
+        self.assertEqual(state(0)['unread'],0)
+        self.assertEqual(state(1)['unread'],1)
+        self.assertEqual(self.ready(0)['fish'],7)
+        self.command(0,'lottery',**dict(buy,event='c'*32))
+        sql(f"UPDATE lottery_tickets SET day=day-2 WHERE day={day}; INSERT INTO lottery_draws VALUES({day-2},'007',0)")
+        self.assertEqual(state(0)['letters'][1]['prize'],20)
+        self.assertEqual(self.command(0,'lottery',action='history',before=day-1)['letters'][0]['number'],'007')
+        self.assertEqual(self.ready(0)['fish'],26)
+        self.assertEqual(sql("SELECT COUNT(*) FROM battle_ledger WHERE kind='lotteryWin'"),'3')
+        subprocess.run(['php','-r',"""
+            require 'lottery.php'; $counts=[0,0,0,0];
+            for ($i=0;$i<1000;$i++) ++$counts[lotteryHits('007',sprintf('%03d',$i))];
+            if ($counts!==[729,243,27,1]) exit(1);
+        """],cwd=root,check=True)
+
+    def test_lottery_recovery(self):
+        from pathlib import Path
+        root = Path(os.environ['XJ_TEST_SOCKET']).parent/'xiaoju'
+        day = self.ready(0,lotteryVersion=1)['lottery']['day']
+        cmd = ['php',str(root/'lottery-cron.php')]
+        # Missed ticks, plus a race between two workers spanning three batches.
+        sql('INSERT INTO lottery_tickets(uid,day,number,request_id,bought) VALUES '+
+            ','.join(f"(1,{day-n},'000','{n:032x}',0)" for n in range(1,104)))
+        workers = [subprocess.Popen(cmd) for _ in range(2)]
+        self.assertEqual([w.wait(timeout=20) for w in workers],[0,0])
+        self.assertEqual(sql("SELECT COUNT(*) FROM lottery_draws"),'103')
+        self.assertEqual(sql("SELECT COUNT(*) FROM lottery_tickets WHERE settled IS NULL"),'0')
+        self.assertEqual(sql("SELECT SUM(prize) FROM lottery_tickets"),sql("SELECT fish-5 FROM battle_accounts WHERE uid=1"))
+        view = self.ready(0,lotteryVersion=1)['lottery']
+        self.assertEqual(view['unread'],103)
+        items = view['letters']
+        while view['more']:
+            view = self.command(0,'lottery',action='history',before=items[-1]['day'])
+            items += view['letters']
+        self.assertEqual([r['day'] for r in items], list(range(day-1,day-104,-1)))
+        self.assertTrue(all(len(r['draw'])==3 and r['draw'].isdigit() for r in items))
+        config = root/'config.php'
+        original = config.read_text()
+        try:
+            config.write_text(original.replace('return json_decode', "return ['lottery_sales'=>false]+json_decode"))
+            self.assertFalse(self.ready(0,lotteryVersion=1)['lottery']['sales'])
+            self.command(0,'lottery',409,action='buy',day=day,number='000',event='b'*32)
+            self.command(0,'lottery',action='read',day=day-102)
+            self.assertEqual(self.ready(0,lotteryVersion=1)['lottery']['unread'],102)
+        finally:
+            config.write_text(original)
+        old = self.tokens[0]
+        fresh = self.post(Client(),'/api/cat/login',dict(username='testuser0',password='Independent-pass123!')).json['token']
+        self.assertEqual(self.cat(0,'battle',dict(op='lottery',action='buy',day=day,number='000',event='b'*32)).status_code,401)
+        self.tokens[0] = fresh
+        self.assertNotEqual(fresh,old)
+        self.assertEqual(self.ready(0,lotteryVersion=1)['lottery']['unread'],102)
+        self.command(0,'lottery',action='buy',day=day,number='000',event='b'*32)
+        self.assertEqual(self.ready(0,lotteryVersion=1)['lottery']['ticket'],'000')
+
     def test_compact_poll(self):
         self.accept()
         first = self.ready(0, pawVersion=1)
@@ -847,7 +946,7 @@ class HTTPTests(unittest.TestCase):
 
     def setUp(self):
         self.assertEqual(Client().get('/healthz').json,{'ok':True})
-        tables = 'paw_bets paw_ledger paw_wallets battle_bulletins battle_bet_podium battle_podium battle_pending battle_odds battle_seats battle_matches battle_ledger battle_accounts cat_events cat_links cat_devices cat_friends cat_profiles sessions messages chat_reads users rate_limits'
+        tables = 'lottery_tickets lottery_draws paw_bets paw_ledger paw_wallets battle_bulletins battle_bet_podium battle_podium battle_pending battle_odds battle_seats battle_matches battle_ledger battle_accounts cat_events cat_links cat_devices cat_friends cat_profiles sessions messages chat_reads users rate_limits'
         sql('SET FOREIGN_KEY_CHECKS=0;'+''.join('TRUNCATE '+t+';' for t in tables.split()))
         self.app = SimpleNamespace(test_client=Client)
         self.headers = {'X-Chat-Request':'1','Origin':ORIGIN}
