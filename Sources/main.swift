@@ -52,6 +52,11 @@ if let idx = CommandLine.arguments.firstIndex(of: "--render-siamese-preview"),
 }
 
 // Offline Siamese skill replay. No matchmaking or writes to player stats.
+if let i = CommandLine.arguments.firstIndex(of: "--replay-duel"), i+2 < CommandLine.arguments.count,
+   let viewer = Int(CommandLine.arguments[i+2]) {
+    exit(DuelReplay.play(CommandLine.arguments[i+1], me:viewer))
+}
+
 if let idx = CommandLine.arguments.firstIndex(of: "--render-siamese-arena"),
    idx + 1 < CommandLine.arguments.count {
     ArenaPreview.renderSiamese(toDirectory: CommandLine.arguments[idx + 1])

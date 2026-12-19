@@ -218,7 +218,7 @@ final class RisePaint {
 extension ArenaRise {
     // Same transform as the last frame of the entrance, including its 1.034 zoom.
     func live(_ match: ArenaMatch, time t: Double, width: CGFloat, skill: String?,
-              plates: (ArenaArt.Plate, ArenaArt.Plate)? = nil, in g: CGContext) {
+              plates: (ArenaArt.Plate, ArenaArt.Plate)? = nil, chain: Int32? = nil, in g: CGContext) {
         let script = match.script
         let hit = script.strikes.last { $0.time <= t }
         let round = script.round(at: t)
@@ -227,7 +227,7 @@ extension ArenaRise {
             roundAge: round?.age ?? -1, koAge: script.isKO ? t - script.fightEnd : -1,
             resultAge: t - script.verdictEnd, exitAge: exit, heavy: hit?.heavy == true ? 1 : 0,
             skill: skill == nil ? 0 : 1, winner: match.iWon ? -1 : 1,
-            rows: Int32(match.resultLines.count), combo: script.cloudTime(at: t) == nil ? Int32(script.strikeCount(at: t)) : 0)
+            rows: Int32(match.resultLines.count), combo: chain ?? (script.cloudTime(at: t) == nil ? Int32(script.strikeCount(at: t)) : 0))
         let ink = RisePaint(g)
         defer { withExtendedLifetime(ink) {} }
         g.saveGState()

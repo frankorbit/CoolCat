@@ -63,6 +63,7 @@ final class ArenaWindow: NSPanel {
     private var paused = false
 
     override func orderOut(_ sender: Any?) {
+        arenaView.duel?.stop()
         soundtrackPlayer?.stop()
         soundtrackPlayer = nil
         super.orderOut(sender)
@@ -114,8 +115,13 @@ final class ArenaWindow: NSPanel {
 
     /// 摆到这块屏幕底部正中，画这一场第 time 秒（含准备时间）。onScreen = false：位置照算（散场时猫从哪儿出来），窗口先收起来（开会时）
     func show(_ match: ArenaMatch, time: Double, on screen: NSScreen, unit: CGFloat, onScreen: Bool = true) {
-        let size = CGSize(width: ArenaArt.canvas.width * unit, height: ArenaArt.canvas.height * unit)
         let visible = screen.visibleFrame
+        // Keep the same footprint from entrance through awards; avoid moving
+        // the panel between individual attacks or changing the desktop pet.
+        let paired = DuelTimeline.orientation(match) != nil
+        let unit = paired ? min(unit * 0.92, visible.width * 0.54 / ArenaArt.canvas.width,
+                                visible.height * 0.55 / 337.5) : unit
+        let size = CGSize(width: ArenaArt.canvas.width * unit, height: ArenaArt.canvas.height * unit)
         let frame = CGRect(x: visible.midX - size.width / 2, y: visible.minY, width: size.width,
                            height: size.height).integral
         if frame != self.frame { setFrame(frame, display: false) }
@@ -155,8 +161,12 @@ final class ArenaView: NSView {
     private var skill: SiameseArena.Moment?
     private var activeSound: NSSound?
     private var opening: Double?
+    private(set) var duel: DuelStage?
+
+    private var duelVisible: Bool { duel?.picture != nil && (opening ?? ArenaScript.openingEnd) >= 9.92 }
 
     private var skillTitle: String? {
+        if let duel { return duel.timeline.cue(at:time)?.title }
         guard let skill else { return nil }
         return skill.cue.title
     }
@@ -221,6 +231,7 @@ final class ArenaView: NSView {
             self.match?.localCard != match.localCard || self.match?.opponent != match.opponent ||
             self.match?.mySide != match.mySide {
             healthScript = match.playback?.plan.healthScript(match.script) ?? match.script
+            duel = ArenaRise.shared == nil ? nil : DuelStage(match)
             skills = SiameseArena(match, packs: match.playback?.packs)
             brawl = BrawlFX(seed: UInt64(truncatingIfNeeded: match.script.seed),
                             duration: CGFloat(ArenaScript.cloudDuration))
@@ -239,11 +250,24 @@ final class ArenaView: NSView {
         self.unit = unit
         let t = match.script.openingTime(time)
         opening = t < ArenaScript.openingEnd && ArenaRise.shared != nil ? t : nil
+        if let duel, t >= 9.92, !duel.update(self.time, audible:window?.isVisible == true) {
+            // A lost Metal device falls back to the existing native fighters.
+            self.duel = nil
+        }
         front.isHidden = opening != nil
         if front.isHidden {
             myCat.isHidden = true
             theirCat.isHidden = true
             needsDisplay = true
+            return
+        }
+        if duelVisible {
+            skill = nil
+            myCat.isHidden = true
+            theirCat.isHidden = true
+            front.frame = bounds
+            needsDisplay = true
+            front.needsDisplay = true
             return
         }
         skill = skills?.moment(at: self.time)
@@ -339,6 +363,18 @@ final class ArenaView: NSView {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         guard let match else { return }
         if let opening {
+            if duelVisible, let duel {
+                let opacity = riseEase((opening-9.92)/0.21)
+                if opacity < 1 {
+                    _ = ArenaRise.shared?.draw(match,time:opening,width:bounds.width,in:ctx)
+                }
+                ctx.saveGState()
+                ctx.setAlpha(opacity)
+                duel.draw(time,unit:unit,width:bounds.width,in:ctx)
+                ctx.restoreGState()
+                duel.title(time,unit:unit,in:ctx)
+                return
+            }
             let first = skills?.cues.first
             let dodge = first?.move == .dodge && match.script.report == nil ? first : nil
             _ = ArenaRise.shared?.draw(match, time: opening, width: bounds.width,
@@ -357,6 +393,11 @@ final class ArenaView: NSView {
         }
         ctx.saveGState()
         ctx.setAlpha(fade)
+        if duelVisible, let duel {
+            duel.draw(time,unit:unit,width:bounds.width,in:ctx)
+            ctx.restoreGState()
+            return
+        }
         if let live = ArenaRise.shared {
             ctx.clip(to: CGRect(x: 0, y: 82.5*unit, width: bounds.width, height: 337.5*unit))
             live.live(match, time: time, width: bounds.width, skill: skillTitle, in: ctx)
@@ -414,7 +455,7 @@ final class ArenaView: NSView {
         ctx.setAlpha(fade)
         let live = ArenaRise.shared
         if live != nil { ctx.clip(to: CGRect(x: 0, y: 82.5*unit, width: bounds.width, height: 337.5*unit)) }
-        for side in [match.mySide.other, match.mySide] {
+        for side in [match.mySide.other, match.mySide] where !duelVisible {
             if let (pack, name, progress) = match.playback?.scene(side, match: match, time: time) {
                 pack.drawArena(name, progress: progress, layout: layout, facing: side == match.mySide ? 1 : -1, in: ctx)
             }
@@ -448,7 +489,8 @@ final class ArenaView: NSView {
                                      to: head(of: them, in: match), in: ctx)
             }
         case .rounds:
-            if skill?.cue.closeUp != true { drawRounds(match, layout: layout, in: ctx) }
+            if duelVisible, let duel { duel.impacts(time,mine:mine,unit:unit,in:ctx) }
+            else if skill?.cue.closeUp != true { drawRounds(match, layout: layout, in: ctx) }
         case .knockout:
             let age = CGFloat(time - script.fightEnd)
             // 新版由灯光层绘制局部闪光，避免照亮窗口边界
@@ -478,8 +520,10 @@ final class ArenaView: NSView {
         if let live, phase < .lift {
             let plates = (plate(mine, name: match.myName, power: match.myPower.before, red: mine == .challenger),
                           plate(them, name: match.opponent.displayName, power: match.theirPower.before, red: them == .challenger))
-            live.live(match, time: time, width: bounds.width, skill: skillTitle, plates: plates, in: ctx)
+            live.live(match, time: time, width: bounds.width, skill: skillTitle, plates: plates,
+                      chain: duel?.timeline.chain(at: time), in: ctx)
         }
+        if duelVisible, phase == .rounds { duel?.title(time,unit:unit,in:ctx) }
         if let cue = skill?.cue, phase == .rounds || phase == .faceOff {
             ArenaRise.drawTitle(cue.title, age: time - cue.start, remaining: min(cue.end, script.fightEnd) - time,
                                 left: cue.side == mine, unit: unit,

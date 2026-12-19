@@ -13,6 +13,8 @@ mkdir -p "$MACOS_DIR" "$RES_DIR"
 python3 "$ROOT/tools/bundle-breaker.py" "$RES_DIR/Breaker/index.html"
 
 cp "$ROOT/Resources/Rise.ccr" "$ROOT/Resources/Rise.wav" "$RES_DIR/"
+rm -rf "$RES_DIR/Duel"
+cp -R "$ROOT/Resources/Duel" "$RES_DIR/"
 cp -R "$ROOT/Resources/ArenaTitles" "$RES_DIR/"
 cp "$ROOT/Resources/Info.plist" "$CONTENTS/Info.plist"
 
@@ -211,6 +213,7 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/ArenaArt.swift"
     "$ROOT/Sources/ArenaRise.swift"
     "$ROOT/Sources/ArenaWindow.swift"
+    "$ROOT"/Sources/Duel*.swift
     "$ROOT/Sources/VisitCompanionArena.swift"
     "$ROOT/Sources/VisitCompanionRingside.swift"
     "$ROOT/Sources/RingsideWindow.swift"
@@ -300,6 +303,7 @@ COMMON_FLAGS=(
     -swift-version 5
     -O
     -framework Security
+    -framework Metal
     -framework AppKit
     -framework WebKit
     -framework CoreGraphics
