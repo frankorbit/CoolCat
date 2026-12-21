@@ -206,6 +206,7 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/CombatPower.swift"
     "$ROOT/Sources/BattleReport.swift"
     "$ROOT/Sources/RankedArena.swift"
+    "$ROOT/Sources/ArenaMedalPanel.swift"
     "$ROOT/Sources/ArenaScript.swift"
     "$ROOT/Sources/ArenaPacks.swift"
     "$ROOT/Sources/SiameseArena.swift"
@@ -252,6 +253,7 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/SiameseActionArt.swift"
     "$ROOT/Sources/OverlayWindow.swift"
     "$ROOT/Sources/ArcadeDock.swift"
+    "$ROOT/Sources/ArcadeCard.swift"
     "$ROOT/Sources/Lottery.swift"
     "$ROOT/Sources/BreakerWindow.swift"
     "$ROOT/Sources/HomeRules.swift"
@@ -295,6 +297,7 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/WandArt.swift"
     "$ROOT/Sources/WandPlay.swift"
     "$ROOT/Sources/YarnPlay.swift"
+    "$ROOT/Sources/ReleaseUpdate.swift"
     "$ROOT/Sources/AppDelegate.swift"
     "$ROOT/Sources/main.swift"
 )

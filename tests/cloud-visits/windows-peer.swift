@@ -28,9 +28,14 @@ func check(_ value: @autoclosure () -> Bool, _ label: String) { if !value() { fp
         wait("Swift feed ack") { stats.pending.isEmpty }
         check(stats.stamina == 100 && stats.fedToday == 1, "Swift feed once after device change")
         print("PASS: Windows lost response, Mac account restore and feed")
+        check(stats.recordPunch(relayed:false) && !stats.recordPunch(relayed:false), "Swift first punch warning only")
+        stats.recordDirectLetter("妈妈的 USB 接口，我操作一下！")
+        stats.recordDirectLetter("傻 · 逼")
+        check(stats.pending.map(\.kind) == ["punch","punch","abuse"], "LAN words and punches")
         stats.spend(.challenged, won: false)
         wait("Swift duel stamina ack") { stats.pending.isEmpty }
         check(stats.power == 10 && stats.stamina == 70, "Swift server duel cost only")
+        check(a.battle?.conductPenalty == 24 && a.battle?.conductNotice != nil, "Swift penalty visible")
         a.setVisibility(.public)
         wait("cross-platform directory") { a.directory.count == 1 && !a.busy }
         var requested = false
@@ -43,6 +48,7 @@ func check(_ value: @autoclosure () -> Bool, _ label: String) { if !value() { fp
             invitation = try? JSONDecoder().decode(BattleResponse.self,from:result.get()).match
         }
         wait("server invitation") { invitation != nil }
+        check(invitation!.odds < 5000, "higher penalty reduces public odds")
         wait("C++ accepted") { a.battle?.last == invitation?.id }
         var ticket: BattleTicket?
         a.battleCommand(["op":"read","id":invitation!.id]) { result in

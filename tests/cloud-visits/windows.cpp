@@ -80,6 +80,22 @@ static void rankedMenuTests(const std::string& base) {
     check(menu() == Titles{"已连接小聚，服务器暂未返回正式赛数据"}, "missing battle");
     client.battle = Json::object().set("power", 10);
     check(menu().size() > 1, "ranked ready");
+    client.battle.set("weekStart",1797782400);
+    auto styles=menu();
+    check(std::find(styles.begin(),styles.end(),"迅捷   克制强攻 · 被均衡克制")!=styles.end(),"style cycle");
+    client.battle.set("punchesToday",1).set("conductPenalty",0);
+    auto warning=menu();
+    check(std::find(warning.begin(),warning.end(),"今日已揍 1 拳，再揍会降低今天的正式赛胜率")!=warning.end(),"first punch warning");
+    client.battle.set("abusiveToday",1).set("conductPenalty",12);
+    auto penalty=menu();
+    check(std::find(penalty.begin(),penalty.end(),"不文明带话 · 正式赛战力 −12 · 北京时间零点恢复")!=penalty.end(),"private penalty reason");
+    Json ticket=Json::object().set("rulesVersion",2).set("phase","invite").set("odds",5586)
+        .set("fighters",Json::array().append(Json::object().set("uid",1)).append(Json::object().set("uid",2)));
+    client.battle.set("matches",Json::array().append(ticket));
+    auto invite=menu();
+    check(std::any_of(invite.begin(),invite.end(),[](const std::string& t) {
+        return t.find("55.86% / 44.14%")!=std::string::npos;
+    }),"complementary public odds");
     client.connected = false;
     check(menu() == Titles{"暂未连上小聚，正在自动重试…"}, "stale battle while offline");
     std::cout << "PASS: ranked menu states and stale battle" << std::endl;
@@ -217,8 +233,12 @@ static void interoperability(const std::string& base) {
     waitFor("C++ login", {&c}, [&] { return c.connected; });
     check(stats.ready() && stats.power() == 10 && stats.stamina() == 100, "server ignores local 33");
     stats.spend(CombatPower::Bout::friendly, true);
+    stats.recordDirectLetter("妈妈的 USB 接口，我操作一下！");
+    stats.recordDirectLetter("ＦＵＣＫ！");
+    check(stats.pending().size()==2,"C++ LAN dictionary");
     waitFor("C++ claw stamina ack", {&c}, [&] { return stats.pending().empty(); });
     check(stats.power() == 10 && stats.stamina() == 90, "C++ server claw cost only");
+    check(cloudjson::integer(c.battle,"conductPenalty")==12,"C++ penalty visible");
     c.setVisibility("public");
     bool accepted = false, hostDone = false, guestDone = false, revoked = false, welcome = false;
     bool challengedBySwift = false, dueled = false, arenaClosed = false;

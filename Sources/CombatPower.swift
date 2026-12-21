@@ -127,11 +127,14 @@ final class AccountCombat {
     struct Effort: Codable {
         let event, kind: String
         let won: Bool?
+        var day: Int?
     }
     private struct Cache: Codable {
         var power = 0, stamina = 0
         var fedToday: Int?
         var pending: [Effort] = []
+        var conductVersion, warnedDay: Int?
+        var conductWords: [String]?
     }
     private let defaults: UserDefaults
     private let prefix = "CoolCat.AccountCombat.v1."
@@ -145,6 +148,53 @@ final class AccountCombat {
     var pending: [Effort] { cache.pending }
     var fedToday: Int? {
         cache.fedToday.map { $0 + pending.filter { $0.kind == "feed" }.count }
+    }
+
+    var conductVersion: Int { cache.conductVersion ?? 0 }
+    private var day: Int { Int((Date().timeIntervalSince1970 + 28800) / 86400) }
+
+    func receiveConduct(version: Int?, words: [String]?, punches: Int, serverTime: Double) {
+        guard ready else { return }
+        let previous = cache.warnedDay
+        if punches > 0 { cache.warnedDay = Int((serverTime + 28800) / 86400) }
+        if let version, let words {
+            cache.conductVersion = version
+            cache.conductWords = words
+        }
+        if previous != cache.warnedDay || words != nil { save() }
+    }
+
+    // Warn immediately when the reaction starts. Relay visits are already counted by sendEvent.
+    func recordPunch(relayed: Bool) -> Bool {
+        guard ready else { return false }
+        let today = day
+        let warn = cache.warnedDay != today
+        cache.warnedDay = today
+        if !relayed { enqueue(kind: "punch", won: nil, day: today) }
+        else if warn { save() }
+        return warn
+    }
+
+    // Match only outgoing direct messages, using the server's dictionary.
+    func recordDirectLetter(_ text: String?) {
+        guard ready, let text, let words = cache.conductWords else { return }
+        var compact = "", tokens = Set<String>(), token = ""
+        for scalar in text.unicodeScalars.prefix(40) {
+            var cp = scalar.value
+            if (0xff01...0xff5e).contains(cp) { cp -= 0xfee0 }
+            if (65...90).contains(cp) { cp += 32 }
+            if (97...122).contains(cp) || (48...57).contains(cp) {
+                compact.unicodeScalars.append(Unicode.Scalar(cp)!)
+                token.unicodeScalars.append(Unicode.Scalar(cp)!)
+            } else {
+                if !token.isEmpty { tokens.insert(token); token = "" }
+                if (0x4e00...0x9fff).contains(cp) { compact.unicodeScalars.append(scalar) }
+            }
+        }
+        if !token.isEmpty { tokens.insert(token) }
+        if words.contains(where: { $0.utf8.allSatisfy { (97...122).contains($0) } ? tokens.contains($0) : compact.contains($0) }) {
+            enqueue(kind: "abuse", won: nil, day: day)
+        }
     }
 
     func recordMeal() {
@@ -203,9 +253,9 @@ final class AccountCombat {
         enqueue(kind: kind, won: won)
     }
 
-    private func enqueue(kind: String, won: Bool?) {
+    private func enqueue(kind: String, won: Bool?, day: Int? = nil) {
         let id = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
-        cache.pending.append(Effort(event: id, kind: kind, won: won))
+        cache.pending.append(Effort(event: id, kind: kind, won: won, day: day))
         save()
     }
 }

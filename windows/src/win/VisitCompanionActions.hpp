@@ -179,6 +179,8 @@ void VisitCompanionT<P>::startQueued(Visitor& visitor, const RoamWorld& host, do
         case VisitEvent::hit:
         case VisitEvent::bully:
         case VisitEvent::feed:
+            if (action==VisitEvent::hit && visitor.link && AccountCombat::shared().recordPunch(visitor.link->usesRelay()))
+                postNotice("今天已揍 1 拳，再揍会降低今天的正式赛胜率");
             visitor.reaction = VisitorReaction{action, now};
             tell(visitor, action);
             break;

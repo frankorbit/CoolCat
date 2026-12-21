@@ -75,6 +75,7 @@ final class ArcadeView: NSView {
     var badges = Array(repeating:0,count:ArcadeKey.allCases.count)
     var challengeList = false
     var arenaActions = false
+    var weekly = false
     var podium = false
     var homeKey: ArcadeKey?
     var showingBets = false
@@ -287,7 +288,7 @@ final class ArcadeView: NSView {
         let tools = selection == .tools
         if podium {
             ccStandingTabs(skin,showingBets ? 1 : 0)
-            label("正式赛榜",47,22,67,14,primary,center:true)
+            label(weekly ? "正式周榜" : "正式赛榜",47,22,67,14,primary,center:true)
             label("赌神榜",114,22,67,14,primary,center:true)
         } else {
             label(tools ? "快捷菜单" : selection.title,52,22,theme == 1 ? 122 : 193,tools ? 18 : 21,theme == 0 ? 0xffffff : primary)
@@ -434,7 +435,7 @@ final class ArcadeDock {
         case .lottery:
             dismiss()
             guard lottery.state != nil else { settings(.social); return }
-            lottery.show { [weak self] in self?.openTools() }
+            lottery.show(in:ranked.card) { [weak self] in self?.openTools() }
         case .open(.shop): dismiss(); openShop?()
         case .open(.breaker): dismiss(); openBreaker?()
         case .open(let key): select(key)
@@ -544,6 +545,10 @@ final class ArcadeDock {
             }
         }
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown,.leftMouseDown,.rightMouseDown]) { [weak self] e in
+            if let self, self.ranked.card.isVisible {
+                if e.type == .keyDown && e.keyCode == 53 { self.ranked.card.dismiss(); return nil }
+                if e.type != .keyDown && e.window !== self.ranked.card { self.ranked.card.dismiss() }
+            }
             if let self, self.rail.selection != nil {
                 if e.type == .keyDown {
                     if e.keyCode == 53 { self.dismiss() }
@@ -554,8 +559,9 @@ final class ArcadeDock {
     }
     deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
 
-    var socialVisible: Bool { rail.selection == .visit || rail.selection == .arena }
+    var socialVisible: Bool { rail.selection == .visit || rail.selection == .arena || ranked.card.isVisible }
     private func select(_ key: ArcadeKey?) {
+        ranked.card.dismiss()
         if key == .visit || key == .arena || key == .mail { visits.network.cloud.refreshSocial() }
         ranked.glove.offer = 0
         closeLetter()
@@ -751,6 +757,7 @@ final class ArcadeDock {
     }
 
     func dismiss() {
+        ranked.card.dismiss()
         closeLetter()
         if rail.selection != nil { select(nil) }
     }
@@ -822,6 +829,9 @@ final class ArcadeDock {
             view.hover = pass ? -1 : view.hit(view.convert(panel.convertPoint(fromScreen: mouse), from: nil))
         }
         show(strip,rail,pos.rail,42,CGFloat(keys.count*44-4))
+        let anchor = NSRect(x:area.minX+pos.panel,y:y,width:284*scale,height:0)
+        ranked.card.attach(menu:anchor,rail:strip,visible:area)
+        if pass && ranked.card.isVisible { ranked.card.dismiss() }
         guard let key = rail.selection else { return }
         if key == .nest {
             if now >= nextRefresh {
@@ -894,7 +904,7 @@ final class ArcadeDock {
                     guard let self else { return }
                     let page = self.menu.page
                     self.dismiss()
-                    self.lottery.show(item) { [weak self] in self?.select(.mail); self?.menu.page = page }
+                    self.lottery.show(item,in:self.ranked.card) { [weak self] in self?.select(.mail); self?.menu.page = page }
                 }
                 if item.seen == 0 { rows.append(row) } else { read.append(row) }
             }
@@ -910,7 +920,7 @@ final class ArcadeDock {
                     guard let self else { return }
                     let page = self.menu.page
                     self.dismiss()
-                    self.lottery.show { [weak self] in self?.select(.mail); self?.menu.page = page }
+                    self.lottery.show(in:self.ranked.card) { [weak self] in self?.select(.mail); self?.menu.page = page }
                     self.lottery.history = true
                 })
             }
@@ -965,13 +975,22 @@ final class ArcadeDock {
                 return [ArcadeRow(title,detail,1,cloud.loggedIn ? "设置" : "登录",1,action: social)]
             }
             menu.footer = "战力 \(state.power)   体力 \(state.stamina)"
+            menu.weekly = state.weekStart != nil
             menu.arenaActions = autoInvite == nil
             if menu.podium {
                 if menu.showingBets { return betRows(state.betBoard) }
                 guard let board = state.leaders else { return [ArcadeRow("排行榜暂不可用","等待小聚服务更新",1)] }
                 let mine = state.myRank ?? 0
                 menu.footer = mine > 0 ? "我的排名  第 \(mine) 名" : "我还未上榜"
-                if board.isEmpty { return [ArcadeRow("冠军虚位以待","完成正式赛即可上榜",1)] }
+                if let medals = state.medals {
+                    rows.append(ArcadeRow("周冠军奖章 · \(medals.count)", "周一零点结算", 8, "查看", 1) { [weak self] in
+                        self?.ranked.openMedals { [weak self] in
+                            self?.select(.arena)
+                            self?.menu.podium = true
+                        }
+                    })
+                }
+                if board.isEmpty { rows.append(ArcadeRow("冠军虚位以待","完成正式赛即可上榜",1)) }
                 for (index,player) in board.enumerated() {
                     let title = index == 0 ? "八角笼之王" : "第 \(index+1) 名"
                     let record = "\(player.wins) 胜  \(player.losses) 负"
@@ -987,6 +1006,13 @@ final class ArcadeDock {
             var busy = false
             if let wallet = state.wallet, autoInvite == nil {
                 rows.append(ArcadeRow("鱼干 \(state.fish) · 爪币 \(wallet.balance)","战力 \(state.power) · 体力 \(state.stamina)",5,"买鱼干",1,action:ranked.openFish))
+            }
+            if autoInvite == nil, state.conductNotice != nil {
+                if let penalty = state.conductPenalty, penalty > 0 {
+                    rows.append(ArcadeRow("正式赛战力 −\(penalty)", "\(state.conductReason) · 零点恢复", 1))
+                } else {
+                    rows.append(ArcadeRow("今天已揍 1 拳", "再揍会降低今天的正式赛胜率", 1))
+                }
             }
             var occupied = Set<Int>()
             for m in state.matches where m.supported && (m.phase != "done" || ranked.showsCard(m)) {

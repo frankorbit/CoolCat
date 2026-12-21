@@ -71,9 +71,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }()
     private var lastRoamLog: CFTimeInterval = 0
     private var roamClockStart: CFTimeInterval = 0
-    private var availableUpdateVersion: String?
-    private var availableUpdateURL: URL?
-    private var availableAssetURL: URL?
+    private var pendingUpdate: ReleaseUpdate?
+    private var isCheckingUpdate = false
     private var isUpdating = false
     private var isHandingOverToNewerCopy = false
     private let statePublisher = CatStatePublisher()
@@ -294,7 +293,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         publishStateSnapshot(now: CACurrentMediaTime(), force: true)
 
         if desktopPreview && desktopHomeAvailable { toggleDesktopHome() }
-        if Self.updateChecksEnabled && !desktopPreview {
+        if !desktopPreview {
+            Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in
+                self?.checkForUpdates(manual: false)
+            }
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
                 self?.checkForUpdates(manual: false)
             }
@@ -390,38 +392,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
               let short = dict["CFBundleShortVersionString"] as? String else { return nil }
         // 很老的包可能没写构建号：当作 0，永远不算更新
         return (short, dict["CFBundleVersion"] as? String ?? "0")
-    }
-
-    /// A newer CoolCat.app that is already on disk (e.g. downloaded to ~/Downloads but never
-    /// launched because LaunchServices just re-activated this running copy).
-    private func newestDownloadedCopy() -> (url: URL, version: String)? {
-        guard let bundleID = Bundle.main.bundleIdentifier else { return nil }
-        let myURL = Bundle.main.bundleURL.standardizedFileURL
-        var best: (url: URL, version: String, build: String)?
-        let appURLs: [URL]
-        if #available(macOS 12.0, *) {
-            appURLs = NSWorkspace.shared.urlsForApplications(withBundleIdentifier: bundleID)
-        } else {
-            appURLs = (LSCopyApplicationURLsForBundleIdentifier(bundleID as CFString, nil)?.takeRetainedValue() as? [URL]) ?? []
-        }
-        for url in appURLs {
-            let std = url.standardizedFileURL
-            guard std != myURL, !std.path.contains("/.Trash/"),
-                  let info = Self.versions(ofAppAt: std),
-                  isVersion(info.build, newerThan: best?.build ?? currentBuildNumber) else { continue }
-            best = (std, info.short, info.build)
-        }
-        return best.map { ($0.url, $0.version) }
-    }
-
-    private func switchToDownloadedCopy(_ url: URL) {
-        let config = NSWorkspace.OpenConfiguration()
-        config.createsNewApplicationInstance = true
-        NSWorkspace.shared.openApplication(at: url, configuration: config) { _, error in
-            DispatchQueue.main.async {
-                if error == nil { NSApp.terminate(nil) }
-            }
-        }
     }
 
     // MARK: - 60 FPS Render Loop
@@ -604,12 +574,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let about = NSMenu()
         menu.addItem(withTitle:"关于 CoolCat",action:nil,keyEquivalent:"").submenu = about
-        if !Self.updateChecksEnabled {
-            // CoolCat 暂无自己的发布地址：不检查更新，只显示版本号
-            let versionItem = NSMenuItem(title: "CoolCat v\(currentAppVersion)", action: nil, keyEquivalent: "")
-            versionItem.isEnabled = false
-            about.addItem(versionItem)
-        } else if let ver = availableUpdateVersion {
+        if let ver = pendingUpdate?.tag {
             let title = isUpdating ? "⏳ 正在下载更新 \(ver)..." : "🆕 发现新版本 \(ver) — 点击自动更新"
             let updateItem = NSMenuItem(title: title, action: #selector(openUpdateDownload), keyEquivalent: "")
             updateItem.target = self
@@ -2245,14 +2210,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: - Auto Update Checker & In-App Self-Updater
 
-    /// 更新检查开关：地址已经指向 CoolCat 自己的 GitHub release。
-    /// 打开前要先核对：下载的包名和 release 上的一致（现在是带版本号的 CoolCat-x.y.z-macOS.zip），解析 GitHub API 的返回也要验过
-    private static let updateChecksEnabled = false
-    private static let updatePageURLString = "https://github.com/frankorbit/CoolCat/releases"
-    private static let updateVersionJSONURLString = "https://api.github.com/repos/frankorbit/CoolCat/releases/latest"
-    private static let defaultMacAssetURLString =
-        "https://github.com/frankorbit/CoolCat/releases/latest/download/CoolCat-macOS-universal.zip"
-
     @objc private func manualCheckForUpdates() {
         checkForUpdates(manual: true)
     }
@@ -2261,92 +2218,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         performInAppUpdate()
     }
 
-    private func parseUpdateInfo(from data: Data) -> (tag: String, pageURL: URL?, assetURL: URL?)? {
-        if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let tagName = json["tag_name"] as? String, !tagName.isEmpty {
-            let pageStr = (json["html_url"] as? String) ?? Self.updatePageURLString
-            let assets = json["assets"] as? [String: Any]
-            let macStr = (assets?["macos"] as? String) ?? Self.defaultMacAssetURLString
-            return (tagName, URL(string: pageStr), URL(string: macStr))
-        }
-        if let html = String(data: data, encoding: .utf8) {
-            let patterns = [
-                #"v(\d+\.\d+\.\d+)\s*已发布"#,
-                #"版本\s*v(\d+\.\d+\.\d+)"#
-            ]
-            for pattern in patterns {
-                if let regex = try? NSRegularExpression(pattern: pattern),
-                   let match = regex.firstMatch(in: html, range: NSRange(html.startIndex..., in: html)),
-                   let r = Range(match.range(at: 1), in: html) {
-                    return ("v" + String(html[r]), URL(string: Self.updatePageURLString), URL(string: Self.defaultMacAssetURLString))
-                }
-            }
-        }
-        return nil
-    }
-
-    private func fetchUpdateEndpoint(_ urlString: String, completion: @escaping ((tag: String, pageURL: URL?, assetURL: URL?)?) -> Void) {
-        guard let url = URL(string: urlString) else {
-            completion(nil)
-            return
-        }
-        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
-        req.setValue("CoolCat/\(currentAppVersion)", forHTTPHeaderField: "User-Agent")
-
-        URLSession.shared.dataTask(with: req) { [weak self] data, _, error in
-            guard let self else { return }
-            guard error == nil, let data, let parsed = self.parseUpdateInfo(from: data) else {
-                completion(nil)
-                return
-            }
-            completion(parsed)
-        }.resume()
-    }
-
     private func checkForUpdates(manual: Bool) {
-        fetchUpdateEndpoint(Self.updateVersionJSONURLString) { [weak self] primary in
-            guard let self else { return }
-            if let info = primary {
-                DispatchQueue.main.async { self.handleUpdateResult(info, manual: manual) }
-                return
-            }
-            self.fetchUpdateEndpoint(Self.updatePageURLString) { [weak self] fallback in
+        guard !isUpdating, !isCheckingUpdate else { return }
+        isCheckingUpdate = true
+        var request = URLRequest(url: ReleaseUpdate.endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        request.setValue("CoolCat/\(currentAppVersion)", forHTTPHeaderField: "User-Agent")
+        URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
+            let valid = error == nil && (response as? HTTPURLResponse)?.statusCode == 200 && response?.url == ReleaseUpdate.endpoint
+            let update = valid ? data.flatMap(ReleaseUpdate.init) : nil
+            DispatchQueue.main.async {
                 guard let self else { return }
-                DispatchQueue.main.async {
-                    if let info = fallback {
-                        self.handleUpdateResult(info, manual: manual)
-                    } else if manual {
-                        self.showInfoAlert(title: "检查更新失败", message: "无法连接到更新服务器，请稍后重试或检查网络连接。")
-                    }
+                self.isCheckingUpdate = false
+                guard !self.isUpdating else { return }
+                guard let update else {
+                    if manual { self.showInfoAlert(title: "检查更新失败", message: "无法获取完整的发布信息，请稍后重试。") }
+                    return
+                }
+                if self.isVersion(update.tag, newerThan: self.currentAppVersion) {
+                    let changed = self.pendingUpdate?.tag != update.tag
+                    self.pendingUpdate = update
+                    if manual || changed { self.promptUpdateAvailable(latestTag: update.tag) }
+                } else {
+                    self.pendingUpdate = nil
+                    if manual { self.showInfoAlert(title: "已是最新版本", message: "当前版本 v\(self.currentAppVersion) 已是最新版本。") }
                 }
             }
-        }
-    }
-
-    private func handleUpdateResult(_ info: (tag: String, pageURL: URL?, assetURL: URL?), manual: Bool) {
-        if isVersion(info.tag, newerThan: currentAppVersion),
-           let local = newestDownloadedCopy(), !isVersion(info.tag, newerThan: local.version) {
-            // The user already downloaded the latest version; they are just still running the old copy.
-            NSApp.activate(ignoringOtherApps: true)
-            let alert = NSAlert()
-            alert.alertStyle = .informational
-            alert.messageText = "你已经下载了新版本 v\(local.version)"
-            alert.informativeText = "但现在运行的还是旧版 v\(currentAppVersion)：\n\(Bundle.main.bundlePath)\n\n新版本位置：\n\(local.url.path)\n\n点击「切换到新版本」会关闭旧版并打开新版。建议把新版拖进「应用程序」文件夹并删除旧版。"
-            alert.addButton(withTitle: "切换到新版本")
-            alert.addButton(withTitle: "稍后再说")
-            if alert.runModal() == .alertFirstButtonReturn {
-                switchToDownloadedCopy(local.url)
-            }
-            return
-        }
-        if isVersion(info.tag, newerThan: currentAppVersion) {
-            availableUpdateVersion = info.tag
-            availableUpdateURL = info.pageURL
-            availableAssetURL = info.assetURL
-            promptUpdateAvailable(latestTag: info.tag)
-        } else if manual {
-            showInfoAlert(title: "已是最新版本", message: "当前版本 v\(currentAppVersion) 已是最新版本。")
-        }
+        }.resume()
     }
 
     private func isVersion(_ lhs: String, newerThan rhs: String) -> Bool {
@@ -2378,65 +2275,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if resp == .alertFirstButtonReturn {
             performInAppUpdate()
         } else if resp == .alertSecondButtonReturn {
-            let fallback = URL(string: Self.updatePageURLString)!
-            NSWorkspace.shared.open(availableUpdateURL ?? fallback)
+            NSWorkspace.shared.open(URL(string: ReleaseUpdate.releases)!)
         }
     }
 
     private func performInAppUpdate() {
-        guard !isUpdating else { return }
-        guard let assetURL = availableAssetURL ?? URL(string: Self.defaultMacAssetURLString) else { return }
+        guard !isUpdating, let update = pendingUpdate else { return }
+        let current = Bundle.main.bundleURL
+        let build = Int(currentBuildNumber) ?? 0
+        guard FileManager.default.isWritableFile(atPath: current.deletingLastPathComponent().path) else {
+            handleUpdateDownloadFailure()
+            return
+        }
         isUpdating = true
-
-        var req = URLRequest(url: assetURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
-        req.setValue("CoolCat/\(currentAppVersion)", forHTTPHeaderField: "User-Agent")
-
-        URLSession.shared.downloadTask(with: req) { [weak self] tempURL, response, error in
+        var request = URLRequest(url: update.url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 120)
+        request.setValue("CoolCat/\(currentAppVersion)", forHTTPHeaderField: "User-Agent")
+        URLSession.shared.downloadTask(with: request) { [weak self] temp, response, error in
             guard let self else { return }
-            let httpStatus = (response as? HTTPURLResponse)?.statusCode ?? 0
-            guard error == nil, let tempURL, httpStatus == 200 || httpStatus == 0 else {
-                DispatchQueue.main.async {
-                    self.isUpdating = false
-                    self.handleUpdateDownloadFailure()
-                }
-                return
-            }
-
             let fm = FileManager.default
-            let workDir = fm.temporaryDirectory.appendingPathComponent("CoolCatUpdate-\(UUID().uuidString)")
-            let zipURL = workDir.appendingPathComponent("CoolCat-macOS-universal.zip")
-            let extractDir = workDir.appendingPathComponent("extracted")
+            var staging: URL?
             do {
-                try fm.createDirectory(at: extractDir, withIntermediateDirectories: true)
-                try fm.copyItem(at: tempURL, to: zipURL)
-                let attrs = try fm.attributesOfItem(atPath: zipURL.path)
-                let fileSize = (attrs[.size] as? NSNumber)?.intValue ?? 0
-                guard fileSize > 50_000 else {
-                    throw NSError(domain: "CoolCatUpdate", code: 1)
-                }
-
+                guard error == nil, let temp, (response as? HTTPURLResponse)?.statusCode == 200,
+                      response?.url?.scheme == "https" else { throw ReleaseUpdate.Failure.invalidPackage }
+                try update.verifyArchive(temp)
+                let dir = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: current, create: true)
+                staging = dir
                 let unzip = Process()
                 unzip.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-                unzip.arguments = ["-x", "-k", zipURL.path, extractDir.path]
+                unzip.arguments = ["-x", "-k", temp.path, dir.path]
                 try unzip.run()
                 unzip.waitUntilExit()
-                guard unzip.terminationStatus == 0 else {
-                    throw NSError(domain: "CoolCatUpdate", code: 2)
-                }
-
-                let newAppURL = extractDir.appendingPathComponent("CoolCat.app")
-                guard fm.fileExists(atPath: newAppURL.appendingPathComponent("Contents/MacOS/CoolCat").path) else {
-                    throw NSError(domain: "CoolCatUpdate", code: 3)
-                }
-
-                let currentAppURL = Bundle.main.bundleURL
-                let parentWritable = fm.isWritableFile(atPath: currentAppURL.deletingLastPathComponent().path)
-
+                guard unzip.terminationStatus == 0 else { throw ReleaseUpdate.Failure.invalidPackage }
+                let next = dir.appendingPathComponent("CoolCat.app")
+                try update.verifyApp(next, installed: current, currentBuild: build)
                 DispatchQueue.main.async {
-                    self.installDownloadedApp(newAppURL: newAppURL, currentAppURL: currentAppURL, workDir: workDir, needsAdmin: !parentWritable)
+                    self.installDownloadedApp(next, current: current, staging: dir)
                 }
             } catch {
-                try? fm.removeItem(at: workDir)
+                if let staging { try? fm.removeItem(at: staging) }
                 DispatchQueue.main.async {
                     self.isUpdating = false
                     self.handleUpdateDownloadFailure()
@@ -2445,58 +2321,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }.resume()
     }
 
-    private func installDownloadedApp(newAppURL: URL, currentAppURL: URL, workDir: URL, needsAdmin: Bool) {
-        func shQuote(_ s: String) -> String {
-            "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
-        }
-        let pid = ProcessInfo.processInfo.processIdentifier
-        let dst = shQuote(currentAppURL.path)
-        let src = shQuote(newAppURL.path)
-        let tmp = shQuote(workDir.path)
-
-        if needsAdmin {
-            let cmd = "rm -rf \(dst).bak && mv \(dst) \(dst).bak && cp -R \(src) \(dst) && rm -rf \(dst).bak \(tmp)"
-            let escaped = cmd.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-            let osa = Process()
-            osa.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-            osa.arguments = ["-e", "do shell script \"\(escaped)\" with administrator privileges"]
-            do {
-                try osa.run()
-                osa.waitUntilExit()
-                if osa.terminationStatus == 0 {
-                    let relaunch = Process()
-                    relaunch.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-                    relaunch.arguments = ["-n", currentAppURL.path]
-                    try? relaunch.run()
-                    NSApp.terminate(nil)
-                    return
-                }
-            } catch {}
-            try? FileManager.default.removeItem(at: workDir)
-            isUpdating = false
-            handleUpdateDownloadFailure()
-            return
-        }
-
-        let script = """
-        while kill -0 \(pid) 2>/dev/null; do sleep 0.2; done
-        rm -rf \(dst).bak
-        if mv \(dst) \(dst).bak && cp -R \(src) \(dst); then
-            rm -rf \(dst).bak
-            open -n \(dst)
-        else
-            mv \(dst).bak \(dst) 2>/dev/null
-        fi
-        rm -rf \(tmp)
-        """
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/bin/sh")
-        proc.arguments = ["-c", script]
+    private func installDownloadedApp(_ next: URL, current: URL, staging: URL) {
+        // After the atomic exchange, "next" holds the old bundle until LaunchServices succeeds.
+        let restart = Process()
+        restart.executableURL = URL(fileURLWithPath: "/bin/sh")
+        restart.arguments = ["-c", """
+            while kill -0 "$1" 2>/dev/null; do sleep 0.2; done
+            if /usr/bin/open -n "$2"; then
+                /bin/rm -rf "$4"
+            elif /bin/mv "$2" "$4/rejected.app" && /bin/mv "$3" "$2"; then
+                /usr/bin/open -n "$2"
+            fi
+            """, "coolcat-update", String(ProcessInfo.processInfo.processIdentifier), current.path, next.path, staging.path]
         do {
-            try proc.run()
+            try ReleaseUpdate.swap(next, current)
+            do { try restart.run() }
+            catch {
+                try ReleaseUpdate.swap(next, current)
+                throw error
+            }
             NSApp.terminate(nil)
         } catch {
-            try? FileManager.default.removeItem(at: workDir)
             isUpdating = false
             handleUpdateDownloadFailure()
         }
@@ -2507,12 +2352,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "自动更新失败"
-        alert.informativeText = "下载或替换安装包时出错，是否打开下载页手动下载？"
+        alert.informativeText = "下载、验证签名或替换安装包时出错，是否打开下载页手动下载？"
         alert.addButton(withTitle: "打开下载页")
         alert.addButton(withTitle: "取消")
         if alert.runModal() == .alertFirstButtonReturn {
-            let fallback = URL(string: Self.updatePageURLString)!
-            NSWorkspace.shared.open(availableUpdateURL ?? fallback)
+            NSWorkspace.shared.open(URL(string: ReleaseUpdate.releases)!)
         }
     }
 

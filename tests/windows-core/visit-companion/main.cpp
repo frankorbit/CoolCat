@@ -79,6 +79,7 @@ public:
     bool pendingClose = false;
     /// 假连接都算连上过（两边一样）
     bool didConnect() const { return true; }
+    bool usesRelay() const { return false; }
 
     void start() {}
     void send(const VisitMessage& message, bool thenClose = false) {
@@ -878,6 +879,18 @@ int main() {
     printItems("menuC", c.actionMenu(c.visitors[2].id));
     advance(2);
     c.stepActions(c.visitors[0], world, fakeNow, 0);
+    auto& account = AccountCombat::shared();
+    account.signIn(43001);
+    account.receive(43001,Json::object().set("power",10).set("stamina",100));
+    for (int i=0;i<6;i++) {
+        c.perform(VisitEvent::hit,windowOf(c,0));
+        c.stepActions(c.visitors[0],world,fakeNow,0);
+        advance(2);
+        c.stepActions(c.visitors[0],world,fakeNow,0);
+    }
+    if (account.pending().size()!=6) std::abort();
+    for (const auto& entry:account.pending()) if (*entry.find("kind")->asString()!="punch") std::abort();
+    account.signOut();
     inA->deliver(VisitMessage::recall());
     state(c, "recall while leashed");
     c.perform(VisitEvent::unleash, windowOf(c, 0));

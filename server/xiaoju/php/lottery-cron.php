@@ -7,6 +7,8 @@ $config = require __DIR__.'/config.php';
 $db = connect($config,__DIR__);
 do {
     lockGroup(2);
-    $count = lotteryTick(microtime(true));
+    $now = microtime(true);
+    battleTick($now);
+    $count = lotteryTick($now);
     $db->commit();
 } while ($count >= 50);

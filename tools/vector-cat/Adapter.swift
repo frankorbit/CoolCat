@@ -9,7 +9,7 @@ enum RoamPose:Int {
 }
 enum RoamEdge:Int { case left, right, bottom }
 enum RoamDirector {
-    static let walkStride = 44.0, runStride = 88.0
+    static let walkStride = 44.0, runStride = 88.0, creepStride = 28.0
     enum Kick { static let contact = 0.76, total = 1.5 }
 }
 struct SiameseArenaArt {
@@ -50,6 +50,13 @@ struct Overlay {
 }
 struct CatPhysics {
     let v:Input
+    init(v:Input) {
+        self.v = v
+        runBlend = v.runBlend.optional
+        moveBlend = v.moveBlend.optional
+        turnScale = v.turnScale.optional
+    }
+    var sitRemaining: Double? { v.sitRemaining.optional }
     static let peaceDuration = 2.2, groomDuration = 3.2
     var time: Double { v.time }
     var accessory: CatAccessory { .init(rawValue:Int(v.accessory))! }
@@ -96,11 +103,11 @@ struct CatPhysics {
     var feedAge: Double? { v.feedAge.optional }
     var feedRefuseAge: Double? { v.feedRefuseAge.optional }
     var saveStampAge: Double? { v.saveStampAge.optional }
-    var runBlend: Double? { v.runBlend.optional }
-    var moveBlend: Double? { v.moveBlend.optional }
+    var runBlend: Double?
+    var moveBlend: Double?
     var crouchProgress: Double? { v.crouchProgress.optional }
     var landProgress: Double? { v.landProgress.optional }
-    var turnScale: Double? { v.turnScale.optional }
+    var turnScale: Double?
     var musicBeat: Double? { v.musicBeat.optional }
     var santaHat: Bool { v.santaHat.flag }
     var blink: Bool { v.blink.flag }

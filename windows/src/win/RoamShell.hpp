@@ -761,6 +761,7 @@ private:
         pose.pose = roam.pose();
         if (pose.pose!=lastPose_ || static_cast<float>(physics.time)<poseStart_) {lastPose_=pose.pose;poseStart_=static_cast<float>(physics.time);}
         pose.poseAge=static_cast<float>(physics.time)-poseStart_;
+        if (pose.pose == RoamPose::sit && roam.activity) pose.sitRemaining = roam.activity->remaining;
         pose.phase=static_cast<float>(std::fmod(roam.gaitPhase/roam.artMagnification,2*kPi*512));
         if(roam.activity && roam.activity->trick>=0 && !hostFight) {
             pose.trick=roam.activity->trick;

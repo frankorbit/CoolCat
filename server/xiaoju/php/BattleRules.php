@@ -3,8 +3,15 @@ declare(strict_types=1);
 
 /** All probabilities are integer percentages. Attack and defence use units of 1/200. */
 final class BattleRules {
-    const VERSION = 2;
-    const STYLES = [[0,0,50,12,10],[-6,-6,60,10,14],[10,-11,50,17,8],[-12,16,42,10,10]];
+    const VERSION = 2; // wire format (including replays)
+    const ODDS_VERSION = 3;
+    // Each style beats the next one. No stat bonuses stack with the matchup.
+    const STYLES = ['均衡','迅捷','强攻','坚韧'];
+    const EDGE = 8;
+    static function conductPenalty(int $punches,int $abusive): int {
+        $tier = $punches>=5 ? 2 : (int)($punches>=2);
+        return 12*min(2,$tier+$abusive);
+    }
     const MOVES = ['attack','claws','moon','finale','counter','decider'];
     const BOND = [ // points, daily cap, minimum interval in seconds
         'visit'=>[5,5,0], 'pet'=>[3,30,1], 'catchToy'=>[1,20,1], 'feed'=>[5,30,0],
@@ -30,15 +37,28 @@ final class BattleRules {
     }
 
     static function stats(int $power, int $stamina, int $style): array {
-        [$a,$d,$speed,$crit,$evade] = self::STYLES[$style];
-        $effective = $power*(100+$stamina);
-        $atk200 = (20+$a)*200+$effective;
-        $def200 = (20+$d)*200+$effective;
+        $atk200 = $def200 = (20+$power)*200;
+        [$speed,$crit,$evade] = [50,12,10];
         return compact('power','stamina','style','atk200','def200','speed','crit','evade');
     }
 
-    private static function factor(array $a, array $b): int {
-        return 400000 + max(-70000,min(70000,7*($a['atk200']-$b['def200'])));
+    // Only the ranked strength difference changes. Permanent power, level,
+    // XP thresholds and the admission cost never see this adjustment.
+    static function publicGap(array $a,array $b): int {
+        return ($a['power']-($a['conductPenalty'] ?? 0))-($b['power']-($b['conductPenalty'] ?? 0));
+    }
+
+    private static function gap(array $a,array $b): int {
+        $edge = match (($b['style']-$a['style']+4)%4) {
+            1 => self::EDGE, 3 => -self::EDGE, default => 0
+        };
+        return self::publicGap($a,$b)+$edge;
+    }
+
+    private static function factor(int $gap): int {
+        // Diminishing returns without a hard cutoff. Even at +131 the
+        // multiplier is only 1.199, leaving misses, crits and counters relevant.
+        return 400000 + intdiv(140000*$gap,100+abs($gap));
     }
 
     /** Inject a bounded integer source only in tests and independent odds estimation. */
@@ -46,7 +66,8 @@ final class BattleRules {
         [$a,$b] = $fighters;
         $random ??= 'random_int';
         $first = max(30,min(70,50+$a['speed']-$b['speed']));
-        $factor = [self::factor($a,$b),self::factor($b,$a)];
+        $gap = self::gap($a,$b);
+        $factor = [self::factor($gap),self::factor(-$gap)];
         $hp = [100,100];
         $rage = $used = [0,0];
         $events = $rolls = [];
@@ -114,16 +135,31 @@ final class BattleRules {
     }
 
     static function odds(array $fighters): int {
-        if ($fighters[0]['style']===$fighters[1]['style'] &&
-            $fighters[0]['atk200']===$fighters[1]['atk200']) return 5000;
-        // Local deterministic stream, never shared with fight(). Return basis points.
-        $seed = 42076;
-        $rng = static function($lo,$hi) use (&$seed) {
-            $seed = ($seed*48271)%2147483647;
-            return intdiv($seed*($hi+1),2147483647);
-        };
-        $wins = 0;
-        for ($i=0;$i<1000;$i++) $wins += 1-self::fight($fighters,$rng,false)['winner'];
-        return max(100,min(9900,$wins*10));
+        $gap = self::gap(...$fighters);
+        if (!$gap) return 5000;
+        static $cache = [];
+        $d = abs($gap);
+        if (!isset($cache[$d])) {
+            // Paired sides, independent fixed stream per trial. At higher power
+            // the same hits deal >= damage and incoming hits deal <= damage.
+            // KO can only shorten this trial, never shift the next one's rolls.
+            $a = self::stats($d,100,0);
+            $b = self::stats(0,100,0);
+            $seed = 0;
+            $rng = static function($lo,$hi) use (&$seed) {
+                $seed = ($seed*48271)%2147483647;
+                return intdiv($seed*($hi+1),2147483647);
+            };
+            $wins = 0;
+            $pairs = 2048;
+            for ($i=1;$i<=$pairs;$i++) {
+                $seed = $i*104729;
+                $wins += 1-self::fight([$a,$b],$rng,false)['winner'];
+                $seed = $i*104729;
+                $wins += self::fight([$b,$a],$rng,false)['winner'];
+            }
+            $cache[$d] = min(9900,(int)round(10000*$wins/(2*$pairs)));
+        }
+        return $gap<0 ? 10000-$cache[$d] : $cache[$d];
     }
 }

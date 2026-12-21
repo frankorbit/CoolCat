@@ -9,6 +9,7 @@ final class RankedArena: NSObject {
     private var requested = Set<String>()
     private(set) var watching = Set<String>()
     private(set) var betting = Set<String>()
+    private var lastPenalty = 0
     private var accountID: Int?
     private var receivedAt = 0.0
     func seconds(_ m: BattleTicket) -> Int {
@@ -27,6 +28,12 @@ final class RankedArena: NSObject {
     }
     var playing: Bool { replay != nil || glove.active != 0 }
     private var replay: (match: ArenaMatch, start: Double, window: ArenaWindow)?
+    let card = ArcadeCardPanel()
+    func openMedals(returning: @escaping () -> Void = {}) {
+        guard let state = cloud.battle else { return }
+        card.showMedals(state, returning:returning)
+        cloud.refresh()
+    }
     private let styles = ["均衡", "迅捷", "强攻", "坚韧"]
 
     init(visits: VisitCompanion) { self.visits = visits }
@@ -47,13 +54,26 @@ final class RankedArena: NSObject {
     func receive(_ state: BattleState) {
         guard let me = cloud.user?.id else { return }
         if accountID != me {
+            card.dismiss()
             accountID = me
+            lastPenalty = 0
             watching.removeAll()
             betting.removeAll()
             observed.removeAll()
             requested.removeAll()
             replay?.window.orderOut(nil)
             replay = nil
+        }
+        let penalty = state.conductPenalty ?? 0
+        if penalty > lastPenalty, let notice = state.conductNotice { visits.onNotice?(notice) }
+        lastPenalty = penalty
+        card.updateMedals(state)
+        if let medal = state.medals?.first {
+            let key = "arena.medalNotice.\(me)"
+            if medal.weekStart > UserDefaults.standard.integer(forKey:key) {
+                UserDefaults.standard.set(medal.weekStart, forKey:key)
+                visits.onNotice?("周冠军奖章已到账！在八角笼排行榜查看")
+            }
         }
         let ids = Set(state.matches.map(\.id))
         receivedAt = CACurrentMediaTime()
@@ -165,6 +185,12 @@ final class RankedArena: NSObject {
         guard let state = cloud.battle, let me = cloud.user?.id else { return root }
         add("战力 \(state.power) · 经验 \(state.xp)/\(state.need) · 体力 \(state.stamina)")
         add("\(state.wins) 胜 \(state.losses) 负 · 正式鱼干罐 \(state.fish) 条")
+        if let medals = state.medals {
+            add("周冠军奖章 · \(medals.count) 枚…",["op":"medals"])
+            add("体力满 15 可参赛，体力不影响胜负")
+            if let notice = state.conductNotice { add(notice) }
+            add("流派保密 · 预计胜率按本场战力计算")
+        }
         if let wallet = state.wallet {
             add("爪币 \(wallet.balance) · 今日奖励 \(wallet.bets)/2 场 · 购买小鱼干…",["op":"pawStore"])
         }
@@ -202,7 +228,8 @@ final class RankedArena: NSObject {
         }
         if !busy {
             for (i,title) in styles.enumerated() {
-                add((i == state.style ? "✓ " : "　") + title,["op":"style","style":i])
+                let detail = state.weekStart == nil ? "" : "   克制" + styles[(i+1)%4] + " · 被" + styles[(i+3)%4] + "克制"
+                add((i == state.style ? "✓ " : "　") + title + detail,["op":"style","style":i])
             }
             menu.addItem(.separator())
             let peers = cloud.friends.filter { $0.online && $0.ranked == true }
@@ -221,6 +248,7 @@ final class RankedArena: NSObject {
     func performAction(_ body: [String:Any]) {
         var body = body
         guard let op = body["op"] as? String else { return }
+        if op == "medals" { openMedals(); return }
         if op == "pawStore" { openFish?(); return }
         if let id = body["id"] as? String {
             if op == "read" { read(id,live:false); return }

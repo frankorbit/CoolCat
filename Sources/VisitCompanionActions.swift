@@ -161,6 +161,9 @@ extension VisitCompanion {
             visitor.leash = leash
             tell(visitor, .leash, seconds: VisitorLeash.maxDuration)
         case .hit, .bully, .feed:
+            if action == .hit, let link = visitor.link, AccountCombat.shared.recordPunch(relayed: link.usesRelay) {
+                onNotice?("今天已揍 1 拳，再揍会降低今天的正式赛胜率")
+            }
             visitor.reaction = VisitorReaction(event: action, start: now)
             tell(visitor, action)
         case .unleash:

@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import simd
 import ArcadeArt
 
@@ -89,11 +90,33 @@ if mode == "movie" {
         }
     }
 } else {
+    for count in [0,4] {
+        let week = 1797782400 // Monday, UTC+8
+        let medals = (1...4).prefix(count).map { i in
+            BattleState.Medal(weekStart:week-604800*i,wins:17-i,losses:i)
+        }
+        let panel = NSHostingView(rootView:ArenaMedalView(week:week,rank:count,medals:medals))
+        panel.frame = NSRect(origin:.zero,size:ArcadeCardPanel.size)
+        let host = NSWindow(contentRect:panel.frame,styleMask:.borderless,backing:.buffered,defer:false)
+        host.contentView = panel
+        panel.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until:Date(timeIntervalSinceNow:0.1))
+        let bitmap = panel.bitmapImageRepForCachingDisplay(in:panel.bounds)!
+        panel.cacheDisplay(in:panel.bounds,to:bitmap)
+        try bitmap.representation(using:.png,properties:[:])!.write(to:dir.appendingPathComponent("medals-\(count).png"))
+    }
     precondition(DuelTimeline(ArenaPreview.siameseMatch()) == nil)
     let ranked = try read("showcase",1)
     let scored = DuelTimeline(ranked)!
-    precondition(scored.chain(at:5.52) == 3 && scored.chain(at:5.845) == 1 && scored.chain(at:6.495) == 0)
-    precondition(scored.cue(at:10.47)?.take.contacts == [165,184])
+    // Use the generated report's actual contacts instead of fixed old-rule timestamps.
+    let events = ranked.script.report!.events
+    for e in events {
+        let chain = scored.chain(at:Double(e.contactMs)/1000)
+        if e.miss { precondition(chain == 0) }
+        else if e.actionId == "claws" { precondition(chain == 3) }
+        else if e.actionId == "counter" { precondition(chain == 1) }
+    }
+    var crossChecked = false
     let panel = ArenaWindow()
     let screen = NSScreen.main!
     panel.show(ranked,time:12,on:screen,unit:1.25,onScreen:false)
@@ -136,6 +159,10 @@ if mode == "movie" {
             let script = match.script
             let shift = script.playbackDuration-script.awardEnd-0.8
             let plan = DuelTimeline(match)!
+            for cue in plan.cues where cue.take.contacts == [165,184] {
+                precondition(plan.cue(at:cue.hit)?.take.contacts == [165,184])
+                crossChecked = true
+            }
             for i in 0..<Int(script.playbackDuration*60) {
                 let raw = Double(i)/60
                 if script.openingTime(raw) < 9.92 { continue }
@@ -155,7 +182,7 @@ if mode == "movie" {
             print(name,me,script.strikes.count,script.report?.endReason ?? "LAN",match.iWon)
         }
     }
-    precondition(skills.count == 10)
+    precondition(skills.count == 10 && crossChecked)
     for i in 1...48 { _ = validate(local(i,i%2 == 1)) }
     let other = ArenaPreview.siameseMatch()
     view.update(other,time:13,unit:1)

@@ -124,7 +124,20 @@ final class VisitLink {
             relay(data, thenClose)
             if thenClose { finish() }
         } else {
-            connection?.send(content: data, completion: .contentProcessed { [weak self] _ in
+            let text: String?
+            switch message {
+            case .knock(_, _, let letter, _, _): text = letter
+            case .bye(let reply): text = reply
+            default: text = nil
+            }
+            let sender = AccountCombat.shared.uid
+            connection?.send(content: data, completion: .contentProcessed { [weak self] error in
+                if error == nil, let sender, let text {
+                    DispatchQueue.main.async {
+                        guard AccountCombat.shared.uid == sender else { return }
+                        AccountCombat.shared.recordDirectLetter(text)
+                    }
+                }
                 guard thenClose else { return }
                 DispatchQueue.main.async { self?.close() }
             })

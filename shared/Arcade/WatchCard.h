@@ -317,7 +317,7 @@ static inline void ccDrawWatch(CCSkin s,CCWatchCard c,int hover,const char* red,
             }
         }
         label(ctx,i?blue:red,x+8,y+16,77,16,dim?0xa19bb8:CCWhite);
-        snprintf(buf,sizeof buf,"胜率%.2f%%",odds/100.);
+        snprintf(buf,sizeof buf,"预估%.2f%%",odds/100.);
         label(ctx,buf,x+85,y+16,73,11,dim?0x8f8ba5:chosen?CCWhite:tint);
         if(open || chosen) {
             uint32_t button=chosen?gold:i?0x39e5ff:0xff417a;

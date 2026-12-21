@@ -5,6 +5,29 @@ require_once __DIR__.'/paw.php';
 require_once __DIR__.'/lottery.php';
 require_once __DIR__.'/breaker.php';
 
+// Explicit phrases only. Keep short Latin terms separate from ordinary words
+// (e.g. USB). Bump the version when editing the shared LAN dictionary.
+const VISIT_WORDS_VERSION = 1;
+const VISIT_WORDS = [
+    '傻逼','傻比','傻屌','傻b','煞笔','傻叉','蠢货','蠢猪','白痴','脑残','智障东西',
+    '狗东西','狗杂种','狗日的','狗娘养','王八蛋','贱人','贱货','婊子','臭婊','死全家','去死吧',
+    '你去死','去死啊','你妈死','你妈逼','他妈的','妈了个','操你','草你妈','艹你妈','曹尼玛','操尼玛','草泥马','去你妈','你他妈','傻狗','死变态',
+    '滚蛋','滚你','废物东西','你是废物','你是垃圾','垃圾东西','畜生东西',
+    '傻屄','腦殘','賤人','賤貨','去你媽','他媽的','滾蛋','王八羔子',
+    'sb','nmsl','cnm','tmd','fuck','fucking','bitch','asshole','motherfucker','shit','idiot'
+];
+
+function visitAbusive(mixed $message): bool {
+    if (!is_string($message) || $message==='') return false;
+    $text = strtolower(mb_convert_kana(mb_substr($message,0,40),'a','UTF-8'));
+    $compact = preg_replace('/[^a-z0-9\x{4e00}-\x{9fff}]/u','',$text);
+    $tokens = preg_split('/[^a-z0-9]+/',$text,-1,PREG_SPLIT_NO_EMPTY);
+    foreach (VISIT_WORDS as $word) {
+        if (preg_match('/^[a-z]+$/D',$word) ? in_array($word,$tokens,true) : str_contains($compact,$word)) return true;
+    }
+    return false;
+}
+
 // Called inside relayLock(): device replacement, unfriend, invitations and settlement
 // are serialized by the same InnoDB lock. Nothing here may initiate another transaction.
 function battleDay(float $now): int { return (int)floor(($now+28800)/86400); }
@@ -42,10 +65,18 @@ function battleSave(array $p): void {
     query('UPDATE cat_devices SET power=? WHERE user_id=? AND arena=1',[$p['power'],$p['uid']]);
 }
 
-function battleStats(array $p): array {
+function battleStats(array $p,float $now): array {
     $card = battleRead($p['card'] ?? '{}');
     $style = $p['style'] ?? (($card['petID'] ?? '')==='siamese-v2' ? 1 : 0);
-    return BattleRules::stats($p['power'],(int)$p['stamina'],$style);
+    $day = battleDay($now);
+    $counts = row("SELECT SUM(kind='punch') punches,SUM(kind='abuse') abusive
+        FROM battle_ledger WHERE uid=? AND day=? AND kind IN ('punch','abuse')",[$p['uid'],$day]);
+    $punches = (int)$counts['punches'];
+    $abusive = (int)$counts['abusive'];
+    return BattleRules::stats($p['power'],(int)$p['stamina'],$style) + [
+        'punchesToday'=>$punches,'abusiveToday'=>$abusive,
+        'conductPenalty'=>BattleRules::conductPenalty($punches,$abusive),
+        'conductUntil'=>($day+1)*86400-28800];
 }
 
 function battleAvailable(int $uid,int $day): int {
@@ -85,13 +116,14 @@ function battleBusy(int $uid, string $except=''): bool {
         [$uid,$uid,$except]);
 }
 
-// The rules depend only on both styles and the difference in effective strength.
+// The public quote (also used for payouts) must not reveal either private choice.
 function battleOdds(array $fighters): int {
     [$a,$b] = $fighters;
-    $gap = $a['power']*(100+$a['stamina']) - $b['power']*(100+$b['stamina']);
-    $reverse = $gap<0 || ($gap===0 && $a['style']>$b['style']);
+    $gap = BattleRules::publicGap($a,$b);
+    $reverse = $gap<0;
     if ($reverse) [$a,$b] = [$b,$a];
-    $key = [BattleRules::VERSION,$a['style'],$b['style'],abs($gap)];
+    $a['style'] = $b['style'] = 0;
+    $key = [BattleRules::ODDS_VERSION,0,0,abs($gap)];
     $v = value('SELECT odds FROM battle_odds WHERE version=? AND lhs=? AND rhs=? AND gap=?',$key);
     if (!$v) {
         $v = BattleRules::odds([$a,$b]);
@@ -118,7 +150,7 @@ function battleHeader(int $a,int $b,string $pair,float $now,string $except=''): 
         if ($p['stamina']<15) fail('双方体力都要达到 15',409);
         $limit = $reward ? battleAvailable($uid,$day) : 0;
         if ($p['power']>=99) $limit = min($limit,max(0,(100-$p['power'])*150-$p['xp']));
-        $profiles[$uid] = battleStats($p) + ['uid'=>$uid,'name'=>$device['name'] ?: $device['nickname'],
+        $profiles[$uid] = battleStats($p,$now) + ['uid'=>$uid,'name'=>$device['name'] ?: $device['nickname'],
             'winXP'=>min(15,$limit),'loseXP'=>min(10,$limit)] + battleRead($p['card']);
     }
     $fighters = [$profiles[$a],$profiles[$b]];
@@ -137,8 +169,25 @@ function battleSchedule(array $m,array $report): void {
         [$m['id'],$players[$report['winner']],$players[1-$report['winner']],(int)$ko,$m['deadline']+1.5+$duration]);
 }
 
-function battleChampion(): int {
-    return (int)value('SELECT uid FROM battle_podium WHERE wins>0 ORDER BY wins DESC,losses,uid LIMIT 1');
+function battleWeek(float $now): int {
+    return (int)floor(($now+288000)/604800)*604800-288000;
+}
+
+function battleChampion(int $week): int {
+    return (int)value('SELECT uid FROM battle_weekly WHERE week_start=? AND wins>0 ORDER BY wins DESC,losses,uid LIMIT 1',[$week]);
+}
+
+// Called under the relay lock after ALL due bulletins, including delayed results.
+// The week key is unique even if several pollers and cron arrive together.
+function battleCloseWeeks(float $now): void {
+    $weeks = query('SELECT DISTINCT week_start FROM battle_weekly
+        WHERE week_start<? AND week_start>COALESCE((SELECT MAX(week_start) FROM battle_medals),0)
+        ORDER BY week_start',[battleWeek($now)])->fetchAll(PDO::FETCH_COLUMN);
+    foreach ($weeks as $week) {
+        query('INSERT INTO battle_medals(week_start,uid,wins,losses)
+            SELECT week_start,uid,wins,losses FROM battle_weekly WHERE week_start=? AND wins>0
+            ORDER BY wins DESC,losses,uid LIMIT 1',[$week]);
+    }
 }
 
 function battlePublishBets(string $id,float $now,string $kind='arena'): void {
@@ -152,27 +201,33 @@ function battlePublishBets(string $id,float $now,string $kind='arena'): void {
 function battlePublish(float $now): void {
     // relayLock serializes publishers. The unique bout and the published flag
     // make repeated polls and concurrent observers see one award per fight.
-    $due = query('SELECT bout,winner,loser FROM battle_bulletins WHERE published IS NULL AND reveal_at<=?
+    $due = query('SELECT bout,winner,loser,reveal_at FROM battle_bulletins WHERE published IS NULL AND reveal_at<=?
         ORDER BY reveal_at,bout FOR UPDATE',[$now])->fetchAll();
-    if (!$due) return;
-    $before = battleChampion();
     foreach ($due as $m) {
+        $week = battleWeek($m['reveal_at']);
+        $before = battleChampion($week);
         foreach (['winner','loser'] as $role) {
             $col = $role==='winner' ? 'wins' : 'losses';
+            query("INSERT INTO battle_weekly(week_start,uid,$col) VALUES(?,?,1)
+                ON DUPLICATE KEY UPDATE $col=$col+1",[$week,$m[$role]]);
             query("INSERT INTO battle_podium(uid,alias_code,$col)
                 VALUES(?,COALESCE((SELECT alias_code FROM battle_bet_podium WHERE uid=?),?),1)
                 ON DUPLICATE KEY UPDATE $col=$col+1",[$m[$role],$m[$role],bin2hex(random_bytes(4))]);
         }
         battlePublishBets($m['bout'],$now);
-        $champ = battleChampion();
+        $champ = battleChampion($week);
         query('UPDATE battle_bulletins SET published=?,champion=?,crowned=? WHERE bout=?',
             [$now,$champ,(int)($champ!==$before),$m['bout']]);
-        $before = $champ;
     }
+    battleCloseWeeks($now);
 }
 
 function battleStandings(int $uid,float $now): array {
-    $top = query('SELECT uid,wins,losses FROM battle_podium ORDER BY wins DESC,losses,uid LIMIT 20')->fetchAll();
+    $week = battleWeek($now);
+    $season = ['weekStart'=>$week,'medals'=>query('SELECT week_start AS weekStart,wins,losses FROM battle_medals
+        WHERE uid=? ORDER BY week_start DESC',[$uid])->fetchAll()];
+    $top = query('SELECT uid,wins,losses FROM battle_weekly WHERE week_start=?
+        ORDER BY wins DESC,losses,uid LIMIT 20',[$week])->fetchAll();
     $bets = query('SELECT uid,profit FROM battle_bet_podium ORDER BY profit DESC,uid LIMIT 20')->fetchAll();
     $total = count($bets);
     if ($total===20) {
@@ -180,7 +235,7 @@ function battleStandings(int $uid,float $now): array {
         if ($total>20) $bets[] = row('SELECT uid,profit FROM battle_bet_podium ORDER BY profit,uid DESC LIMIT 1');
     }
     $board = ['rows'=>[],'total'=>$total,'myRank'=>0,'myProfit'=>0];
-    if (!$top && !$bets) return ['leaders'=>[],'myRank'=>0,'bulletins'=>[],'betBoard'=>$board];
+    if (!$top && !$bets) return $season + ['leaders'=>[],'myRank'=>0,'bulletins'=>[],'betBoard'=>$board];
     if ($total>20 && !in_array($uid,array_column($bets,'uid'),true)) {
         $me = row('SELECT profit,1+(SELECT COUNT(*) FROM battle_bet_podium p
             WHERE p.profit>me.profit OR (p.profit=me.profit AND p.uid<me.uid)) AS place
@@ -188,11 +243,11 @@ function battleStandings(int $uid,float $now): array {
         $board['myRank'] = (int)($me['place'] ?? 0);
         $board['myProfit'] = (int)($me['profit'] ?? 0);
     }
-    $rank = (int)value('SELECT 1+(SELECT COUNT(*) FROM battle_podium p
-        WHERE p.wins>me.wins OR (p.wins=me.wins AND (p.losses<me.losses OR (p.losses=me.losses AND p.uid<me.uid)))
-        ) FROM battle_podium me WHERE me.uid=?',[$uid]);
+    $rank = (int)value('SELECT 1+(SELECT COUNT(*) FROM battle_weekly p
+        WHERE p.week_start=me.week_start AND (p.wins>me.wins OR (p.wins=me.wins AND (p.losses<me.losses OR (p.losses=me.losses AND p.uid<me.uid)))
+        )) FROM battle_weekly me WHERE me.week_start=? AND me.uid=?',[$week,$uid]);
     $recent = query('SELECT bout,winner,loser,ko,champion,crowned,reveal_at FROM battle_bulletins
-        WHERE published IS NOT NULL AND reveal_at>? ORDER BY reveal_at,bout',[$now-90])->fetchAll();
+        WHERE published IS NOT NULL AND reveal_at>=? AND reveal_at>? ORDER BY reveal_at,bout',[$week,$now-90])->fetchAll();
     $ids = array_merge(array_column($top,'uid'),array_column($bets,'uid'));
     foreach ($recent as $m) array_push($ids,$m['winner'],$m['loser'],$m['champion']);
     $ids = array_values(array_unique($ids));
@@ -229,7 +284,7 @@ function battleStandings(int $uid,float $now): array {
             'loser'=>$names[$m['loser']],'champion'=>$names[$m['champion']],'crowned'=>(bool)$m['crowned'],
             'ko'=>(bool)$m['ko'],'at'=>$m['reveal_at']];
     }
-    return ['leaders'=>$leaders,'championPeer'=>$championPeer,'myRank'=>$rank,'bulletins'=>$bulletins,'betBoard'=>$board];
+    return $season + ['leaders'=>$leaders,'championPeer'=>$championPeer,'myRank'=>$rank,'bulletins'=>$bulletins,'betBoard'=>$board];
 }
 
 function battleSettle(array $m): void {
@@ -321,6 +376,12 @@ function battleView(array $m,int $uid,bool $full,?array $access=null): array {
                 array_intersect_key($f,array_flip(['power','style','stamina','winXP','loseXP']));
         }
     }
+    // V2 decoders require an integer style. -1 means concealed, even in replay.
+    foreach ($v['fighters'] as $i=>$f) {
+        if ($f['uid']===$uid) continue;
+        $v['fighters'][$i]['style'] = -1;
+        foreach (['atk200','def200','speed','crit','evade','punchesToday','abusiveToday','conductPenalty','conductUntil'] as $field) unset($v['fighters'][$i][$field]);
+    }
     if ($m['phase']==='done') {
         $v['playAt'] = $m['deadline']+1.5;
         if ($full) {
@@ -337,7 +398,7 @@ function battleView(array $m,int $uid,bool $full,?array $access=null): array {
 }
 
 // Authenticated sender only. A lost poll response can replay the same batch.
-// While sealed, leave the events unacknowledged until the ranked result is final.
+// While sealed, defer stamina changes. Conduct can affect only future matches.
 function battleEfforts(array &$p, mixed $events, float $now): array {
     if (!is_array($events) || count($events)>8) fail('对战记录不正确');
     if (!$events) return [];
@@ -348,6 +409,16 @@ function battleEfforts(array &$p, mixed $events, float $now): array {
         if (!is_object($event) || !is_string($event->event ?? null) ||
             !preg_match('/^[a-f0-9]{32}$/D',$event->event)) fail('互动记录不正确');
         $ref = $event->event;
+        // LAN reports name only the authenticated caller's action. A delayed
+        // or replayed batch must never apply yesterday's conduct to a new day.
+        if (in_array($event->kind ?? null,['punch','abuse'],true)
+            && is_int($event->day ?? null) && count((array)$event)===3) {
+            if ($event->day===battleDay($now) &&
+                !value('SELECT 1 FROM battle_ledger WHERE uid=? AND kind=? AND ref=?',[$uid,$event->kind,$ref]))
+                battleBook($uid,$event->kind,$ref,$now);
+            $ack[] = $ref;
+            continue;
+        }
         if (($event->kind ?? null)==='feed' && count((array)$event)===2) {
             if ($sealed) continue;
             // Same cap, XP and deduplication as the legacy grow command.
@@ -502,11 +573,16 @@ function battlePoll(array $d,array $b,float $now): ?array {
     // Only reuse a short-lived snapshot from this viewer. Any newly published
     // fight or race must invalidate it even during rapid spectator polling.
     $since = $b['standingsSince'] ?? null;
-    $reuse = (is_int($since) || is_float($since)) && $since>$now-10 && $since<$now
+    $reuse = (is_int($since) || is_float($since)) && $since>$now-10 && $since<$now && $since>=battleWeek($now)
         && !value('SELECT 1 FROM battle_bulletins WHERE published>=? LIMIT 1',[$since])
         && !value("SELECT 1 FROM battle_matches WHERE phase='carDone' AND deadline>=? LIMIT 1",[$since]);
     $standings = $reuse ? ['reuseStandings'=>true] : battleStandings($uid,$now);
-    return battleStats($p) + $standings + $lottery + ['roamLease'=>$lease,'wallet'=>$wallet,'breaker'=>$breaker?breakerPoll($uid,$w,$pairs,$p['fish'],$now):null,'effortAck'=>$effortAck,'fedToday'=>$fed,
+    // Direct visits apply the same dictionary locally. Never upload LAN text.
+    $rules = [];
+    if (isset($b['conductVersion']) && $b['conductVersion']!==VISIT_WORDS_VERSION) {
+        $rules = ['conductVersion'=>VISIT_WORDS_VERSION,'conductWords'=>VISIT_WORDS];
+    }
+    return battleStats($p,$now) + $rules + $standings + $lottery + ['roamLease'=>$lease,'wallet'=>$wallet,'breaker'=>$breaker?breakerPoll($uid,$w,$pairs,$p['fish'],$now):null,'effortAck'=>$effortAck,'fedToday'=>$fed,
         'xp'=>$p['xp'],'need'=>BattleRules::threshold($p['power']),'fish'=>$p['fish'],
         'wins'=>$p['wins'],'losses'=>$p['losses'],'matches'=>$matches,'last'=>$last ?: null,'now'=>$now,'source'=>$p['source']];
 }

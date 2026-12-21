@@ -360,6 +360,17 @@ func run() {
     printItems("menuC", c.actionMenu(forVisitorID: c.visitors[2].id))
     advance(2)
     _ = step(c, 0, world)
+    let account = AccountCombat.shared
+    account.signIn(43001)
+    account.receive(uid:43001,power:10,stamina:100,ack:[])
+    for _ in 1...6 {
+        c.perform(.hit, onVisitorIn:c.visitors[0].window)
+        _ = step(c,0,world)
+        advance(2)
+        _ = step(c,0,world)
+    }
+    precondition(account.pending.map(\.kind) == Array(repeating:"punch",count:6))
+    account.signOut()
     inA.deliver(.recall)
     state(c, "recall while leashed")
     c.perform(.unleash, onVisitorIn: c.visitors[0].window)

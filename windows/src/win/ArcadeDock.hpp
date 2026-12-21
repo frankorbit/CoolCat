@@ -6,6 +6,7 @@
 #include "../core/RankedArena.hpp"
 #include <array>
 #include <deque>
+#include <ctime>
 #include "WinInputEngine.hpp"
 #include "PaperIcons.hpp"
 #include "ArcadeSkin.hpp"
@@ -38,7 +39,7 @@ class ArcadeDock {
 
     std::unique_ptr<VisitBubbleWindow> reader;
     double openedAt=0;
-    bool podium=false, showingBets=false, arenaFromMenu=false;
+    bool podium=false, showingMedals=false, showingBets=false, arenaFromMenu=false;
     int64_t viewer=0;
     double stamp=0, started=0, elapsed=0;
     std::set<std::string> seen;
@@ -272,7 +273,7 @@ class ArcadeDock {
         rankedArena.glove.offer=0;
         autoInvite.clear();
         closeLetter();
-        podium=showingBets=false;
+        podium=showingMedals=showingBets=false;
         arenaFromMenu=false;
         stack.clear();
         dispatch={};
@@ -357,6 +358,22 @@ class ArcadeDock {
         }
         if (rows.empty()) add("赌神虚位以待","押注后，赛果揭晓即可上榜",1);
     }
+    void medalRows(const Json& state) {
+        using namespace cloudjson;
+        const auto& medals=array(state,"medals");
+        footer="每周一 00:00 北京时间结算";
+        add("周冠军奖章 · "+std::to_string(medals.size()),"每周第一名获一枚",8,"返回周榜",2,[this]{ openStandings(); });
+        if (medals.empty()) add("等待首枚奖章","同胜场时负场少的猫排名更高",1);
+        for (const auto& medal:medals) {
+            std::time_t date=integer(medal,"weekStart")+28800;
+            std::tm monday{};
+            gmtime_s(&monday,&date);
+            char stamp[32]{};
+            std::strftime(stamp,sizeof stamp,"%Y.%m.%d",&monday);
+            auto record=std::to_string(integer(medal,"wins"))+" 胜  "+std::to_string(integer(medal,"losses"))+" 负";
+            rows.push_back({std::string(stamp)+" 周",record,8,"八角笼之王",1,{}});
+        }
+    }
     void battles() {
         using namespace cloudjson;
         footer="小聚正式赛";
@@ -369,16 +386,22 @@ class ArcadeDock {
         const auto mineRank=integer(state,"myRank");
         if (podium) {
             if (showingBets) return betRows(state.find("betBoard"));
+            if (showingMedals && state.find("medals")) return medalRows(state);
             if (!state.find("leaders")) return add("排行榜暂不可用","等待小聚服务更新",1);
             footer=mineRank>0?"我的排名  第 "+std::to_string(mineRank)+" 名":"我还未上榜";
+            if (state.find("medals")) {
+                add("周冠军奖章 · "+std::to_string(array(state,"medals").size()),"周一零点结算",8,"查看",1,
+                    [this]{ openStandings(); showingMedals=true; });
+            }
+            int place=0;
             for (const auto& player:array(state,"leaders")) {
-                int place=int(rows.size())+1;
+                ++place;
                 auto name=text(player,"name");
                 auto score=std::to_string(integer(player,"wins"))+" 胜  "+std::to_string(integer(player,"losses"))+" 负";
                 rows.push_back({(boolean(player,"mine")?"我 · ":"")+name,score,place==1?8:avatar(name),
                     place==1?"八角笼之王":"第 "+std::to_string(place)+" 名",place==1?1:2,{}});
             }
-            if(rows.empty()) add("冠军虚位以待","完成正式赛即可上榜",1);
+            if(!place) add("冠军虚位以待","完成正式赛即可上榜",1);
             return;
         }
         if (mineRank==1) footer="八角笼之王  ·  战力 "+std::to_string(integer(state,"power"));
@@ -388,6 +411,11 @@ class ArcadeDock {
         if(auto w=state.find("wallet"); autoInvite.empty() && w && w->isObject())
             add("正式鱼干罐 · "+std::to_string(integer(state,"fish"))+" 条","爪币 "+std::to_string(integer(*w,"balance"))+
                 " · 今日奖励 "+std::to_string(integer(*w,"bets"))+"/2 场",5,"买鱼干",1,rankedArena.openFish);
+        if (autoInvite.empty() && integer(state,"conductPenalty")>0) {
+            add("正式赛战力 −"+std::to_string(integer(state,"conductPenalty")),conductReason(state)+" · 零点恢复",1);
+        } else if (autoInvite.empty() && integer(state,"punchesToday")==1) {
+            add("今天已揍 1 拳","再揍会降低今天的正式赛胜率",1);
+        }
         std::set<int64_t> occupied;
         for (const auto& m:array(state,"matches")) {
             const auto& cards=array(m,"fighters");
@@ -590,7 +618,7 @@ class ArcadeDock {
         ccBackdrop(skin,ccHeight(count()),selected);
         if (podium) {
             ccStandingTabs(skin,showingBets);
-            label("正式赛榜",47,22,67,14,primary,true);
+            label(cloud.battle.find("weekStart")?"正式周榜":"正式赛榜",47,22,67,14,primary,true);
             label("赌神榜",114,22,67,14,primary,true);
         } else label(selected==mail?"小猫信箱":selected==arena?"小猫擂台":"小猫串门",52,22,210,21,theme?primary:CCWhite);
         if (selected==arena) {
@@ -684,6 +712,7 @@ public:
         popup.onMouseDown=[this](Pt p) {
             const int tab=ccStandingHit(p.x,p.y);
             if (podium && tab>=0) {
+                showingMedals=false;
                 showingBets=tab==1;
                 page=0;
                 refresh=0;
@@ -691,6 +720,7 @@ public:
             }
             if(autoInvite.empty() && selected==arena && p.x>=186 && p.x<=272 && p.y<43) {
                 autoInvite.clear();
+                showingMedals=false;
                 podium=!podium;
                 if(podium) cloud.refresh();
                 showingBets=false;

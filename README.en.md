@@ -16,8 +16,8 @@ Grab the latest build from [Releases](https://github.com/frankorbit/CoolCat/rele
 
 | System | File | Install |
 |---|---|---|
-| macOS 11+ (Apple Silicon & Intel) | `CoolCat-x.y.z-macOS.zip` | Unzip, drag `CoolCat.app` into Applications and open it. Signed and notarized by Apple |
-| Windows 10 1809+ (64-bit) | `CoolCat-Windows-x64.exe` | No installer — just run it. The exe isn't code-signed, so if SmartScreen stops it choose *More info → Run anyway* |
+| macOS 11+ (Apple Silicon & Intel) | `CoolCat-x.y.z-macOS.zip` | Unzip, drag `CoolCat.app` into Applications and open it. See the release notes for signing status. |
+| Windows 10 1809+ (64-bit) | `CoolCat-x.y.z-Windows-x64.zip` | Extract the entire folder, then run `CoolCat.exe`. The executable is unsigned. |
 
 Both versions have the same features; the few differences are listed under [Windows](#windows).
 
@@ -317,7 +317,7 @@ For beat diagnostics, launch with `open -a CoolCat --args --beat-log <file>` to 
 
 ### Windows
 
-Windows 10 1809 or later (64-bit) — download `CoolCat-Windows-x64.exe` from Releases and run it. Same features as on macOS: the desk cat, 14 cats plus custom ones, roaming, visits between Mac and Windows colleagues (notes, pictures, pranks, fights, the notebook), Claude Code / Codex signs, the pomodoro, meeting mode, kicking the files selected in Explorer, and dancing to the beat with headphones on. Menus live on the tray icon and the cat's right-click menu; the settings window has the same panes as on macOS. The cat's physics, artwork and visit protocol are translated file by file from the Swift sources into C++ (`windows/src/core`) and checked against the Swift version pixel by pixel and line by line on a Mac (`scripts/check-windows-core.sh`); Windows-only code lives in `windows/src/win`. See [docs/windows-port-plan.md](docs/windows-port-plan.md) for the plan and the API mapping.
+Windows 10 1809 or later (64-bit). Extract the complete ZIP and run CoolCat.exe. From 1.2.7, both Windows and macOS check GitHub Releases at startup and every six hours. Confirm an update to download, verify and restart. Install 1.2.7 manually once if your previous version had checks disabled. Same features as on macOS: the desk cat, 14 cats plus custom ones, roaming, visits between Mac and Windows colleagues (notes, pictures, pranks, fights, the notebook), Claude Code / Codex signs, the pomodoro, meeting mode, kicking the files selected in Explorer, and dancing to the beat with headphones on. Menus live on the tray icon and the cat's right-click menu; the settings window has the same panes as on macOS. The cat's physics, artwork and visit protocol are translated file by file from the Swift sources into C++ (`windows/src/core`) and checked against the Swift version pixel by pixel and line by line on a Mac (`scripts/check-windows-core.sh`); Windows-only code lives in `windows/src/win`. See [docs/windows-port-plan.md](docs/windows-port-plan.md) for the plan and the API mapping.
 
 ```bat
 :: from an "x64 Native Tools Command Prompt for VS"

@@ -53,6 +53,14 @@ for path in sorted(src.glob('Siamese*.swift')) + [src/'VectorCatSkin.swift']:
         s = s.replace('Set<FightInjury>', '[FightInjury]').replace('CatSettings.shared.', 'physics.')
         s = s.replace('MyInjuries.shared.state.current(at: Date())', 'physics.injuries')
         s = s.replace('CatRenderer.walkerLook.accessory','p.accessory')
+    if name == 'SiameseWalkArt':
+        # The freestanding renderer has neither Foundation threads nor a shared paint cache.
+        s = cut(s, 'final class DesktopSiamesePaints', 'extension SiameseInk {')
+        s = re.sub(r'^.*DesktopSiamesePaints.current .*$', '', s, flags=re.M)
+        s = re.sub(r'DesktopSiamesePaints.current\?.*? \?\? make\(\)', 'make()', s)
+    if name == 'SiameseRunArt':
+        # The Windows Canvas composites source-over. Keep the base opaque during the dissolve.
+        s = s.replace('setAlpha(1 - amount)', 'setAlpha(1)').replace('setBlendMode(.plusLighter)', '')
     if name == 'SiamesePet':
         s = cut(s,'    static let id =','    static let desk')
         s = cut(s,'    static func hitTest(', '    func draw(in ctx:')

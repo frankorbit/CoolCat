@@ -136,10 +136,13 @@ class AccountCombat {
     int64_t uid_ = -1;
     int power_ = 0, stamina_ = 0;
     int fedToday_ = -1;
-    Json::Array pending_;
+    Json::Array pending_, conductWords_;
+    int conductVersion_ = 0, warnedDay_ = -1;
+    static int day() { return int((coolcat::now()+28800)/86400); }
 
     void save() {
-        auto data = Json::object().set("power", power_).set("stamina", stamina_).set("fedToday", fedToday_).set("pending", pending_).dump();
+        auto data = Json::object().set("power", power_).set("stamina", stamina_).set("fedToday", fedToday_).set("pending", pending_)
+            .set("conductVersion",conductVersion_).set("conductWords",conductWords_).set("warnedDay",warnedDay_).dump();
         if (data) defaults_.setString(prefix_ + std::to_string(uid_), *data);
     }
 
@@ -166,6 +169,44 @@ public:
         }
         return count;
     }
+    int conductVersion() const { return conductVersion_; }
+    bool recordPunch(bool relayed) {
+        if (!ready()) return false;
+        const int today = day();
+        const bool warn = warnedDay_ != today;
+        warnedDay_ = today;
+        if (!relayed) pending_.push_back(Json::object().set("event",eventID()).set("kind","punch").set("day",today));
+        if (warn || !relayed) save();
+        return warn;
+    }
+    void recordDirectLetter(const std::optional<std::string>& text) {
+        if (!ready() || !text || conductWords_.empty()) return;
+        std::string compact, tokens = " ";
+        int seen = 0;
+        for (auto cp : utf8CodePoints(*text)) {
+            if (++seen>40) break;
+            if (cp>=0xff01 && cp<=0xff5e) cp-=0xfee0;
+            if (cp>='A' && cp<='Z') cp+=32;
+            if ((cp>='a' && cp<='z') || (cp>='0' && cp<='9')) {
+                compact+=char(cp);
+                tokens+=char(cp);
+            } else {
+                tokens+=' ';
+                if (cp>=0x4e00 && cp<=0x9fff) utf8Append(compact,cp);
+            }
+        }
+        tokens+=' ';
+        for (const auto& entry : conductWords_) {
+            auto word = entry.asString();
+            if (!word || word->empty()) continue;
+            bool latin = word->find_first_not_of("abcdefghijklmnopqrstuvwxyz")==std::string::npos;
+            if ((latin ? tokens.find(" "+*word+" ") : compact.find(*word))!=std::string::npos) {
+                pending_.push_back(Json::object().set("event",eventID()).set("kind","abuse").set("day",day()));
+                save();
+                return;
+            }
+        }
+    }
     void recordMeal() {
         if (!ready() || fedToday_ < 0) return;
         pending_.push_back(Json::object().set("event", eventID()).set("kind", "feed"));
@@ -176,6 +217,9 @@ public:
         if (uid_ == id) return;
         uid_ = id;
         pending_.clear();
+        conductWords_.clear();
+        conductVersion_ = 0;
+        warnedDay_ = -1;
         power_ = stamina_ = 0;
         fedToday_ = -1;
         if (id > 0) {
@@ -188,6 +232,12 @@ public:
                     power_ = p;
                     stamina_ = s;
                     if (auto fed = data->find("fedToday")) fedToday_ = fed->asInt().value_or(-1);
+                    if (auto day = data->find("warnedDay")) warnedDay_ = day->asInt().value_or(-1);
+                    auto words=data->find("conductWords"), version=data->find("conductVersion");
+                    if (words && words->asArray() && version) {
+                        conductWords_=*words->asArray();
+                        conductVersion_=version->asInt().value_or(0);
+                    }
                     auto list = data->find("pending");
                     if (list && list->asArray()) pending_ = *list->asArray();
                 }
@@ -218,7 +268,16 @@ public:
         const bool changed = power_ != p;
         auto fed = state.find("fedToday");
         int meals = fed ? fed->asInt().value_or(-1) : -1;
-        if (!changed && stamina_ == s && meals == fedToday_ && count == pending_.size()) return;
+        const auto priorDay = warnedDay_;
+        auto punches = state.find("punchesToday"), time = state.find("now");
+        if (punches && punches->asInt().value_or(0)>0 && time && time->asDouble())
+            warnedDay_ = int((*time->asDouble()+28800)/86400);
+        auto words=state.find("conductWords"), version=state.find("conductVersion");
+        if (words && words->asArray() && version) {
+            conductWords_=*words->asArray();
+            conductVersion_=version->asInt().value_or(0);
+        }
+        if (priorDay==warnedDay_ && !words && !changed && stamina_ == s && meals == fedToday_ && count == pending_.size()) return;
         fedToday_ = meals;
         power_ = p;
         stamina_ = s;

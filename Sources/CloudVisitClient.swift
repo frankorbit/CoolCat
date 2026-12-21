@@ -370,14 +370,18 @@ final class CloudVisitClient: ObservableObject {
         if let (card, roaming) = battleCard?() {
             // 恢复凭据后的首轮先核对身份，避免把旧账号的记录发给新账号。
             if let combat, let user, combat.uid == user.id, !combat.pending.isEmpty {
-                body["efforts"] = combat.pending.prefix(8).map {
+                // Older relays reject an entire batch containing an unknown kind.
+                let supported = battle?.conductPenalty != nil
+                body["efforts"] = combat.pending.filter { supported || $0.day == nil }.prefix(8).map {
                     var item: [String: Any] = ["event": $0.event, "kind": $0.kind]
                     item["won"] = $0.won
+                    item["day"] = $0.day
                     return item
                 }
             }
             wasRoaming = roaming
             if let standingsSince, battle?.leaders != nil { body["standingsSince"] = standingsSince }
+            body["conductVersion"] = combat?.conductVersion ?? 0
             body["battleVersion"] = 2
             body["pawVersion"] = 1
             body["lotteryVersion"] = 1
@@ -423,6 +427,8 @@ final class CloudVisitClient: ObservableObject {
                 if let friends = poll.friends { self.friends = friends }
                 var snapshot = poll.battle
                 if snapshot?.reuseStandings == true, let previous = self.battle {
+                    snapshot?.weekStart = previous.weekStart
+                    snapshot?.medals = previous.medals
                     snapshot?.leaders = previous.leaders
                     snapshot?.myRank = previous.myRank
                     snapshot?.betBoard = previous.betBoard
@@ -438,6 +444,8 @@ final class CloudVisitClient: ObservableObject {
                 if let state = snapshot {
                     self.combat?.receive(uid: poll.user.id, power: state.power, stamina: state.stamina,
                                          ack: state.effortAck ?? [], fedToday: state.fedToday)
+                    self.combat?.receiveConduct(version: state.conductVersion, words: state.conductWords,
+                                                punches: state.punchesToday ?? 0, serverTime: state.now)
                     self.onBattle?(state)
                 }
                 self.supportsVisibility = poll.visibility != nil

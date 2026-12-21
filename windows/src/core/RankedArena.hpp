@@ -1,13 +1,20 @@
 #pragma once
 #include "BattleReport.hpp"
+#include <cstdio>
 #include "../../../shared/Arcade/GloveCue.h"
 
 namespace coolcat {
+inline std::string conductReason(const Json& state) {
+    auto punches=cloudjson::integer(state,"punchesToday");
+    if (cloudjson::integer(state,"abusiveToday")>0) return punches>=2 ? "揍猫和不文明带话" : "不文明带话";
+    return "今日揍猫 "+std::to_string(punches)+" 拳";
+}
+
 /// UI-thread coordinator. Only authenticated poll responses can initiate ranked playback.
 class RankedArena {
     CloudVisitClient& cloud;
     std::set<std::string> observed, watching, requested, betting;
-    int64_t accountID=0;
+    int64_t accountID=0, lastPenalty=0;
     double receivedAt=0;
     std::function<void(std::string)> notify;
     std::function<void(ranked::Playback,double,bool)> play;
@@ -41,11 +48,15 @@ class RankedArena {
         using namespace cloudjson;
         if (accountID!=cloud.user.id) {
             accountID=cloud.user.id;
+            lastPenalty=0;
             watching.clear();
             betting.clear();
             observed.clear();
             requested.clear();
         }
+        auto penalty=integer(state,"conductPenalty");
+        if (notify && penalty>lastPenalty) notify(conductReason(state)+" · 正式赛战力 −"+std::to_string(penalty)+" · 北京时间零点恢复");
+        lastPenalty=penalty;
         receivedAt=cloudjson::clock();
         std::set<std::string> seen, ids;
         for (const auto& m:array(state,"matches")) {
@@ -163,6 +174,13 @@ public:
         auto value = [&](const char* key){ return std::to_string(integer(state,key)); };
         info("战力 "+value("power")+" · 经验 "+value("xp")+"/"+value("need")+" · 体力 "+value("stamina"));
         info(value("wins")+" 胜 "+value("losses")+" 负 · 正式鱼干罐 "+value("fish")+" 条");
+        if (state.find("weekStart")) {
+            info("体力满 15 可参赛，体力不影响胜负");
+            if (integer(state,"conductPenalty")>0) {
+                info(conductReason(state)+" · 正式赛战力 −"+value("conductPenalty")+" · 北京时间零点恢复");
+            } else if (integer(state,"punchesToday")==1) info("今日已揍 1 拳，再揍会降低今天的正式赛胜率");
+            info("流派保密 · 预计胜率按本场战力计算");
+        }
         if (auto w=state.find("wallet"); w && w->isObject())
             action(root,"爪币 "+std::to_string(integer(*w,"balance"))+" · 购买小鱼干…",Json::object().set("op","pawStore"));
         info("攻 "+std::to_string(integer(state,"atk200")/200)+" · 防 "+std::to_string(integer(state,"def200")/200)+
@@ -175,8 +193,9 @@ public:
             const int mine = ranked::participant(m,cloud.user.id);
             const auto left = std::max(0,static_cast<int>(std::ceil(ranked::number(m,"deadline")-ranked::number(state,"now"))));
             const auto odds = integer(m,"odds");
-            info(text(cards[0],"name")+" vs "+text(cards[1],"name")+" · "+std::to_string(left)+" 秒 · "+
-                 std::to_string(odds/100)+"% / "+std::to_string((10000-odds)/100)+"%");
+            char estimate[64];
+            std::snprintf(estimate,sizeof estimate,"%.2f%% / %.2f%%",odds/100.,(10000-odds)/100.);
+            info(text(cards[0],"name")+" vs "+text(cards[1],"name")+" · "+std::to_string(left)+" 秒 · "+estimate);
             auto command = [&](const char* op){ return Json::object().set("op",op).set("id",id); };
             if (mine>=0) {
                 busy=true;
@@ -198,8 +217,12 @@ public:
         }
         if (!busy) {
             const char* titles[]={"均衡","迅捷","强攻","坚韧"};
-            for (int i=0;i<4;i++)
-                action(root,titles[i],Json::object().set("op","style").set("style",i),integer(state,"style")==i);
+            for (int i=0;i<4;i++) {
+                std::string label=titles[i];
+                if (state.find("weekStart"))
+                    label+="   克制"+std::string(titles[(i+1)%4])+" · 被"+titles[(i+3)%4]+"克制";
+                action(root,label,Json::object().set("op","style").set("style",i),integer(state,"style")==i);
+            }
             bool any=false;
             for (const auto& f:cloud.friends) if (f.online && f.ranked) {
                 action(root,"挑战 "+f.name+" · @"+f.username,Json::object().set("op","challenge").set("peer",f.id));

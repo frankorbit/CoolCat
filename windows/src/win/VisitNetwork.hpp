@@ -146,6 +146,7 @@ struct NetEvent {
         linkClosed,      // 断了（对方关了、出错了、cancelConnection）
         linkConnected,   // 连出去的连上了（Swift 的 NWConnection .ready）
         linkSent,        // send(thenClose: true) 那条发完了
+        letterSent,      // 直连正文已写完，id 是发送账号，交给主线程在本机检查
         listenerFailed,  // 监听坏了（status）
         browseResults,
         browseFailed,
@@ -608,11 +609,11 @@ public:
         });
     }
 
-    void send(uint64_t id, std::string bytes, bool notifyWhenSent) {
-        post([this, id, bytes = std::move(bytes), notifyWhenSent]() mutable {
+    void send(uint64_t id, std::string bytes, bool notifyWhenSent, int64_t sender, std::string letter) {
+        post([this, id, bytes = std::move(bytes), notifyWhenSent, sender, letter = std::move(letter)]() mutable {
             const auto it = links_.find(id);
             if (it == links_.end()) return;
-            it->second.writes.push_back(Outgoing{std::move(bytes), 0, notifyWhenSent});
+            it->second.writes.push_back(Outgoing{std::move(bytes), 0, notifyWhenSent, sender, std::move(letter)});
         });
     }
 
@@ -626,6 +627,8 @@ private:
         std::string data;
         size_t offset = 0;
         bool notify = false;
+        int64_t sender = -1;
+        std::string letter;
     };
 
     enum class Phase { idle, resolving, connecting, open, waiting };
@@ -868,6 +871,8 @@ private:
             }
             head.offset += static_cast<size_t>(sent);
             if (head.offset < head.data.size()) return;
+            if (head.sender>0 && !head.letter.empty())
+                postEvent(NetEvent::Type::letterSent, static_cast<uint64_t>(head.sender), std::move(head.letter));
             const bool notify = head.notify;
             link.writes.pop_front();
             if (notify) postEvent(NetEvent::Type::linkSent, id);
@@ -1112,7 +1117,12 @@ public:
             auto relay=relay_;relay(*data,thenClose);
             if(thenClose)finish();return;
         }
-        if (auto transport = transport_.lock()) transport->send(id_, std::move(*data), thenClose);
+        if (auto transport = transport_.lock()) {
+            std::string letter;
+            if (message.kind==VisitMessage::Kind::knock) letter=message.letter.value_or("");
+            if (message.kind==VisitMessage::Kind::bye) letter=message.reply.value_or("");
+            transport->send(id_, std::move(*data), thenClose, AccountCombat::shared().uid(), std::move(letter));
+        }
     }
 
     void close() {
@@ -1548,6 +1558,10 @@ private:
         case Type::linkClosed:
             if (auto link = linkFor(event.id)) link->transportClosed();
             links_.erase(event.id);
+            break;
+        case Type::letterSent:
+            if (AccountCombat::shared().uid()==static_cast<int64_t>(event.id))
+                AccountCombat::shared().recordDirectLetter(event.text);
             break;
         case Type::linkSent:
             if (auto link = linkFor(event.id)) link->close();

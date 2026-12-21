@@ -37,7 +37,7 @@ dst=out/f'CoolCat-{version}-Windows-x64.zip'
 prefix='CoolCat-'+version+'/'
 with zipfile.ZipFile(dst,'w',compression=zipfile.ZIP_DEFLATED,compresslevel=6) as z:
     for name,path in files.items(): z.write(path,prefix+name)
-    z.writestr(prefix+'使用说明.txt',('\ufeffCoolCat '+version+' · Windows x64 本地测试版\r\n\r\n请先将整个文件夹解压到本地，再双击 CoolCat.exe。\r\n请将 Resources 文件夹与程序放在一起。更新前请先从托盘退出旧版。\r\n在设置的外观页面选择“新版暹罗猫”或“新版三花猫”，两只猫均实时绘制。\r\n此包没有 Windows 代码签名。联机功能取决于小聚服务器支持。\r\n').encode())
+    z.writestr(prefix+'使用说明.txt',('\ufeffCoolCat '+version+' · Windows x64\r\n\r\n请先将整个文件夹解压到本地，再双击 CoolCat.exe。\r\n请将 Resources 文件夹与程序放在一起。启动时和每 6 小时自动检查新版，确认后更新并重启。手动安装前请先从托盘退出旧版。\r\n在设置的外观页面选择“新版暹罗猫”或“新版三花猫”，两只猫均实时绘制。\r\n此包没有 Windows 代码签名。联机功能取决于小聚服务器支持。\r\n').encode())
 with zipfile.ZipFile(dst) as z:
     assert z.testzip() is None
     assert not any(n.endswith(('/Siamese.ccpack','/Calico.ccpack')) for n in z.namelist())

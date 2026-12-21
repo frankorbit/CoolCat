@@ -135,6 +135,7 @@ bool walker(Canvas& c,const Pose& p,const std::string& id,CatAccessory accessory
         f.time=p.time;
         f.headphones=p.headphones;
         f.poseAge=p.poseAge;
+        f.sitRemaining=optionalNumber(p.sitRemaining);
         f.phase=p.phase;
         f.facing=p.facing;
         f.air=p.air;

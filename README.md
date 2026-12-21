@@ -16,8 +16,8 @@
 
 | 系统 | 下载 | 怎么装 |
 |---|---|---|
-| macOS 11+（Apple Silicon & Intel） | `CoolCat-x.y.z-macOS.zip` | 解压后把 `CoolCat.app` 拖进「应用程序」，双击打开。已通过 Apple 签名和公证 |
-| Windows 10 1809+（64 位） | `CoolCat-Windows-x64.exe` | 不用安装，双击运行。exe 没有代码签名，SmartScreen 拦的话点「更多信息 → 仍要运行」 |
+| macOS 11+（Apple Silicon & Intel） | `CoolCat-x.y.z-macOS.zip` | 解压后把 `CoolCat.app` 拖进「应用程序」，双击打开。签名和公证情况见各版本说明。 |
+| Windows 10 1809+（64 位） | `CoolCat-x.y.z-Windows-x64.zip` | 完整解压到可写目录，运行 `CoolCat.exe`。程序未签名。 |
 
 两边功能一样，少数差别见 [Windows 版](#windows-版)。
 
@@ -357,7 +357,7 @@ scripts/package-macos.sh
 
 ### Windows 版
 
-Windows 10 1809 及以上（64 位），直接下载 Release 里的 `CoolCat-Windows-x64.exe` 双击运行即可。功能和 macOS 版一样：桌面猫、14 只猫和自定义猫、满屏漫游、和 Mac / Windows 同事互相串门（带话、附图、捉弄、打架、小本本）、Claude Code / Codex 举牌、番茄钟、会议模式、踢飞资源管理器里选中的文件、戴耳机跟着鼓点跳。菜单在托盘图标和右键小猫里，设置窗口和 macOS 版的分页一样。猫的物理、画法、串门协议都由 macOS 版的 Swift 逐文件翻成 C++（`windows/src/core`），在 Mac 上和 Swift 版逐像素、逐行对比测试（`scripts/check-windows-core.sh`）；Windows 专用的部分在 `windows/src/win`。移植计划和对照表见 [docs/windows-port-plan.md](docs/windows-port-plan.md)。
+Windows 10 1809 及以上（64 位）。完整解压 ZIP 后运行 CoolCat.exe。自 1.2.7 起，Windows 和 macOS 在启动时和每 6 小时检查 GitHub 正式版。确认更新后自动下载、校验并重启。关闭了更新检查的旧版需先手动安装一次。功能和 macOS 版一样：桌面猫、14 只猫和自定义猫、满屏漫游、和 Mac / Windows 同事互相串门（带话、附图、捉弄、打架、小本本）、Claude Code / Codex 举牌、番茄钟、会议模式、踢飞资源管理器里选中的文件、戴耳机跟着鼓点跳。菜单在托盘图标和右键小猫里，设置窗口和 macOS 版的分页一样。猫的物理、画法、串门协议都由 macOS 版的 Swift 逐文件翻成 C++（`windows/src/core`），在 Mac 上和 Swift 版逐像素、逐行对比测试（`scripts/check-windows-core.sh`）；Windows 专用的部分在 `windows/src/win`。移植计划和对照表见 [docs/windows-port-plan.md](docs/windows-port-plan.md)。
 
 ```bat
 :: 在「x64 Native Tools Command Prompt for VS」里

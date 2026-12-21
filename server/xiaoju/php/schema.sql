@@ -144,3 +144,29 @@ CREATE TABLE IF NOT EXISTS lottery_tickets (
  FOREIGN KEY(uid) REFERENCES battle_accounts(uid)
 ) ENGINE=InnoDB;
 INSERT IGNORE INTO xj_locks(id) VALUES (7);
+
+CREATE TABLE IF NOT EXISTS battle_weekly (
+ week_start BIGINT NOT NULL, uid INT NOT NULL, wins INT NOT NULL DEFAULT 0, losses INT NOT NULL DEFAULT 0,
+ PRIMARY KEY(week_start,uid), INDEX(week_start,wins DESC,losses,uid), FOREIGN KEY(uid) REFERENCES users(id)
+) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS battle_medals (
+ week_start BIGINT PRIMARY KEY, uid INT NOT NULL, wins INT NOT NULL, losses INT NOT NULL,
+ INDEX(uid,week_start), FOREIGN KEY(uid) REFERENCES users(id)
+) ENGINE=InnoDB;
+-- Import only published bouts from the launch week. UTC+8 Monday is day -3 at the epoch.
+SET @monday = FLOOR((UNIX_TIMESTAMP()+288000)/604800)*604800-288000;
+INSERT IGNORE INTO battle_weekly(week_start,uid,wins,losses)
+ SELECT @monday,uid,SUM(w),SUM(1-w) FROM (
+  SELECT winner AS uid,1 AS w FROM battle_bulletins WHERE published IS NOT NULL AND reveal_at>=@monday AND reveal_at<@monday+604800
+  UNION ALL
+  SELECT loser,0 FROM battle_bulletins WHERE published IS NOT NULL AND reveal_at>=@monday AND reveal_at<@monday+604800
+ ) games WHERE NOT EXISTS (SELECT 1 FROM xj_locks WHERE id=8) GROUP BY uid;
+INSERT IGNORE INTO xj_locks(id) VALUES (8);
+
+-- Short-lived visit state. Logout and relay cleanup cascade from cat_links.
+CREATE TABLE IF NOT EXISTS cat_visit_state (
+ link_id VARBINARY(64) PRIMARY KEY, host INT NOT NULL, phase VARCHAR(12) NOT NULL,
+ until_ts DOUBLE NOT NULL DEFAULT 0, last_hit DOUBLE NOT NULL DEFAULT 0,
+ FOREIGN KEY(link_id) REFERENCES cat_links(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+INSERT IGNORE INTO xj_locks(id) VALUES (9);

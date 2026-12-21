@@ -420,12 +420,19 @@ class CloudVisitClient {
         if (arenaPower && !battleCard) body.set("power", arenaPower());
         if (battleCard) {
             battleCard(body);
+            body.set("conductVersion",combat ? combat->conductVersion() : 0);
             body.set("adaptiveSync",1);
             wasRoaming_ = cloudjson::boolean(body,"roaming");
             if (standingsSince_>0 && battle.find("leaders")) body.set("standingsSince",standingsSince_);
             if (combat && user.id > 0 && combat->uid() == user.id && !combat->pending().empty()) {
                 const auto& list = combat->pending();
-                body.set("efforts", Json::Array(list.begin(), list.begin() + std::min<size_t>(8, list.size())));
+                Json::Array batch;
+                for (const auto& item:list) {
+                    if (!battle.find("conductPenalty") && item.find("day")) continue;
+                    batch.push_back(item);
+                    if (batch.size()==8) break;
+                }
+                body.set("efforts",std::move(batch));
             }
         }
         if (reportsClaw) body.set("claw", true);
@@ -454,7 +461,7 @@ class CloudVisitClient {
             user = parseUser(*data->find("user"));
             auto snapshot = data->find("battle") ? *data->find("battle") : Json{};
             if (cloudjson::boolean(snapshot,"reuseStandings")) {
-                for (auto field : {"leaders","myRank","betBoard","championPeer","bulletins"})
+                for (auto field : {"leaders","myRank","betBoard","championPeer","bulletins","weekStart","medals"})
                     if (auto value=battle.find(field)) snapshot.set(field,*value);
             } else if (!urgent_) {
                 auto stamp=snapshot.find("now");

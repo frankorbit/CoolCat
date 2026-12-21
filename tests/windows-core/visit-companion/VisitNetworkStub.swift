@@ -63,6 +63,7 @@ final class VisitLink {
     private(set) var pendingClose = false
     /// 假连接都算连上过（两边一样）
     let didConnect = true
+    let usesRelay = false
 
     init(label: String) {
         self.label = label
@@ -119,6 +120,7 @@ final class VisitLink {
 }
 
 final class VisitNetwork {
+    let cloud = CloudVisitClient(baseURL:URL(string:"http://127.0.0.1")!,persists:false)
     struct Peer: Equatable {
         let id: String
         var name: String

@@ -18,6 +18,7 @@ static float desktopMagnification(const std::string& petID) {
 struct WalkerPose {
     RoamPose pose = RoamPose::stand;
     float poseAge = 0;
+    std::optional<float> sitRemaining = std::nullopt;
     int trick=-1;
     float trickProgress=0;
     /// 步态相位（弧度）

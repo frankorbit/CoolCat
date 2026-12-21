@@ -503,6 +503,189 @@ class HTTPTests(unittest.TestCase):
         self.assertNotIn('petSpec',b)
         self.assertEqual(b['petID'],'cat-b')
 
+    def test_leashed_hits_ranked_only(self):
+        self.accept()
+        for i in range(3):
+            self.ready(i)
+        channel = str(uuid.uuid4())
+        def send(i, kind, **body):
+            self.assertEqual(self.send(i,2-i,channel,{kind:body}).status_code,200)
+        def act(event, i=1, **extra):
+            send(i,'happened',event=event,**extra)
+        def hit():
+            # Advance only the fixture's prior hit past the debounce window.
+            sql('UPDATE cat_visit_state SET last_hit=last_hit-2')
+            act('hit')
+        send(0,'knock')
+        send(1,'welcome')
+        act('hit')  # not yet a guest
+        send(0,'enter')
+        act('hit',0)  # guest cannot punch on the host's behalf
+        for e in ['feed','bully']:
+            act(e)
+        send(1,'fought',won=True)
+        self.assertEqual(self.ready(1)['punchesToday'],0)
+        hit()  # free visitor
+        act('hit')  # immediate duplicate
+        warning = self.ready(1)
+        self.assertEqual((warning['punchesToday'],warning['conductPenalty']),(1,0))
+        send(1,'bye')
+        self.accept(2,1)
+        channel = str(uuid.uuid4())
+        def send(i, kind, **body):
+            self.assertEqual(self.send(i,4-i,channel,{kind:body}).status_code,200)
+        send(2,'knock')
+        send(2,'enter')
+        act('leash',seconds=600)
+        hit()
+        first = self.ready(1)
+        self.assertEqual((first['power'],first['stamina'],first['conductPenalty']),(10,100,12))
+        self.assertEqual(first['conductUntil'],(int((first['now']+28800)//86400)+1)*86400-28800)
+        self.assertEqual(self.ready(0)['conductPenalty'],0)
+        self.assertEqual(self.ready(2)['punchesToday'],0)
+        invite = self.command(1,'challenge',peer=1)
+        self.assertLess(invite['odds'],5000)
+        self.assertEqual(invite['fighters'][0]['conductPenalty'],12)
+        for key in ['conductPenalty','conductUntil','abusiveToday','punchesToday']:
+            self.assertNotIn(key,self.ready(0)['matches'][0]['fighters'][0])
+        for _ in range(3): hit()
+        act('unleash')
+        act('leash')
+        hit()
+        self.assertEqual(self.ready(1)['punchesToday'],5)
+        self.assertEqual(self.ready(1)['conductPenalty'],24)
+        sealed = self.command(0,'accept',id=invite['id'])
+        self.assertLess(sealed['odds'],invite['odds'])
+        self.assertNotIn('conductPenalty',sealed['fighters'][0])
+        self.assertEqual(self.ready(2)['matches'][0]['odds'],sealed['odds'])
+        sql("UPDATE battle_ledger SET day=day-1 WHERE kind='punch'")
+        state = self.ready(1)
+        self.assertEqual((state['punchesToday'],state['conductPenalty']),(0,0))
+        self.assertEqual(self.command(1,'read',id=invite['id'])['odds'],sealed['odds'])
+
+    def test_leash_timeout_release_and_lan(self):
+        self.accept()
+        for i in range(2):
+            self.ready(i,claw=True)
+        for end in ['timeout','unleash']:
+            channel = str(uuid.uuid4())
+            def send(i,kind,**body):
+                self.assertEqual(self.send(i,2-i,channel,{kind:body}).status_code,200)
+            send(0,'grab')
+            send(1,'grabbed')
+            send(0,'happened',event='leash',seconds=10000)
+            self.assertEqual(sql(f"SELECT host FROM cat_visit_state WHERE link_id='{channel}'"),'1')
+            self.assertLessEqual(float(sql(f"SELECT until_ts-UNIX_TIMESTAMP() FROM cat_visit_state WHERE link_id='{channel}'")),601)
+            if end=='timeout':
+                send(0,'happened',event='hit')
+                sql('UPDATE cat_visit_state SET until_ts=0')
+            else:
+                send(0,'happened',event='unleash')
+            send(0,'happened',event='leash')
+            sql('UPDATE cat_visit_state SET last_hit=0')
+            send(0,'happened',event='hit')
+        state = self.ready(0)
+        self.assertEqual((state['punchesToday'],state['conductPenalty']),(1,0))
+        day = int((state['now']+28800)//86400)
+        lan = dict(kind='punch',event='e'*32,day=day)
+        for _ in range(2):
+            state = self.ready(0,efforts=[lan])
+            self.assertEqual((state['conductPenalty'],state['effortAck'],state['stamina'],state['punchesToday']),(12,[lan['event']],100,2))
+        self.assertEqual(self.cat(0,'poll',dict(peer_id='device000',battleVersion=2,efforts=[dict(lan,uid=2)])).status_code,400)
+        late = dict(kind='abuse',event='f'*32,day=day-1)
+        state = self.ready(1,efforts=[late])
+        self.assertEqual((state['conductPenalty'],state['effortAck']),(0,[late['event']]))
+        invitation = self.command(1,'challenge',peer=1)
+        self.assertGreater(invitation['odds'],5000)
+
+    def test_conduct_letters(self):
+        self.accept()
+        state = self.ready(0,conductVersion=0)
+        self.assertIn('傻逼',state['conductWords'])
+        self.assertNotIn('conductWords',self.ready(0,conductVersion=state['conductVersion']))
+        self.ready(1)
+        def letter(text,reply=None):
+            ch = str(uuid.uuid4())
+            knock = {'knock':{'letter':text,'profile':{'name':'傻逼'},'image':'fuck'}}
+            self.assertEqual(self.send(0,2,ch,knock).status_code,200)
+            if reply is not None:
+                self.assertEqual(self.send(1,1,ch,{'bye':{'reply':reply}},True).status_code,200)
+            return ch,knock
+        letter('妈妈的 USB 接口，我操作一下！','你妈的生日是哪一天？')
+        for i in range(2):
+            self.assertEqual(self.ready(i)['conductPenalty'],0)
+        ch,knock = letter('你个傻 · 逼！')
+        self.assertEqual(self.send(0,2,ch,knock).status_code,200)
+        state = self.ready(0)
+        self.assertEqual((state['abusiveToday'],state['conductPenalty'],state['punchesToday']),(1,12,0))
+        self.assertEqual(self.ready(1)['conductPenalty'],0)
+        letter('下午好','ＦＵＣＫ！')
+        self.assertEqual(self.ready(1)['conductPenalty'],12)
+        letter('王八蛋')
+        self.assertEqual(self.ready(0)['conductPenalty'],24)
+        sql("UPDATE battle_ledger SET day=day-1 WHERE kind='abuse'")
+        self.assertEqual(self.ready(0)['conductPenalty'],0)
+        self.assertEqual(self.ready(1)['conductPenalty'],0)
+
+    def test_hidden_styles_and_public_power_quote(self):
+        self.accept()
+        for i in range(3):
+            self.ready(i)
+        self.command(0,'style',style=2)
+        self.command(1,'style',style=3)
+        sql("UPDATE battle_accounts SET stamina=15 WHERE uid=2")
+        invite = self.command(0,'challenge',peer=2)
+        key = invite['id']
+        def check(m, expected):
+            self.assertEqual(m['odds'],5000)
+            self.assertEqual([p['style'] for p in m['fighters']],expected)
+            for p in m['fighters']:
+                if p['style']==-1:
+                    self.assertFalse(set(p) & {'atk200','def200','speed','crit','evade'})
+        check(invite,[2,-1])
+        check(self.ready(1)['matches'][0],[-1,3])
+        check(self.command(1,'accept',id=key),[-1,3])
+        check(self.ready(2)['matches'][0],[-1,-1])
+        self.assertEqual(sql("SELECT JSON_EXTRACT(header,'$.fighters[*].style') FROM battle_matches"),'[2, 3]')
+        sql('UPDATE battle_matches SET deadline=UNIX_TIMESTAMP()-1')
+        check(self.command(0,'read',id=key),[2,-1])
+        check(self.command(2,'read',id=key),[-1,-1])
+
+    def test_monday_medal_and_migration(self):
+        state = self.ready(0)
+        week = state['weekStart']
+        self.assertEqual((week+288000)%604800,0)
+        self.assertLessEqual(week,state['now'])
+        self.assertLess(state['now'],week+604800)
+        self.assertEqual(state['medals'],[])
+        old = week-604800
+        # Last week's tied leaders. Last second breaks the tie, then Monday
+        # starts with the opposite winner, all published by delayed workers.
+        for k,w,t in [('a',1,old),('b',2,old+1),('c',2,week-0.01),('d',1,week)]:
+            sql(f"INSERT INTO battle_matches(id,a,b,pair_key,phase,deadline,header) VALUES('{k}',1,2,'1-2','done',0,'{{}}');"
+                f"INSERT INTO battle_bulletins(bout,winner,loser,ko,reveal_at) VALUES('{k}',{w},{3-w},0,{t})")
+        # An idle week, and an earlier draw resolved by uid.
+        sql(f"INSERT INTO battle_weekly VALUES({old-1209600},1,1,1),({old-1209600},2,1,1)")
+        from pathlib import Path
+        cron = Path(os.environ['XJ_TEST_SOCKET']).parent/'xiaoju'/'lottery-cron.php'
+        workers = [subprocess.Popen(['php',str(cron)]) for _ in range(2)]
+        self.assertEqual([w.wait(timeout=20) for w in workers],[0,0])
+        self.assertEqual(sql("SELECT COUNT(*) FROM battle_medals"),'2')
+        a = self.ready(0)
+        self.assertEqual((a['myRank'],a['leaders'][0]['wins'],a['leaders'][0]['losses']),(1,1,0))
+        self.assertEqual(a['medals'],[dict(weekStart=old-1209600,wins=1,losses=1)])
+        self.assertEqual(self.ready(2)['medals'],[])
+        for _ in range(2):
+            b = self.ready(1)
+            self.assertEqual(b['myRank'],2)
+            self.assertEqual(b['medals'],[dict(weekStart=old,wins=2,losses=1)])
+        self.assertEqual(sql("SELECT COUNT(*) FROM battle_medals"),'2')
+        sql("DROP TABLE battle_weekly,battle_medals; DELETE FROM xj_locks WHERE id=8")
+        migrated = self.ready(0)
+        self.assertEqual(migrated['leaders'],a['leaders'])
+        self.assertEqual(migrated['medals'],[])
+        self.assertEqual(sql('SELECT COUNT(*) FROM battle_weekly'),'2')
+
     def test_public_podium_and_bulletins(self):
         self.accept()
         for i in range(3):
@@ -577,9 +760,11 @@ class HTTPTests(unittest.TestCase):
             self.ready(i)
         sql("UPDATE battle_accounts SET wins=3,losses=2 WHERE uid=1; UPDATE battle_accounts SET wins=3, losses=3 WHERE uid=2; DELETE FROM xj_locks WHERE id=4")
         migrated = self.ready(0)
-        self.assertEqual(migrated['myRank'],1)
+        self.assertEqual((migrated['wins'],migrated['losses']),(3,2))
+        self.assertEqual(sql('SELECT wins,losses FROM battle_podium WHERE uid=1'),'3\t2')
+        self.assertEqual(migrated['myRank'],0)
         self.assertEqual(migrated['bulletins'],[])
-        self.assertEqual(self.ready(1)['myRank'],2)
+        self.assertEqual(self.ready(1)['myRank'],0)
         for n in range(2):
             bout = str(n+10)*16
             sql("INSERT INTO battle_matches(id,a,b,pair_key,phase,deadline,header) VALUES('%s',2,1,'1-2','done',0,'{}'); " % bout +
@@ -589,7 +774,7 @@ class HTTPTests(unittest.TestCase):
             self.assertEqual(board['bulletins'][-1]['crowned'],n==0)
             self.assertEqual(self.ready(0)['myRank'],2)
             self.assertEqual(self.ready(1)['myRank'],1)
-            self.assertEqual(self.ready(1)['leaders'][0]['wins'],4+n)
+            self.assertEqual(self.ready(1)['leaders'][0]['wins'],1+n)
 
     def paw(self, i, kind, item, code=200, event=None):
         return self.command(i,'paw',code,kind=kind,item=item,event=event or uuid.uuid4().hex)
@@ -946,7 +1131,7 @@ class HTTPTests(unittest.TestCase):
 
     def setUp(self):
         self.assertEqual(Client().get('/healthz').json,{'ok':True})
-        tables = 'lottery_tickets lottery_draws paw_bets paw_ledger paw_wallets battle_bulletins battle_bet_podium battle_podium battle_pending battle_odds battle_seats battle_matches battle_ledger battle_accounts cat_events cat_links cat_devices cat_friends cat_profiles sessions messages chat_reads users rate_limits'
+        tables = 'battle_medals battle_weekly lottery_tickets lottery_draws paw_bets paw_ledger paw_wallets battle_bulletins battle_bet_podium battle_podium battle_pending battle_odds battle_seats battle_matches battle_ledger battle_accounts cat_visit_state cat_events cat_links cat_devices cat_friends cat_profiles sessions messages chat_reads users rate_limits'
         sql('SET FOREIGN_KEY_CHECKS=0;'+''.join('TRUNCATE '+t+';' for t in tables.split()))
         self.app = SimpleNamespace(test_client=Client)
         self.headers = {'X-Chat-Request':'1','Origin':ORIGIN}

@@ -29,6 +29,16 @@ func capture(_ view:NSView, _ name:String, _ width:CGFloat,_ height:CGFloat) {
     save(view,name)
     window.orderOut(nil)
 }
+for x in [-1440,0,1440] {
+    let area = NSRect(x:x,y:34,width:1440,height:820)
+    for left in [true,false] {
+        for y in [0,140,810] {
+            let base = NSRect(x:x+(left ? 0 : 1156),y:y,width:284,height:0)
+            let frame = ArcadeCardPanel.placement(anchor:base,left:left,area:area)
+            precondition(area.contains(frame) && frame.size == ArcadeCardPanel.size)
+        }
+    }
+}
 let keys: [ArcadeKey] = [.visit,.nest,.shop,.breaker]
 for theme in 0...2 {
     for mask in 0..<16 {
@@ -78,6 +88,9 @@ for s in ["000","999","007"] { model.draft = s; precondition(model.canBuy) }
 func ticket(_ name:String) {
     capture(NSHostingView(rootView:LotteryView(model:model,cloud:cloud)),name,356,456)
 }
+model.draft = ""
+ticket("blank")
+model.draft = "007"
 ticket("choose")
 model.buy()
 precondition(model.busy && !model.canBuy)
@@ -85,10 +98,15 @@ model.buy()
 wait("purchase") { model.state?.ticket == "007" && !model.busy }
 precondition(model.fish == 4 && !model.canBuy)
 ticket("receipt")
+var purchased = cloud.battle!
+// The disposable DB fixture moves the ticket to yesterday to avoid changing the clock.
+purchased.lottery = FishLottery(day:model.state!.day-1,unread:0,sales:true,more:false,
+                                ticket:model.state!.ticket,previous:nil,letters:[])
 try! String(model.state!.day).write(to:output.appendingPathComponent("sale"),atomically:true,encoding:.utf8)
 wait("rollover") { FileManager.default.fileExists(atPath:output.appendingPathComponent("rollover").path) }
 cloud.refresh()
 wait("award") { model.state?.unread == 1 }
+let drawn = cloud.battle!
 let result = model.letters[0]
 precondition(result.draw=="070" && result.number=="007" && result.hits==1 && result.prize==2 && model.fish==7 && notices==1)
 let visits = VisitCompanion(network:VisitNetwork(cloud:cloud))
@@ -135,7 +153,11 @@ update()
 tap(.lottery)
 precondition(!popup.window!.isVisible)
 let lottoWindow = NSApp.windows.first { $0.title == "鱼干彩票" && $0.isVisible }!
-precondition(lottoWindow.canBecomeKey)
+precondition(lottoWindow.canBecomeKey && !lottoWindow.styleMask.contains(.titled))
+precondition(lottoWindow.standardWindowButton(.closeButton) == nil)
+precondition(abs(lottoWindow.frame.minX-popup.window!.frame.minX)<2)
+precondition(abs(lottoWindow.frame.minY-popup.window!.frame.minY)<2)
+print("PASS · ticket anchored to menu",lottoWindow.frame,popup.window!.frame)
 dock.lottery.draft = "123"
 dock.lottery.goBack()
 update()
@@ -145,6 +167,16 @@ save(shown(.arena),"arena")
 popup.tap?(NSPoint(x:205,y:20))
 update()
 precondition(popup.podium)
+precondition(popup.rows.first?.name.contains("周冠军奖章") == true)
+popup.tap?(NSPoint(x:235,y:72))
+update()
+precondition(arena.card.isVisible && arena.card.title == "周冠军奖章")
+precondition(arena.card.standardWindowButton(.closeButton) == nil)
+precondition(abs(arena.card.frame.minX-popup.window!.frame.minX)<2)
+save(arena.card.contentView!,"medals-empty")
+arena.card.returnToMenu()
+update()
+precondition(popup.podium && popup.window!.isVisible)
 popup.tap?(NSPoint(x:150,y:20))
 popup.tap?(NSPoint(x:205,y:20))
 update()
@@ -169,9 +201,46 @@ dock.hide()
 home.orderOut(nil)
 print("PASS · dock buttons, focus, visit/back, settings, ticket window, draft, arena tabs, inbox, read badge, click-through")
 
+// Keep a receipt open across two authentic server snapshots, including the midnight draw.
+let live = LotteryController(cloud)
+live.sync(purchased)
+live.show(in:arena.card) {}
+live.sync(drawn)
+precondition(live.letter?.draw == "070" && live.letter?.prize == 2 && live.fish == 7)
+wait("automatic reveal") { !live.busy }
+precondition(live.letter?.number == "007" && live.fish == 7)
+arena.card.dismiss()
 model.open(result)
 wait("read") { model.state?.unread==0 }
-ticket("draw")
+let drawView = NSHostingView(rootView:LotteryView(model:model,cloud:cloud))
+let drawWindow = NSWindow(contentRect:NSRect(x:-3200,y:-3200,width:356,height:456),styleMask:.borderless,backing:.buffered,defer:false)
+drawWindow.contentView = drawView
+drawWindow.orderFrontRegardless()
+let start = CACurrentMediaTime()
+let preview = ProcessInfo.processInfo.environment["CC_DRAW_PREVIEW"] != nil
+var captures = [(Int,NSBitmapImageRep)]()
+for i in 0...108 {
+    let next = start + Double(i)/24
+    // Always service AppKit even if offscreen capture misses a presentation deadline.
+    RunLoop.main.run(until:Date(timeIntervalSinceNow:0.003))
+    while CACurrentMediaTime() < next {
+        RunLoop.main.run(until:Date(timeIntervalSinceNow:min(0.01,max(0,next-CACurrentMediaTime()))))
+    }
+    if preview || [12,35,50,65,108].contains(i) {
+        drawView.displayIfNeeded()
+        let rep = drawView.bitmapImageRepForCachingDisplay(in:drawView.bounds)!
+        drawView.cacheDisplay(in:drawView.bounds,to:rep)
+        captures.append((i,rep))
+    }
+}
+print("Draw sequence duration", CACurrentMediaTime()-start)
+drawWindow.orderOut(nil)
+for (i,rep) in captures {
+    try! rep.representation(using:.png,properties:[:])!.write(to:output.appendingPathComponent(String(format:"draw-%03d.png",i)))
+}
+captures.removeAll()
+model.letter = .init(day:result.day,hits:0,prize:0,seen:1,number:"123",draw:"070")
+capture(NSHostingView(rootView:DrawFrame(letter:model.letter!,time:4,control:{})),"no-prize",324,242)
 model.letter = nil
 model.history = true
 ticket("history")

@@ -1417,8 +1417,7 @@ inline PageSpec aboutPage(SettingsContext& ctx) {
     Section update = section("版本");
     update.rows.push_back(infoRow("version", "当前版本", "CoolCat v" + version));
     update.rows.push_back(actionRow("release", "下载新版",
-                                    "Windows 版暂时不自动检查更新：到 GitHub 发布页下载最新的 CoolCat-Windows-x64.exe，"
-                                    "双击就会接替正在跑的旧版",
+                                    "启动时和每 6 小时自动检查。确认后更新整个安装包并重启，也可以从托盘菜单手动检查。",
                                     {"打开发布页"}, [releases](int) { openInShell(releases); }));
     page.sections.push_back(std::move(update));
 

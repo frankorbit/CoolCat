@@ -31,6 +31,8 @@
 #include <memory>
 // 猫本身（物理、渲染、设置、品种）都在公共层 core/，由 macOS 版的 Swift 逐文件翻译过来；这里只管 Windows 外壳
 #include "core/Core.hpp"
+#include <filesystem>
+#include "win/ReleaseInstaller.hpp"
 #include "win/GdiplusCanvas.hpp"
 #include "win/RegistryDefaults.hpp"
 // 好几个 win/ 头文件里有 MSVC 的 #pragma comment(lib, …)：mingw 不认，链接库在构建脚本里列全了
@@ -102,15 +104,13 @@ inline double nowSeconds() { return mediaTime(); }
 
 namespace {
 
-constexpr const wchar_t* APP_VERSION = L"1.2.4";
+constexpr const wchar_t* APP_VERSION = L"1.2.7";
 constexpr const wchar_t* VERSION_PROP = L"CoolCatVersion"; // set on the tray owner window so newer builds can take over older ones
 constexpr const wchar_t* TRAY_OWNER_CLASS = L"CoolCatTrayOwnerClass";
 constexpr const wchar_t* OVERLAY_CLASS = L"CoolCatOverlayWindowClass";
 constexpr double FRAME_INTERVAL = 1.0 / 60.0;
 constexpr const wchar_t* UPDATE_PAGE_URL = L"https://github.com/frankorbit/CoolCat/releases";
-// CoolCat 的 Windows 版暂时不发安装包：不自动检查更新，菜单里「检查更新」直接打开 release 页面
-constexpr bool kUpdateChecksEnabled = false;
-constexpr const wchar_t* UPDATE_WIN_EXE_PATH = L"/frankorbit/CoolCat/releases/latest/download/CoolCat-Windows-x64.exe";
+constexpr UINT_PTR TIMER_UPDATE = 2;
 constexpr UINT WM_TRAYICON = WM_APP + 1;
 constexpr UINT WM_WAKE_EXISTING = WM_APP + 2;
 constexpr UINT WM_UPDATE_CHECK_DONE = WM_APP + 3;
@@ -228,7 +228,7 @@ struct AppState {
     int demoStepIdx = 0;
 
     std::wstring availableUpdateVersion;
-    std::wstring availableUpdateUrl;
+    std::optional<ReleaseUpdate> pendingUpdate;
     bool isUpdating = false;
 
     // Robustness against games, Win+L, sleep and display changes
@@ -423,7 +423,7 @@ struct UpdateCheckResult {
     bool manual = false;
     bool hasUpdate = false;
     std::wstring latestTag;
-    std::wstring releaseUrl;
+    std::optional<ReleaseUpdate> release;
 };
 
 std::wstring utf8ToWide(const std::string& s) {
@@ -433,19 +433,6 @@ std::wstring utf8ToWide(const std::string& s) {
     std::wstring w(n, L'\0');
     MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), &w[0], n);
     return w;
-}
-
-std::string extractJsonStringField(const std::string& json, const char* fieldName) {
-    std::string key = std::string("\"") + fieldName + "\"";
-    size_t pos = json.find(key);
-    if (pos == std::string::npos) return "";
-    pos = json.find(':', pos + key.size());
-    if (pos == std::string::npos) return "";
-    pos = json.find('"', pos + 1);
-    if (pos == std::string::npos) return "";
-    size_t end = json.find('"', pos + 1);
-    if (end == std::string::npos) return "";
-    return json.substr(pos + 1, end - pos - 1);
 }
 
 bool isSemVerNewer(const std::wstring& lhs, const std::wstring& rhs) {
@@ -497,49 +484,7 @@ std::wstring currentExePath() {
     return std::wstring(buf, len);
 }
 
-std::string extractVersionFromHtml(const std::string& html) {
-    auto parseVerAt = [&](size_t pos) -> std::string {
-        if (pos >= html.size() || (html[pos] != 'v' && html[pos] != 'V')) return "";
-        size_t i = pos + 1;
-        int dots = 0;
-        std::string ver = "v";
-        while (i < html.size()) {
-            char c = html[i];
-            if (c >= '0' && c <= '9') {
-                ver.push_back(c);
-            } else if (c == '.') {
-                dots++;
-                ver.push_back(c);
-            } else {
-                break;
-            }
-            i++;
-        }
-        return (dots >= 2 && ver.size() > 5) ? ver : "";
-    };
-
-    const char* marker = "\xE5\xB7\xB2\xE5\x8F\x91\xE5\xB8\x83"; // "已发布" in UTF-8
-    size_t mPos = html.find(marker);
-    if (mPos != std::string::npos) {
-        size_t searchStart = (mPos > 32) ? (mPos - 32) : 0;
-        for (size_t i = mPos; i > searchStart; --i) {
-            if (html[i - 1] == 'v' || html[i - 1] == 'V') {
-                std::string v = parseVerAt(i - 1);
-                if (!v.empty()) return v;
-            }
-        }
-    }
-
-    const char* verPrefix = "\xE7\x89\x88\xE6\x9C\xAC "; // "版本 " in UTF-8
-    size_t vPos = html.find(verPrefix);
-    if (vPos != std::string::npos) {
-        std::string v = parseVerAt(vPos + 7);
-        if (!v.empty()) return v;
-    }
-    return "";
-}
-
-std::string fetchWorkBuddyPath(HINTERNET hConnect, LPCWSTR path) {
+std::string fetchReleasePath(HINTERNET hConnect, LPCWSTR path, size_t limit) {
     std::string body;
     HINTERNET hRequest = WinHttpOpenRequest(hConnect, L"GET", path, nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
     if (hRequest) {
@@ -547,9 +492,10 @@ std::string fetchWorkBuddyPath(HINTERNET hConnect, LPCWSTR path) {
             WinHttpReceiveResponse(hRequest, nullptr)) {
             DWORD statusCode = 0, statusSize = sizeof(statusCode);
             WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &statusCode, &statusSize, WINHTTP_NO_HEADER_INDEX);
-            if (statusCode >= 200 && statusCode < 300) {
+            if (statusCode == 200) {
                 DWORD avail = 0;
                 while (WinHttpQueryDataAvailable(hRequest, &avail) && avail > 0) {
+                    if (avail > limit - body.size()) { body.clear(); break; }
                     std::vector<char> buf(avail);
                     DWORD readBytes = 0;
                     if (WinHttpReadData(hRequest, buf.data(), avail, &readBytes) && readBytes > 0) {
@@ -573,7 +519,7 @@ HINTERNET openWinHttpSession(const std::wstring& ua) {
     }
     if (hSession) {
         // Enable TLS 1.2 explicitly for Windows 7 SP1 (KB3140245) compatibility
-        DWORD protos = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_1 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1;
+        DWORD protos = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
         WinHttpSetOption(hSession, WINHTTP_OPTION_SECURE_PROTOCOLS, &protos, sizeof(protos));
     }
     return hSession;
@@ -627,19 +573,11 @@ DWORD WINAPI updateCheckThreadProc(LPVOID param) {
         WinHttpSetTimeouts(hSession, 8000, 8000, 8000, 8000);
         HINTERNET hConnect = WinHttpConnect(hSession, L"api.github.com", INTERNET_DEFAULT_HTTPS_PORT, 0);
         if (hConnect) {
-            std::string body = fetchWorkBuddyPath(hConnect, L"/repos/frankorbit/CoolCat/releases/latest");
-            std::string tag = extractJsonStringField(body, "tag_name");
-            std::string url = extractJsonStringField(body, "html_url");
-
-            if (tag.empty()) {
-                std::string html = fetchWorkBuddyPath(hConnect, L"/repos/frankorbit/CoolCat/releases/latest");
-                tag = extractVersionFromHtml(html);
-            }
-
-            if (!tag.empty()) {
+            auto body = fetchReleasePath(hConnect, L"/repos/frankorbit/CoolCat/releases/latest", 2 * 1024 * 1024);
+            res->release = ReleaseUpdate::parse(body);
+            if (res->release) {
                 res->ok = true;
-                res->latestTag = utf8ToWide(tag);
-                res->releaseUrl = url.empty() ? UPDATE_PAGE_URL : utf8ToWide(url);
+                res->latestTag = utf8ToWide(res->release->tag);
                 res->hasUpdate = isSemVerNewer(res->latestTag, APP_VERSION);
             }
             WinHttpCloseHandle(hConnect);
@@ -654,10 +592,6 @@ DWORD WINAPI updateCheckThreadProc(LPVOID param) {
 }
 
 void startAsyncUpdateCheck(HWND notifyHwnd, bool manual, int delayMs = 0) {
-    if (!kUpdateChecksEnabled) {
-        if (manual) ShellExecuteW(nullptr, L"open", UPDATE_PAGE_URL, nullptr, nullptr, SW_SHOWNORMAL);
-        return;
-    }
     auto* params = new UpdateCheckThreadParams{ notifyHwnd, manual, delayMs };
     HANDLE hThread = CreateThread(nullptr, 0, updateCheckThreadProc, params, 0, nullptr);
     if (hThread) {
@@ -667,135 +601,60 @@ void startAsyncUpdateCheck(HWND notifyHwnd, bool manual, int delayMs = 0) {
     }
 }
 
-struct UpdateDownloadResult {
-    bool ok = false;
-    std::wstring batPath;
+struct DownloadJob {
+    HWND hwnd;
+    ReleaseUpdate release;
 };
 
 DWORD WINAPI updateDownloadThreadProc(LPVOID param) {
-    HWND notifyHwnd = reinterpret_cast<HWND>(param);
-    auto* res = new UpdateDownloadResult();
-    std::string exeBytes;
-
-    std::wstring ua = std::wstring(L"CoolCat/") + APP_VERSION;
-    HINTERNET hSession = openWinHttpSession(ua);
-        if (hSession) {
-            WinHttpSetTimeouts(hSession, 10000, 10000, 30000, 60000);
-            HINTERNET hConnect = WinHttpConnect(hSession, L"github.com", INTERNET_DEFAULT_HTTPS_PORT, 0);
-            if (hConnect) {
-                exeBytes = fetchWorkBuddyPath(hConnect, UPDATE_WIN_EXE_PATH);
-                WinHttpCloseHandle(hConnect);
-            }
-            WinHttpCloseHandle(hSession);
+    std::unique_ptr<DownloadJob> job(static_cast<DownloadJob*>(param));
+    const auto& release = job->release;
+    std::string bytes;
+    HINTERNET session = openWinHttpSession(std::wstring(L"CoolCat/") + APP_VERSION);
+    if (session) {
+        WinHttpSetTimeouts(session, 10000, 10000, 30000, 120000);
+        HINTERNET connection = WinHttpConnect(session, L"github.com", INTERNET_DEFAULT_HTTPS_PORT, 0);
+        if (connection) {
+            bytes = fetchReleasePath(connection, utf8ToWide(release.path).c_str(), release.size);
+            WinHttpCloseHandle(connection);
         }
-
-        if (exeBytes.size() > 50000 && exeBytes[0] == 'M' && exeBytes[1] == 'Z') {
-            wchar_t curExe[MAX_PATH] = {};
-            GetModuleFileNameW(nullptr, curExe, MAX_PATH);
-            wchar_t tempDir[MAX_PATH] = {};
-            GetTempPathW(MAX_PATH, tempDir);
-
-            // Keep a real .exe extension so the fallback below can launch it directly.
-            std::wstring curExeStr(curExe);
-            std::wstring newExePath = (curExeStr.size() > 4 && _wcsicmp(curExeStr.c_str() + curExeStr.size() - 4, L".exe") == 0)
-                ? curExeStr.substr(0, curExeStr.size() - 4) + L".update.exe"
-                : curExeStr + L".update.exe";
-            HANDLE hNew = CreateFileW(newExePath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-            if (hNew == INVALID_HANDLE_VALUE) {
-                newExePath = std::wstring(tempDir) + L"CoolCat_update.exe";
-                hNew = CreateFileW(newExePath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-            }
-            if (hNew != INVALID_HANDLE_VALUE) {
+        WinHttpCloseHandle(session);
+    }
+    bool ready = false;
+    GUID guid{};
+    wchar_t id[40]{};
+    std::filesystem::path exe(currentExePath());
+    if (bytes.size() == size_t(release.size) && _wcsicmp(exe.filename().c_str(), L"CoolCat.exe") == 0 &&
+        SUCCEEDED(CoCreateGuid(&guid)) && StringFromGUID2(guid, id, 40)) {
+        auto stage = exe.parent_path() / (std::wstring(L".CoolCat-update-") + id);
+        if (CreateDirectoryW(stage.c_str(), nullptr)) {
+            auto zip = stage / L"update.zip";
+            HANDLE file = CreateFileW(zip.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (file != INVALID_HANDLE_VALUE) {
                 DWORD written = 0;
-                BOOL okWrite = WriteFile(hNew, exeBytes.data(), (DWORD)exeBytes.size(), &written, nullptr);
-                CloseHandle(hNew);
-                if (okWrite && written == (DWORD)exeBytes.size()) {
-                    std::wstring batPath = std::wstring(tempDir) + L"coolcat_update.bat";
-                    DWORD pid = GetCurrentProcessId();
-                    std::string batUtf8 = "@echo off\r\n:wait\r\n"
-                        "tasklist /FI \"PID eq " + std::to_string(pid) + "\" 2>nul | find \"" + std::to_string(pid) + "\" >nul\r\n"
-                        "if not errorlevel 1 (\r\n"
-                        "  ping -n 2 127.0.0.1 >nul\r\n"
-                        "  goto wait\r\n"
-                        ")\r\n";
-
-                    auto wideToUtf8 = [](const std::wstring& w) -> std::string {
-                        if (w.empty()) return "";
-                        int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr);
-                        std::string s(n, '\0');
-                        WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), &s[0], n, nullptr, nullptr);
-                        return s;
-                    };
-                    // Use local ANSI codepage for cmd.exe .bat compatibility
-                    auto wideToAcp = [](const std::wstring& w) -> std::string {
-                        if (w.empty()) return "";
-                        int n = WideCharToMultiByte(CP_ACP, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr);
-                        std::string s(n, '\0');
-                        WideCharToMultiByte(CP_ACP, 0, w.c_str(), (int)w.size(), &s[0], n, nullptr, nullptr);
-                        return s;
-                    };
-                    (void)wideToUtf8;
-                    std::string srcAcp = wideToAcp(newExePath);
-                    std::string dstAcp = wideToAcp(curExe);
-
-                    // Per-user fallback location (no admin rights needed) for when the old exe cannot be
-                    // overwritten (read-only folder, antivirus lock...). Previously the move failed silently,
-                    // the OLD exe was restarted and users kept being told a new version was available.
-                    wchar_t localAppData[MAX_PATH] = {};
-                    GetEnvironmentVariableW(L"LOCALAPPDATA", localAppData, MAX_PATH);
-                    std::wstring fallbackDirW = localAppData[0] ? (std::wstring(localAppData) + L"\\Programs\\CoolCat")
-                                                                : (std::wstring(tempDir) + L"CoolCat");
-                    std::string fbDirAcp = wideToAcp(fallbackDirW);
-                    std::string fbExeAcp = fbDirAcp + "\\CoolCat.exe";
-
-                    batUtf8 += "set /a tries=0\r\n"
-                               ":retry\r\n"
-                               "move /y \"" + srcAcp + "\" \"" + dstAcp + "\" >nul 2>&1\r\n"
-                               "if not errorlevel 1 goto launch\r\n"
-                               "set /a tries+=1\r\n"
-                               "if %tries% lss 15 (\r\n"
-                               "  ping -n 2 127.0.0.1 >nul\r\n"
-                               "  goto retry\r\n"
-                               ")\r\n"
-                               "if not exist \"" + fbDirAcp + "\" mkdir \"" + fbDirAcp + "\"\r\n"
-                               "copy /y \"" + srcAcp + "\" \"" + fbExeAcp + "\" >nul 2>&1\r\n"
-                               "if errorlevel 1 goto launch\r\n"
-                               "del /q \"" + srcAcp + "\" >nul 2>&1\r\n"
-                               "start \"\" \"" + fbExeAcp + "\"\r\n"
-                               "goto done\r\n"
-                               ":launch\r\n"
-                               "start \"\" \"" + dstAcp + "\"\r\n"
-                               ":done\r\n"
-                               "del \"%~f0\"\r\n";
-
-                    HANDLE hBat = CreateFileW(batPath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-                    if (hBat != INVALID_HANDLE_VALUE) {
-                        DWORD bw = 0;
-                        BOOL okBat = WriteFile(hBat, batUtf8.data(), (DWORD)batUtf8.size(), &bw, nullptr);
-                        CloseHandle(hBat);
-                        if (okBat && bw == (DWORD)batUtf8.size()) {
-                            res->ok = true;
-                            res->batPath = batPath;
-                        }
-                    }
-                }
+                bool saved = WriteFile(file, bytes.data(), DWORD(bytes.size()), &written, nullptr) && written == bytes.size();
+                CloseHandle(file);
+                if (saved) ready = launchReleaseInstaller(stage.wstring(), release);
+            }
+            if (!ready) {
+                std::error_code ec;
+                std::filesystem::remove_all(stage, ec);
             }
         }
-
-        if (!PostMessageW(notifyHwnd, WM_UPDATE_DOWNLOAD_DONE, 0, reinterpret_cast<LPARAM>(res))) {
-            delete res;
-        }
+    }
+    PostMessageW(job->hwnd, WM_UPDATE_DOWNLOAD_DONE, ready, 0);
     return 0;
 }
 
 void startInAppUpdate(AppState& app) {
-    if (app.isUpdating || !app.menuOwnerHwnd) return;
+    if (app.isUpdating || !app.menuOwnerHwnd || !app.pendingUpdate) return;
+    auto job = new DownloadJob{app.menuOwnerHwnd, *app.pendingUpdate};
     app.isUpdating = true;
-    HANDLE hThread = CreateThread(nullptr, 0, updateDownloadThreadProc, app.menuOwnerHwnd, 0, nullptr);
-    if (hThread) {
-        CloseHandle(hThread);
-    } else {
-        app.isUpdating = false;
+    HANDLE thread = CreateThread(nullptr, 0, updateDownloadThreadProc, job, 0, nullptr);
+    if (thread) CloseHandle(thread);
+    else {
+        delete job;
+        PostMessageW(app.menuOwnerHwnd, WM_UPDATE_DOWNLOAD_DONE, 0, 0);
     }
 }
 
@@ -2245,11 +2104,7 @@ void showContextMenu(AppState& app, POINT screenPt,bool themed=false) {
     if (keysBlocked) AppendMenuW(menu, MF_STRING, CMD_RELAUNCH_ADMIN, L"以管理员身份重新启动（游戏里键盘没反应时点这里）");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 
-    if (!kUpdateChecksEnabled) {
-        // 和 macOS 一样：不检查更新时只显示版本号（下载新版在「设置 → 关于」）
-        const std::wstring versionText = std::wstring(L"CoolCat v") + APP_VERSION;
-        AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, versionText.c_str());
-    } else if (!app.availableUpdateVersion.empty()) {
+    if (!app.availableUpdateVersion.empty()) {
         const std::wstring upTxt = app.isUpdating ? L"⏳ 正在下载更新 " + app.availableUpdateVersion + L"..."
                                                   : L"🆕 发现新版本 " + app.availableUpdateVersion + L" — 点击自动更新";
         AppendMenuW(menu, MF_STRING | (app.isUpdating ? MF_GRAYED : 0), CMD_OPEN_UPDATE, upTxt.c_str());
@@ -2502,6 +2357,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
         case WM_TIMER:
             if (wParam == TIMER_RENDER && app) renderIfDue(*app);
+            if (wParam == TIMER_UPDATE && app && !app->isUpdating) startAsyncUpdateCheck(hwnd, false);
             return 0;
 
         case WM_WTSSESSION_CHANGE:
@@ -2650,16 +2506,13 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             auto* res = reinterpret_cast<UpdateCheckResult*>(lParam);
             if (res) {
                 if (app && res->ok && res->hasUpdate) {
+                    bool prompt = res->manual || app->availableUpdateVersion != res->latestTag;
                     app->availableUpdateVersion = res->latestTag;
-                    app->availableUpdateUrl = res->releaseUrl;
-                    // Show WHICH exe is running: the usual cause of "I already updated but it still
-                    // says there's a new version" is an old copy (Desktop / autostart) still running.
-                    std::wstring msg = L"\u53D1\u73B0 CoolCat \u65B0\u7248\u672C " + res->latestTag
-                        + L"\n\u5F53\u524D\u7248\u672C\uFF1Av" + APP_VERSION
-                        + L"\n\u5F53\u524D\u8FD0\u884C\u7684\u7A0B\u5E8F\uFF1A" + currentExePath()
-                        + L"\n\n\u5982\u679C\u4F60\u5DF2\u7ECF\u4E0B\u8F7D\u8FC7\u65B0\u7248\uFF0C\u76F4\u63A5\u53CC\u51FB\u65B0\u7248 exe \u5373\u53EF\u81EA\u52A8\u66FF\u6362\u6389\u8FD9\u4E2A\u65E7\u7248\u3002"
-                        + L"\n\n\u662F\u5426\u7ACB\u5373\u5728\u8F6F\u4EF6\u5185\u81EA\u52A8\u4E0B\u8F7D\u5E76\u66F4\u65B0\u91CD\u542F\uFF1F";
-                    if (MessageBoxW(nullptr, msg.c_str(), L"CoolCat \u66F4\u65B0\u63D0\u9192",
+                    app->pendingUpdate = res->release;
+                    std::wstring msg = L"发现 CoolCat 新版本 " + res->latestTag
+                        + L"\n当前版本 v" + APP_VERSION
+                        + L"\n\n是否下载完整安装包，验证并更新程序和资源后重启？";
+                    if (prompt && !app->isUpdating && MessageBoxW(nullptr, msg.c_str(), L"CoolCat 更新提醒",
                                     MB_YESNO | MB_ICONINFORMATION | MB_TOPMOST) == IDYES) {
                         startInAppUpdate(*app);
                     }
@@ -2678,23 +2531,12 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         }
 
         case WM_UPDATE_DOWNLOAD_DONE: {
-            auto* res = reinterpret_cast<UpdateDownloadResult*>(lParam);
-            if (res) {
-                if (app) app->isUpdating = false;
-                if (res->ok && !res->batPath.empty()) {
-                    ShellExecuteW(nullptr, L"open", res->batPath.c_str(), nullptr, nullptr, SW_HIDE);
-                    PostQuitMessage(0);
-                } else {
-                    if (MessageBoxW(nullptr,
-                                    L"\u81EA\u52A8\u4E0B\u8F7D\u6216\u66FF\u6362\u5B89\u88C5\u5305\u5931\u8D25\uFF0C\u662F\u5426\u6253\u5F00\u4E0B\u8F7D\u9875\u624B\u52A8\u4E0B\u8F7D\uFF1F",
-                                    L"CoolCat \u81EA\u52A8\u66F4\u65B0", MB_YESNO | MB_ICONWARNING | MB_TOPMOST) == IDYES) {
-                        const wchar_t* url = (app && !app->availableUpdateUrl.empty())
-                            ? app->availableUpdateUrl.c_str()
-                            : UPDATE_PAGE_URL;
-                        ShellExecuteW(nullptr, L"open", url, nullptr, nullptr, SW_SHOWNORMAL);
-                    }
-                }
-                delete res;
+            if (app) app->isUpdating = false;
+            if (wParam && app) {
+                quitApp(*app);
+            } else if (MessageBoxW(nullptr, L"无法下载、验证或安装完整更新包。是否打开发布页手动下载？",
+                                   L"CoolCat 更新失败", MB_YESNO | MB_ICONWARNING) == IDYES) {
+                ShellExecuteW(nullptr, L"open", UPDATE_PAGE_URL, nullptr, nullptr, SW_SHOWNORMAL);
             }
             return 0;
         }
@@ -3050,6 +2892,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     if (app.menuOwnerHwnd) {
         RegisterHotKey(app.menuOwnerHwnd, HOTKEY_CLICKTHROUGH_ID, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, 'P');
         startAsyncUpdateCheck(app.menuOwnerHwnd, false, 2500);
+        SetTimer(app.menuOwnerHwnd, TIMER_UPDATE, 6 * 3600 * 1000, nullptr);
     }
 
     ShowWindow(app.hwnd, SW_SHOWNOACTIVATE);

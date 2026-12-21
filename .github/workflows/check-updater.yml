@@ -1,0 +1,31 @@
+name: Windows updater smoke test
+on:
+  push:
+    branches: [codex/octagon-arena]
+    paths:
+      - '.github/workflows/check-updater.yml'
+      - 'windows/src/win/ReleaseInstaller.hpp'
+      - 'tests/update/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            windows/src/core
+            windows/src/win
+            tests/update
+      - name: Compile update helper
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          cl /nologo /std:c++17 /EHsc /utf-8 tests\update\installer.cpp /Fe:CoolCat.exe
+      - name: Check rejection, resource replacement, restart and rollback
+        shell: powershell
+        run: ./tests/update/installer.ps1

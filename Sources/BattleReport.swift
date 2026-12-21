@@ -32,10 +32,30 @@ struct BattleState: Decodable {
     let last: String?
     let matches: [BattleTicket]
     // Missing on servers predating the public standings.
+    var conductVersion, punchesToday, abusiveToday, conductPenalty: Int?
+    var conductWords: [String]?
+    var conductUntil: Double?
+    var conductReason: String {
+        if (abusiveToday ?? 0) > 0 { return (punchesToday ?? 0) >= 2 ? "揍猫和不文明带话" : "不文明带话" }
+        return "今日揍猫 \(punchesToday ?? 0) 拳"
+    }
+    var conductNotice: String? {
+        guard let end = conductUntil, end > now else { return nil }
+        if let amount = conductPenalty, amount > 0 {
+            return "\(conductReason) · 正式赛战力 −\(amount) · 北京时间零点恢复"
+        }
+        return punchesToday == 1 ? "今日已揍 1 拳，再揍会降低今天的正式赛胜率" : nil
+    }
     var fedToday: Int?
     var effortAck: [String]?
     var roamLease: Int?
     var reuseStandings: Bool?
+    var weekStart: Int?
+    var medals: [Medal]?
+    struct Medal: Decodable, Equatable, Identifiable {
+        let weekStart, wins, losses: Int
+        var id: Int { weekStart }
+    }
     var leaders: [Standing]?
     var myRank: Int?
     var betBoard: BetBoard?

@@ -177,6 +177,46 @@ function poll(array $d, array $b, float $now): never {
              'active_channels'=>array_values(array_unique($active)),'visibility'=>$visibility]);
 }
 
+// Only the authenticated host can act on a guest. The guest confirms arrival
+// with enter (normal visit) or grabbed (the host initiated a claw visit).
+function visitConductEvent(string $channel, int $uid, string $kind, object $body, float $now): void {
+    if ($kind==='knock' || $kind==='bye') {
+        $text = $kind==='knock' ? ($body->letter ?? null) : ($body->reply ?? null);
+        if (visitAbusive($text) && !value("SELECT 1 FROM battle_ledger WHERE uid=? AND kind='abuse' AND ref=?",[$uid,$channel]))
+            battleBook($uid,'abuse',$channel,$now);
+    }
+    if ($kind==='enter' || $kind==='grabbed') {
+        query("UPDATE cat_visit_state SET phase='visit' WHERE link_id=? AND host<>? AND phase=?",
+            [$channel,$uid,$kind]);
+        return;
+    }
+    if ($kind==='bye') {
+        query("UPDATE cat_visit_state SET phase='ended' WHERE link_id=? AND host=?",[$channel,$uid]);
+        return;
+    }
+    $event = $body->event ?? null;
+    if ($kind!=='happened' || !in_array($event,['leash','unleash','hit'],true)) return;
+    $v = row('SELECT * FROM cat_visit_state WHERE link_id=? AND host=? FOR UPDATE',[$channel,$uid]);
+    if (!$v) return;
+    if ($event==='leash' && $v['phase']==='visit') {
+        $span = $body->seconds ?? 600;
+        if (!is_float($span) && !is_int($span)) return;
+        query("UPDATE cat_visit_state SET phase='tied',until_ts=? WHERE link_id=?",
+            [$now+max(0,min(600,$span)),$channel]);
+        return;
+    }
+    if (!in_array($v['phase'],['visit','tied'],true)) return;
+    if ($event==='unleash' && $v['phase']==='tied') {
+        query("UPDATE cat_visit_state SET phase='ended' WHERE link_id=?",[$channel]);
+        return;
+    }
+    // A punch normally lasts 1.8 s. Ignore immediate redeliveries,
+    // repeated leash messages and hits after expiry.
+    if ($event!=='hit' || ($v['phase']==='tied' && $now>=$v['until_ts']) || $now-$v['last_hit']<0.5) return;
+    query('UPDATE cat_visit_state SET last_hit=? WHERE link_id=?',[$now,$channel]);
+    battleBook($uid,'punch',bin2hex(random_bytes(16)),$now);
+}
+
 function sendEvent(array $d, array $b, float $now): never {
     $uid = $d['id'];
     $key = $d['token'];
@@ -215,11 +255,16 @@ function sendEvent(array $d, array $b, float $now): never {
         if ($target['door']==='antisocial' || $d['door']==='antisocial') fail('当前不接待串门',409);
         if (value('SELECT COUNT(*) FROM cat_links WHERE (a=? OR b=?) AND closed=0',[$key,$key])>=8) fail('同时进行的互动太多',429);
         query('INSERT INTO cat_links VALUES(?,?,?,?,0)',[$channel,$key,$other,$now]);
+        if ($kind==='knock' || $kind==='grab') {
+            query('INSERT INTO cat_visit_state(link_id,host,phase) VALUES(?,?,?)',
+                [$channel,$kind==='knock' ? $peer : $uid,$kind==='knock' ? 'enter' : 'grabbed']);
+        }
     }
     $q = row('SELECT COUNT(*) n,COALESCE(SUM(OCTET_LENGTH(message)),0) bytes_total FROM cat_events WHERE recipient=?',[$other]);
     if ($q['n']>=64 || $q['bytes_total']+strlen($message ?? '')>2097152) fail('好友暂时无法接收更多互动',429);
     query('INSERT INTO cat_events(recipient,sender,link_id,message,closing,created) VALUES(?,?,?,?,?,?)',
         [$other,$key,$channel,$message,(int)$closing,$now]);
+    if ($kind!==null) visitConductEvent($channel,$uid,$kind,$parsed->$kind,$now);
     if ($closing) query('UPDATE cat_links SET closed=1 WHERE id=?',[$channel]);
     respond(['ok'=>true]);
 }
