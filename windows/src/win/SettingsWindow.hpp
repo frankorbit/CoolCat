@@ -110,7 +110,7 @@ private:
     HWND nav_ = nullptr;
     HWND lastFocus_ = nullptr;
     HBRUSH sidebarBrush_ = nullptr;
-    SettingsPane pane_ = SettingsPane::general;
+    SettingsPane pane_ = SettingsPane::shortcuts;
     float scale_ = 1;
     bool visitApplyPending_ = false;
 

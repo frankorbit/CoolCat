@@ -208,6 +208,7 @@ struct VisitMessage {
     /// duel：亮相后定格倒数几秒（发起方没带 ring 时不写）
     std::optional<double> prep;
     // ringside（profile 是发起方的名片，opponent 是被挑战方的）：发起方的胜率、准备时间（必填）
+    Json skills; // Optional presentation only. Never used to choose a winner.
     // ringResult：种子、谁赢（seed / challengerWins）
     CatProfile opponent;
     double chance = 0.5;
@@ -381,10 +382,13 @@ struct VisitMessage {
                 body.set("profile", profile.encode());
                 body.set("seed", seed);
                 body.set("challengerWins", challengerWins);
+                if(skills.isObject()) body.set("skills",skills);
                 if (injuries) body.set("injuries", codable::stringArray(*injuries));
                 if (prep) body.set("prep", *prep);
                 break;
             case Kind::ringside:
+                if(auto refs=skills.find("resources");refs && refs->asArray())
+                    body.set("resources",*refs); // No cast list before the reveal.
                 body.set("challenger", profile.encode());
                 body.set("challenged", opponent.encode());
                 body.set("chance", chance);
@@ -393,6 +397,7 @@ struct VisitMessage {
             case Kind::ringResult:
                 body.set("seed", seed);
                 body.set("challengerWins", challengerWins);
+                if(skills.isObject()) body.set("skills",skills);
                 break;
             case Kind::welcome:
             case Kind::answering:
@@ -486,11 +491,14 @@ struct VisitMessage {
                 if (!seedValue || !winsValue) return std::nullopt;
                 m.seed = *seedValue;
                 m.challengerWins = *winsValue;
+                if(auto plan=body.find("skills");plan && plan->isObject()) m.skills=*plan;
                 m.injuries = codable::optionalStringArray(body, "injuries", ok);
                 m.prep = codable::optionalDouble(body, "prep", ok);
                 break;
             }
             case Kind::ringside: {
+                if(auto refs=body.find("resources");refs && refs->asArray() && refs->asArray()->size()<=2)
+                    m.skills=Json::object().set("resources",*refs).set("casts",Json::array());
                 // 两张名片、胜率、准备时间都必填
                 const Json* challengerJson = body.find("challenger");
                 const Json* challengedJson = body.find("challenged");
@@ -516,6 +524,7 @@ struct VisitMessage {
                 if (!seedValue || !winsValue) return std::nullopt;
                 m.seed = *seedValue;
                 m.challengerWins = *winsValue;
+                if(auto plan=body.find("skills");plan && plan->isObject()) m.skills=*plan;
                 break;
             }
             case Kind::welcome:
@@ -588,10 +597,10 @@ inline bool operator==(const VisitMessage& a, const VisitMessage& b) {
         case Kind::challenge: return a.profile == b.profile && a.from == b.from && a.ring == b.ring;
         case Kind::duel:
             return a.profile == b.profile && a.seed == b.seed && a.challengerWins == b.challengerWins &&
-                   a.injuries == b.injuries && a.prep == b.prep;
+                   a.injuries == b.injuries && a.prep == b.prep && a.skills==b.skills;
         case Kind::ringside:
-            return a.profile == b.profile && a.opponent == b.opponent && a.chance == b.chance && a.prep == b.prep;
-        case Kind::ringResult: return a.seed == b.seed && a.challengerWins == b.challengerWins;
+            return a.profile == b.profile && a.opponent == b.opponent && a.chance == b.chance && a.prep == b.prep && a.skills==b.skills;
+        case Kind::ringResult: return a.seed == b.seed && a.challengerWins == b.challengerWins && a.skills==b.skills;
         case Kind::welcome:
         case Kind::answering:
         case Kind::enter:

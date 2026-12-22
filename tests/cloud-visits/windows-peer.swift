@@ -55,6 +55,7 @@ func check(_ value: @autoclosure () -> Bool, _ label: String) { if !value() { fp
             ticket = try? JSONDecoder().decode(BattleResponse.self,from:result.get()).match
         }
         wait("official report") { ticket?.report != nil }
+        check(ticket!.fighters[1].style == -1 && (0...3).contains(ticket!.fighters[0].style), "private random styles")
         check(ticket!.fighters.map(\.stamina) == [70, 90], "ranked uses both synced stamina values")
         check(stats.stamina == (ticket!.report!.winner == 0 ? 50 : 40), "ranked charged once")
         let cards = ticket!.fighters.map(\.card)

@@ -3,6 +3,7 @@ import AppKit
 import WebKit
 
 final class CloudVisitClient {
+    func refreshSocial() {}
     var onBreaker: (([String:Any]?) -> Void)?
     var last: [String:Any] = [:]
     var breaker: [String:Any]? = ["matches":[],"now":100,"fish":5,"coins":24,"price":8,
@@ -16,6 +17,8 @@ let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 let cloud = CloudVisitClient()
 var shopping = false
+let online = cloud.breaker
+cloud.breaker = nil
 let garage = BreakerWindow(cloud:cloud) { shopping = true }
 garage.present()
 let web = garage.contentView as! WKWebView
@@ -35,11 +38,34 @@ func js(_ script:String)->String {
     waitFor { result != nil }
     return result!
 }
+func snapshot(_ variable: String) {
+    guard let path = ProcessInfo.processInfo.environment[variable] else { return }
+    var done = false
+    web.takeSnapshot(with:nil) { image,_ in
+        let data = NSBitmapImageRep(data:image!.tiffRepresentation!)!.representation(using:.png,properties:[:])!
+        try! data.write(to: URL(fileURLWithPath:path))
+        done = true
+    }
+    waitFor { done }
+}
+if ProcessInfo.processInfo.environment["BREAKER_EXPECT_MISSING"] == "1" {
+    let controls = web.subviews.compactMap { $0 as? NSStackView }.flatMap { $0.arrangedSubviews }
+    precondition(controls.contains { ($0 as? NSButton)?.title == "重新加载" })
+    precondition(controls.contains { ($0 as? NSTextField)?.stringValue.contains("缺少车库文件") == true })
+    print("Missing garage shows recovery controls")
+    exit(0)
+}
 waitFor { !web.isLoading && web.url != nil }
 print(js("document.title"))
 print(js("typeof start+' '+typeof window.breakerState"))
-print(js("document.getElementById('raceToggle').click(); document.getElementById('pit').innerText"))
-precondition(js("document.getElementById('pit').innerText.includes('24 爪币')")=="1")
+precondition(web.url?.isFileURL == true)
+precondition(js("page === 'garage' && typeof start === 'function'") == "1")
+snapshot("BREAKER_GARAGE_SNAPSHOT")
+_ = js("document.getElementById('raceToggle').click()")
+waitFor { js("document.getElementById('pit').innerText.includes('本机车库')") == "1" }
+cloud.breaker = online
+cloud.onBreaker?(online)
+waitFor { js("document.getElementById('pit').innerText.includes('24 爪币')") == "1" }
 _ = js("document.querySelector('#pit .pick').click()")
 waitFor { cloud.last["action"] as? String == "invite" }
 precondition(cloud.last["op"] as? String == "breaker" && cloud.last["car"] != nil)
@@ -52,15 +78,7 @@ cloud.breaker?["matches"] = [["phase":"carOpen","mine":-1,"id":"round","deadline
 cloud.onBreaker?(cloud.breaker)
 waitFor { js("document.querySelectorAll('#pit .bet').length") == "2" }
 _ = js("document.getElementById('pitNote').textContent=''")
-if let path = ProcessInfo.processInfo.environment["BREAKER_SNAPSHOT"] {
-    var done = false
-    web.takeSnapshot(with:nil) { image,_ in
-        let data = NSBitmapImageRep(data:image!.tiffRepresentation!)!.representation(using:.png,properties:[:])!
-        try! data.write(to: URL(fileURLWithPath:path))
-        done = true
-    }
-    waitFor { done }
-}
+snapshot("BREAKER_SNAPSHOT")
 _ = js("document.querySelectorAll('#pit .amount')[2].click();document.querySelector('.blue.bet').click()")
 waitFor { cloud.last["action"] as? String == "bet" }
 precondition(cloud.last["stake"] as? Int == 3 && cloud.last["side"] as? Int == 1)

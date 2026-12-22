@@ -36,6 +36,7 @@
 #include <utility>
 #include <vector>
 #include "../core/ArenaMatch.hpp"
+#include "../core/ArenaPlayback.hpp"
 #include "../core/CatPhysics.hpp"
 #include "../core/CatProfileMine.hpp"
 #include "../core/CatRenderer.hpp"
@@ -454,6 +455,7 @@ public:
     };
     /// 正在围观的一场（别人的八角笼）
     struct RingsideWatch {
+        Json skills;
         LinkPtr link;
         CatProfile challenger;
         CatProfile challenged;

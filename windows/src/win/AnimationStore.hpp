@@ -103,7 +103,7 @@ class Store {
         const std::string file=sha+".ccpack";
         auto data=online?download(remote+file,length):readFile(dir/file,length);
         if(stop||data.size()!=size_t(length)||digest(data)!=sha) return;
-        auto parsed=Pack::parse(std::move(data),kind,id,verify,online||dir.parent_path()==cache);
+        auto parsed=Pack::parse(std::move(data),kind,id,verify,online||dir.parent_path()==cache,sha);
         if(!parsed||parsed->revision!=revision||stop) return;
         if(online&&!cache.empty()) {
             if(!saveAtomic(dir/file,parsed->bytes)||!saveAtomic(dir/"index.json",index)) return;

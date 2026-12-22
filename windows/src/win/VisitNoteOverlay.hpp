@@ -5,7 +5,7 @@
 //   · 点任意处 =「知道了」，点「回话」写一句让它带回去，点图放大看（视图坐标 = 客户区像素 ÷ 那块屏幕的缩放）
 //   · 0.3 秒淡入；dismiss 时一开始就点击穿透、0.25 秒淡出后收起。拥有者在淡出途中就放手（析构），窗口照样淡完再收
 //   · 读屏：窗口名 =「「谁」给你带话」，出现时发 EVENT_SYSTEM_ALERT（NSAccessibility 公告的近似）；
-//     VisitNoteView::accessibilityButtons()（画出来的两个按钮）在 Windows 上还没接 UI Automation
+//     VisitNoteView::accessibilityButtons()（画出来的两个按钮）由同位置的原生按钮向 UI Automation 提供名称与 Invoke
 // 和 Swift 的差别：present(on:) 收 RoamScreen（WindowList::screens() 里的一项，Mac 坐标、物理像素）。
 #include <memory>
 #include <optional>
@@ -52,7 +52,7 @@ public:
     VisitNoteOverlay& operator=(const VisitNoteOverlay&) = delete;
 
     /// 正在淡出就交给 VisitLayeredSurface 淡完再收（Swift 的收尾闭包强引用 self：调用方马上放手也不会留一块盖住屏幕的窗口）
-    ~VisitNoteOverlay() { VisitLayeredSurface::releaseAfterFade(std::move(surface_)); }
+    ~VisitNoteOverlay() { removeButtons(); VisitLayeredSurface::releaseAfterFade(std::move(surface_)); }
 
     /// 和客人猫同一层（全屏应用上也盖得住）；客人猫随后再提到它上面（VisitorRoamWindow::orderFrontRegardless），坐在信纸前。
     /// Windows 上都是置顶窗口，这里没有别的要切
@@ -68,6 +68,7 @@ public:
         surface_->setAlpha(0, false);
         surface_->setClickThrough(false);
         if (!surface_->render(frame, scale, [this](Canvas& ctx) { view_.draw(ctx); })) return;
+        installButtons(scale);
         surface_->orderFront();
         surface_->fade(1, 0.3);
         // 读屏念出来：谁带的话、说了什么
@@ -77,6 +78,7 @@ public:
 
     /// 淡出后收起。一开始收就让点击穿透（淡出那一下别吃掉你接着点编辑器的那一下）
     void dismiss() {
+        removeButtons();
         onAcknowledge = nullptr;
         onReply = nullptr;
         onImageClick = nullptr;
@@ -95,6 +97,31 @@ public:
     std::vector<VisitNoteView::ButtonElement> accessibilityButtons() { return view_.accessibilityButtons(); }
 
 private:
+    // Native BUTTON supplies the UIA/MSAA invoke provider. The owner-drawn
+    // artwork stays in the layered bitmap, with bounds matching its DPI.
+    std::vector<std::pair<HWND,std::function<void()>>> buttons_;
+    void removeButtons() {
+        surface_->onButton=nullptr;
+        for(auto& button:buttons_) DestroyWindow(button.first);
+        buttons_.clear();
+    }
+    void installButtons(float scale) {
+        removeButtons();
+        surface_->onButton=[this](HWND source) {
+            for(auto& button:buttons_) if(button.first==source) {
+                button.second();
+                firePending();
+                return;
+            }
+        };
+        for(auto& button:view_.accessibilityButtons()) {
+            const auto& r=button.frame;
+            HWND h=CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_TRANSPARENT,L"BUTTON",visit_win::widen(button.label).c_str(),
+                WS_CHILD|WS_VISIBLE|BS_OWNERDRAW,int(r.x*scale),int(r.y*scale),int(r.width*scale),int(r.height*scale),
+                handle(),reinterpret_cast<HMENU>(2001+buttons_.size()),GetModuleHandleW(nullptr),nullptr);
+            if(h) buttons_.emplace_back(h,std::move(button.press));
+        }
+    }
     enum class Pending { none, acknowledge, reply, image };
 
     /// 视图看 onImageClick 有没有设来决定图能不能点

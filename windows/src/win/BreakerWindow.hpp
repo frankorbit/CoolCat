@@ -1,123 +1,65 @@
 #pragma once
-#include <windows.h>
-#include <shlwapi.h>
-#include <WebView2.h>
-#include "../core/CloudVisitClient.hpp"
-#include <atomic>
-#include <memory>
-#include <string>
+#include "OfflineWindow.hpp"
 
 namespace coolcat {
-namespace breakerweb {
-// The SDK's WRL convenience wrappers are not available with MinGW.
-template<class I,class A,class B>
-struct Handler final : I {
-    std::atomic<ULONG> refs{1};
-    std::function<void(A,B)> fn;
-    IID iid{};
-    Handler(const wchar_t* guid,std::function<void(A,B)> cb):fn(std::move(cb)) {
-        IIDFromString(guid,&iid);
+class BreakerWindow final : public OfflineWindow {
+    static constexpr UINT_PTR watch=573;
+    HWND errorText=nullptr,retry=nullptr;
+    void positionError() {
+        if(!errorText) return;
+        RECT r{};GetClientRect(hwnd,&r);
+        const int y=(r.bottom-84)/2;
+        MoveWindow(errorText,6,y,std::max(1L,r.right-12),40,TRUE);
+        MoveWindow(retry,(r.right-116)/2,y+46,116,34,TRUE);
     }
-    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id,void** out) override {
-        if(!out) return E_POINTER;
-        *out=nullptr;
-        if(id!=IID_IUnknown && id!=iid) return E_NOINTERFACE;
-        *out=static_cast<I*>(this); AddRef(); return S_OK;
-    }
-    ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
-    ULONG STDMETHODCALLTYPE Release() override {
-        auto n=--refs;
-        if(!n) delete this;
-        return n;
-    }
-    HRESULT STDMETHODCALLTYPE Invoke(A a,B b) override { fn(a,b); return S_OK; }
-};
-using Environment=Handler<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler,HRESULT,ICoreWebView2Environment*>;
-using Controller=Handler<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler,HRESULT,ICoreWebView2Controller*>;
-using Message=Handler<ICoreWebView2WebMessageReceivedEventHandler,ICoreWebView2*,ICoreWebView2WebMessageReceivedEventArgs*>;
-using Navigation=Handler<ICoreWebView2NavigationStartingEventHandler,ICoreWebView2*,ICoreWebView2NavigationStartingEventArgs*>;
-inline std::string fromWide(PCWSTR value) {
-    int n=WideCharToMultiByte(CP_UTF8,0,value,-1,nullptr,0,nullptr,nullptr);
-    if(n<=0 || n>16384) return {};
-    std::string s(n,0);
-    WideCharToMultiByte(CP_UTF8,0,value,-1,s.data(),n,nullptr,nullptr);
-    s.pop_back();
-    return s;
-}
-}
-
-class BreakerWindow : public std::enable_shared_from_this<BreakerWindow> {
-    HWND hwnd=nullptr;
-    ICoreWebView2Controller* controller=nullptr;
-    ICoreWebView2* web=nullptr;
-    CloudVisitClient& client;
-    std::function<void()> shop;
-    std::wstring folder;
-    const std::wstring page=L"https://garage.coolcat.invalid/index.html";
-    bool loading=false,ready=false;
-    double sent=-1;
-
-    void layout() {
-        if(!controller) return;
-        RECT r{};
-        GetClientRect(hwnd,&r);
-        controller->put_Bounds(r);
-        controller->put_IsVisible(visible());
-    }
-    static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
-        if(msg==WM_NCCREATE)
-            SetWindowLongPtrW(h,GWLP_USERDATA,LONG_PTR(reinterpret_cast<CREATESTRUCTW*>(l)->lpCreateParams));
-        auto self=reinterpret_cast<BreakerWindow*>(GetWindowLongPtrW(h,GWLP_USERDATA));
-        if(self && self->hwnd) switch(msg) {
-            case WM_CLOSE: self->hide();return 0;
-            case WM_SIZE: self->layout();return 0;
-            case WM_MOVE: if(self->controller) self->controller->NotifyParentWindowPositionChanged();break;
-            case WM_DPICHANGED: {
-                auto r=reinterpret_cast<RECT*>(l);
-                SetWindowPos(h,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER|SWP_NOACTIVATE);
-                return 0;
-            }
-            case WM_SETFOCUS: if(self->controller) self->controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);break;
+    void loadError(const wchar_t* text) {
+        KillTimer(hwnd,watch);
+        if(!errorText) {
+            auto child=[&](const wchar_t* type,const wchar_t* label,DWORD style,int id) {
+                HWND h=CreateWindowExW(0,type,label,WS_CHILD|WS_VISIBLE|style,0,0,1,1,hwnd,
+                    reinterpret_cast<HMENU>(INT_PTR(id)),GetModuleHandleW(nullptr),nullptr);
+                SendMessageW(h,WM_SETFONT,WPARAM(GetStockObject(DEFAULT_GUI_FONT)),TRUE);
+                return h;
+            };
+            errorText=child(L"STATIC",text,SS_CENTER,1);
+            retry=child(L"BUTTON",L"重新加载",BS_DEFPUSHBUTTON|WS_TABSTOP,2);
         }
-        return DefWindowProcW(h,msg,w,l);
+        SetWindowTextW(errorText,text);
+        ShowWindow(errorText,SW_SHOW);ShowWindow(retry,SW_SHOW);
+        positionError();
     }
-    void failure() {
-        loading=ready=false;
-        if(controller) {controller->Close();controller->Release();controller=nullptr;}
-        if(web) {web->Release();web=nullptr;}
-        hide();
-        MessageBoxW(nullptr,L"请完整解压客户端，并安装 Microsoft Edge WebView2 运行时后再打开战车工坊。",
-                    L"桌面破坏赛",MB_OK|MB_ICONINFORMATION);
+    void startLoading() {
+        if(retry) {ShowWindow(retry,SW_HIDE);ShowWindow(errorText,SW_HIDE);}
+        SetTimer(hwnd,watch,15000,nullptr);
+        init();
     }
-    void post(const Json& value) {
-        if(!web || !ready) return;
-        auto json=value.dump();
-        if(!json) return;
-        int n=MultiByteToWideChar(CP_UTF8,0,json->c_str(),-1,nullptr,0);
-        if(n<=0) return;
-        std::wstring out(n,0);
-        MultiByteToWideChar(CP_UTF8,0,json->c_str(),-1,out.data(),n);
-        web->PostWebMessageAsJson(out.c_str());
+    void pageReady() override { KillTimer(hwnd,watch); }
+    bool showLoadFailure() override {
+        if(!hwnd) return false;
+        loadError(GetFileAttributesW((folder+L"\\index.html").c_str())==INVALID_FILE_ATTRIBUTES
+            ?L"缺少车库文件，请重新安装完整的 CoolCat。":L"车库加载失败，请检查 WebView2 运行时后重试。");
+        return true;
     }
-    void receive(ICoreWebView2WebMessageReceivedEventArgs* event) {
-        LPWSTR source=nullptr,raw=nullptr;
-        if(FAILED(event->get_Source(&source))) return;
-        bool allowed=source && page==source;
-        CoTaskMemFree(source);
-        if(!allowed || FAILED(event->TryGetWebMessageAsString(&raw)) || !raw) return;
-        auto req=Json::parse(breakerweb::fromWide(raw));
-        CoTaskMemFree(raw);
-        if(!req || !req->isObject()) return;
-        auto op=cloudjson::text(*req,"action");
-        if(op=="ready") { ready=true;sent=-1;sync();return; }
+    bool windowEvent(UINT msg,WPARAM w,LPARAM l) override {
+        if(msg==WM_SIZE) positionError();
+        if(msg==WM_TIMER && w==watch && !ready) {
+            disconnect();loadError(L"车库加载超时，请重试。");return true;
+        }
+        if(msg==WM_COMMAND && retry && HWND(l)==retry && HIWORD(w)==BN_CLICKED && !loading && !controller) {
+            startLoading();return true;
+        }
+        return false;
+    }
+    void handle(const Json& req) override {
+        auto op=cloudjson::text(req,"action");
         if(op=="shop") { shop();return; }
         if(op!="invite" && op!="accept" && op!="decline" && op!="bet" && op!="replay") return;
         Json body=Json::object();
         body.set("op","breaker").set("action",op);
-        for(auto key:{"peer","car","id","side","stake"}) if(auto value=req->find(key)) body.set(key,*value);
-        auto seq=cloudjson::integer(*req,"seq");
+        for(auto key:{"peer","car","id","side","stake"}) if(auto value=req.find(key)) body.set(key,*value);
+        auto seq=cloudjson::integer(req,"seq");
         if(!client.connected || !client.battle.isObject()) {sent=-1;sync();return;}
-        client.battleCommand(body,[weak=weak_from_this(),seq](const Json& reply){
+        client.battleCommand(body,[weak=std::weak_ptr<BreakerWindow>(std::static_pointer_cast<BreakerWindow>(shared_from_this())),seq](const Json& reply){
             if(auto self=weak.lock()) {
                 Json envelope=Json::object();
                 envelope.set("seq",seq).set("reply",reply.isObject()?reply:Json::object().set("error",self->client.status));
@@ -125,84 +67,9 @@ class BreakerWindow : public std::enable_shared_from_this<BreakerWindow> {
             }
         });
     }
-    void configure(ICoreWebView2Controller* c) {
-        loading=false;
-        if(!c || FAILED(c->get_CoreWebView2(&web)) || !web) return failure();
-        controller=c;c->AddRef();
-        layout();
-        ICoreWebView2Settings* settings=nullptr;
-        if(SUCCEEDED(web->get_Settings(&settings))) {
-            settings->put_AreDevToolsEnabled(FALSE);
-            settings->put_AreDefaultContextMenusEnabled(FALSE);
-            settings->put_AreHostObjectsAllowed(FALSE);
-            settings->Release();
-        }
-        // Use a stable, offline origin, including when the installation path
-        // contains spaces or CJK characters. Expose the garage directory only.
-        IID version{};
-        IIDFromString(L"{A0D6DF20-3B92-416D-AA0C-437A9C727857}",&version);
-        ICoreWebView2_3* host=nullptr;
-        if(FAILED(web->QueryInterface(version,reinterpret_cast<void**>(&host)))) return failure();
-        HRESULT mapped=host->SetVirtualHostNameToFolderMapping(L"garage.coolcat.invalid",folder.c_str(),
-            COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_DENY);
-        host->Release();
-        if(FAILED(mapped)) return failure();
-        EventRegistrationToken token{};
-        auto nav=new breakerweb::Navigation(L"{9adbe429-f36d-432b-9ddc-f8881fbd76e3}",
-            [weak=weak_from_this()](auto,auto event){
-                auto self=weak.lock();
-                LPWSTR url=nullptr;
-                if(FAILED(event->get_Uri(&url)) || !url || !self || self->page!=url) event->put_Cancel(TRUE);
-                else self->ready=false;
-                CoTaskMemFree(url);
-            });
-        auto rc=web->add_NavigationStarting(nav,&token);
-        nav->Release();
-        if(FAILED(rc)) return failure();
-        auto message=new breakerweb::Message(L"{57213f19-00e6-49fa-8e07-898ea01ecbd2}",
-            [weak=weak_from_this()](auto,auto event){if(auto self=weak.lock()) self->receive(event);});
-        rc=web->add_WebMessageReceived(message,&token);
-        message->Release();
-        if(FAILED(rc) || FAILED(web->Navigate(page.c_str()))) return failure();
-    }
-    void init() {
-        wchar_t path[32768]{},local[MAX_PATH]{};
-        if(!GetModuleFileNameW(nullptr,path,32768) ||
-           !GetEnvironmentVariableW(L"LOCALAPPDATA",local,MAX_PATH)) return failure();
-        std::wstring dir(path);
-        dir.resize(dir.find_last_of(L"\\/")+1);
-        folder=dir+L"Breaker";
-        if(GetFileAttributesW((folder+L"\\index.html").c_str())==INVALID_FILE_ATTRIBUTES) return failure();
-        static auto dll=LoadLibraryExW((dir+L"WebView2Loader.dll").c_str(),nullptr,
-            LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_SYSTEM32);
-        auto create=dll?reinterpret_cast<decltype(&CreateCoreWebView2EnvironmentWithOptions)>(
-            GetProcAddress(dll,"CreateCoreWebView2EnvironmentWithOptions")):nullptr;
-        if(!create) return failure();
-        auto env=new breakerweb::Environment(L"{4e8a3389-c9d8-4bd2-b6b5-124fee6cc14d}",
-            [weak=weak_from_this()](HRESULT hr,ICoreWebView2Environment* e){
-                auto self=weak.lock();
-                if(!self) return;
-                if(FAILED(hr)||!e) return self->failure();
-                auto cb=new breakerweb::Controller(L"{6c4819f3-c9b7-4260-8127-c9f5bde7f68c}",
-                    [weak](HRESULT result,auto c){if(auto s=weak.lock())s->configure(SUCCEEDED(result)?c:nullptr);});
-                hr=e->CreateCoreWebView2Controller(self->hwnd,cb);
-                cb->Release();
-                if(FAILED(hr)) self->failure();
-            });
-        loading=true;
-        auto hr=create(nullptr,(std::wstring(local)+L"\\CoolCat\\BreakerWeb").c_str(),nullptr,env);
-        env->Release();
-        if(FAILED(hr)) failure();
-    }
 public:
-    BreakerWindow(CloudVisitClient& cloud,std::function<void()> shop):client(cloud),shop(std::move(shop)) {}
-    ~BreakerWindow(){
-        if(controller) {controller->Close();controller->Release();controller=nullptr;}
-        if(web) web->Release();
-        if(hwnd) DestroyWindow(hwnd);
-    }
-    bool visible() const { return hwnd && IsWindowVisible(hwnd) && !IsIconic(hwnd); }
-    void hide(){ if(hwnd) ShowWindow(hwnd,SW_HIDE);layout(); }
+    BreakerWindow(CloudVisitClient& cloud,std::function<void()> shop)
+        :OfflineWindow(cloud,std::move(shop),L"Breaker",L"garage.coolcat.invalid") {}
     void toggle(){ if(visible()) hide();else show(); }
     void show(){
         client.refreshSocial();
@@ -222,10 +89,10 @@ public:
         }
         ShowWindow(hwnd,IsIconic(hwnd)?SW_RESTORE:SW_SHOW);
         SetForegroundWindow(hwnd);
-        if(!loading && !controller) init();
+        if(!loading && !controller) startLoading();
         layout();sent=-1;sync();
     }
-    void sync(){
+    void sync() override {
         if(!ready || !visible()) return;
         auto state=client.connected?client.battle.find("breaker"):nullptr;
         double now=state&&state->find("now")?state->find("now")->asDouble().value_or(0):0;

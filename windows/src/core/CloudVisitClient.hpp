@@ -113,10 +113,10 @@ class CloudVisitClient {
     std::function<void(const Json&)> onBattle;
     void battleCommand(const Json& body, std::function<void(const Json&)> completion = {}) {
         if (!connected || !battle.isObject()) return;
-        submit("battle",body,token_,[this,completion,paw=cloudjson::text(body,"op")=="paw"](const Response& response) {
+        submit("battle",body,token_,[this,completion,reportDecline=cloudjson::text(body,"op")=="paw" || cloudjson::text(body,"op")=="lottery"](const Response& response) {
             auto data = decode(response);
             urgent_ = true;
-            if (paw && (response.code==400 || response.code==409) && completion) {
+            if (reportDecline && (response.code==400 || response.code==409) && completion) {
                 completion(Json::object().set("declined",true));
             } else if (completion) completion(data.value_or(Json{}));
         });

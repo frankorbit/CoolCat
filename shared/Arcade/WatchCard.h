@@ -29,6 +29,7 @@ typedef struct {
     int frame, hasSupport, redFans, blueFans, redFish, blueFish, participant;
     int winner, payout, resultFrame; // winner: 0 pending, 1 red, 2 blue
     int paw, reward; // paw: 0 legacy, 1 fish only, 2 eligible
+    int watchDraw, watchFish; // -1 pending or ineligible, zero is a real draw
 } CCWatchCard;
 
 static inline int ccPawWin(int q) {
@@ -37,7 +38,7 @@ static inline int ccPawWin(int q) {
 }
 
 static inline int ccWatchSame(CCWatchCard a,CCWatchCard b) {
-    return a.paw==b.paw && a.reward==b.reward && a.seconds==b.seconds && a.odds==b.odds && a.fish==b.fish && a.amount==b.amount &&
+    return a.watchDraw==b.watchDraw && a.watchFish==b.watchFish && a.paw==b.paw && a.reward==b.reward && a.seconds==b.seconds && a.odds==b.odds && a.fish==b.fish && a.amount==b.amount &&
            a.stake==b.stake && a.side==b.side && a.watching==b.watching && a.pending==b.pending &&
            a.multiple==b.multiple && a.frame==b.frame && a.hasSupport==b.hasSupport &&
            a.redFans==b.redFans && a.blueFans==b.blueFans && a.redFish==b.redFish && a.blueFish==b.blueFish &&
@@ -157,6 +158,66 @@ static inline void ccWatchFish(CCSkin s,int x,int y,int k,uint32_t tint) {
     ccRound(s,x+2*k,y-k,2*k,2*k,k,0x44182b,0,0);
 }
 
+// After the winner lands, unfold a gift in the former live support strip.
+// Only published server amounts animate. Rendering never changes a balance.
+static inline void ccWatchGift(CCSkin s,CCWatchCard c,void* ctx,CCWatchLabel label) {
+    const int f=c.resultFrame-12, amount=c.watchFish;
+    const uint32_t gold=0xffdc72, mint=0x61ffdc;
+    int x=140, y=287;
+    const double lift=ccEase((f-6)/8.);
+    const double settle=ccEase((f-14)/11.);
+    const int shake=f<8?(f%4<2?-2:2):0;
+    const int lidY=y-9-(int)(lift*13-settle*5);
+    const int lidX=x+shake-(int)(10*settle);
+    ccRound(s,17,255,350,60,13,0x20153c,ccWatchMix(0x604580,amount?gold:mint,lift*.7),1);
+    ccRound(s,110,262,60,46,11,0x332053,0,0);
+    ccRound(s,x-15,y-6,30,20,5,0xe74b79,0xffb88a,1);
+    ccBox(s.ink,x-3,y-6,6,20,gold);
+    ccRound(s,x-13,y-6,26,3,1,0x65184a,0,0);
+    ccRound(s,lidX-18,lidY,36,8,3,0xff6486,0xffc69d,1);
+    ccBox(s.ink,lidX-3,lidY,6,8,gold);
+    for(int dir=-1;dir<=1;dir+=2)
+        ccRound(s,lidX+dir*5-5,lidY-5,10,6,3,0x75315b,gold,2);
+    const int end=amount==2?53:44;
+    label(ctx,"围观礼",28,276,72,16,0xffefd1);
+    label(ctx,amount && f>=end?"已入鱼干罐":f<end?"正在拆礼物":"下次再来呀",25,297,78,11,0xc5bee5);
+    ccRound(s,251,268,102,34,12,amount?0x482539:0x17334a,amount?gold:mint,1);
+    int landed=0;
+    for(int i=0;i<amount;i++) {
+        int t=f-11-9*i;
+        if(t<0) continue;
+        if(t>=33) ++landed;
+        if(t<33) {
+            for(int k=3;k>=0;k--) {
+                if(t<k*2) continue;
+                double u=(t-k*2)/33.;
+                int px=146+(int)(118*u), py=281+(int)(4*u-53*u*(1-u));
+                if(k) ccRound(s,px-2,py-2,5-k,5-k,1,ccWatchMix(gold,0x20153c,k*.24),0,0);
+                else ccWatchFish(s,px,py,2,gold);
+            }
+        }
+        if(t>=33 && t<45) {
+            for(int j=0;j<8;j++) {
+                double angle=j*.785398;
+                int px=302+(int)((45+t-33)*cos(angle)),py=285+(int)((14+(t-33)*.72)*sin(angle));
+                int r=t<39?3:2;
+                const int star[]={px-r,py,px,py-r-1,px+r,py,px,py+r+1};
+                s.poly(s.ink.context,star,4,j%2?gold:CCWhite,0,0);
+            }
+        }
+    }
+    if(!amount && f>=12) {
+        // Empty gift: a little paw stamp instead of a winning burst.
+        const int k=209, h=289-(int)(6*ccEase((f-12)/14.));
+        ccRound(s,k-8,h,17,11,5,0x9b87c2,0,0);
+        for(int j=0;j<4;j++) ccRound(s,k-13+7*j,h-(j==1||j==2?9:5),5,6,2,0x9b87c2,0,0);
+    }
+    char text[48];
+    if(landed) snprintf(text,sizeof text,"+%d 条",landed);
+    else snprintf(text,sizeof text,"%s",f>=end?"0 条":"···");
+    label(ctx,text,251,285,102,landed?21:17,amount?gold:mint);
+}
+
 // A bounded, deterministic 3-second burst. Rendering the last frame skips all motion.
 static inline void ccWatchResult(CCSkin s,CCWatchCard c,const char* red,const char* blue,void* ctx,CCWatchLabel label) {
     const int f=c.resultFrame, blueWon=c.winner==2, lost=c.stake && c.side!=blueWon;
@@ -224,20 +285,27 @@ static inline void ccWatchResult(CCSkin s,CCWatchCard c,const char* red,const ch
         if(won) ccRound(s,x+18,211,128,24,8,0xffde75,0,0);
         label(ctx,buf,x+10,223,144,14,won?0x251337:0x938aae);
     }
-    ccWatchSupport(s,c,ctx,label);
+    int gift=c.watchDraw && !c.participant && c.watchFish>=0 && c.watchFish<=2;
+    int drawing=gift && f<(c.watchFish==2?65:56);
+    if(gift && f>=12) ccWatchGift(s,c,ctx,label);
+    else ccWatchSupport(s,c,ctx,label);
     ccRound(s,17,324,350,82,12,0x181431,0x59467f,1);
     if(!c.stake) {
         label(ctx,blueWon?blue:red,28,350,328,21,bright);
-        label(ctx,c.participant?"本场胜者 · 参赛席":"本场胜者 · 免费围观",26,383,332,14,0xcac1e8);
+        if(drawing) snprintf(buf,sizeof buf,"本场胜者 · 免费围观");
+        else if(gift) snprintf(buf,sizeof buf,"本场胜者 · 免费围观   |   余额 %d 条",c.fish);
+        else snprintf(buf,sizeof buf,"%s",c.participant?"本场胜者 · 参赛席":"本场胜者 · 免费围观");
+        label(ctx,buf,26,383,332,14,0xcac1e8);
         return;
     }
-    const char* titles[]={c.side?"押蓝方":"押红方","实际返还","净收益","余额"};
+    const char* titles[]={c.side?"押蓝方":"押红方","实际返还",gift?"押注净收益":"净收益","余额"};
     const int values[]={c.stake,c.payout,net,c.fish};
     for(int i=0;i<4;i++) {
         int x=20+i*86;
         if(i) ccBox(s.ink,x,344,1,42,0x483760);
         label(ctx,titles[i],x,347,86,13,i?0xcac1e8:c.side?0x5beaff:0xff789d);
         snprintf(buf,sizeof buf,i==2?"%+d 条":"%d 条",values[i]);
+        if(drawing && i==3) snprintf(buf,sizeof buf,"···");
         label(ctx,buf,x,378,86,values[i]>9999?13:18,i==2?bright:CCWhite);
     }
 }
@@ -381,6 +449,14 @@ static inline void ccDrawWatch(CCSkin s,CCWatchCard c,int hover,const char* red,
         uint32_t color=joined?0x564976:ccWatchMix(0x6732ce,0xe8c7ff,i*.5);
         ccWatchSlash(s,32+i*9,jy-7,5,14,5,color);
         ccWatchSlash(s,347-i*9,jy-7,5,14,5,color);
+    }
+    if(c.watchDraw && !c.participant) {
+        ccWatchFish(s,80,jy+(joined?(int)(4*pulse-2):0),1,gold);
+        const char* action=joined?(c.seconds>0?"已入场 · 开赛自动播放":"围观中 · 赛后开奖"):
+                                  (c.seconds>0?"免费围观":"加入围观");
+        snprintf(buf,sizeof buf,"%s   |   鱼干 0～2 条",action);
+        label(ctx,buf,89,jy,242,14,joined?gold:CCWhite);
+        return;
     }
     if(!joined) ccTriangle(s,142,jy-7,142,jy+7,153,jy,CCWhite,0,0);
     label(ctx,c.participant?"参赛席":joined?(c.seconds>0?"已围观 · 开赛自动播放":"已加入围观"):

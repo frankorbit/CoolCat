@@ -35,11 +35,10 @@ std::optional<std::string> VisitCompanionT<P>::challengeBlocker(const Peer& peer
     return std::nullopt;
 }
 
-/// 菜单里的胜率（旧版和纯局域网不知道对方体力时，按满的算）
+/// 约架胜率只看战力，体力用于参赛门槛和消耗。
 template <class P>
 double VisitCompanionT<P>::challengeOdds(const Peer& peer) const {
-    return CombatPower::winChance(MyCombatPower::shared().value(), peer.power.value_or(CombatPower::initial), false,
-                                  MyStamina::shared().value(), peer.stamina.value_or(Stamina::maximum));
+    return CombatPower::winChance(MyCombatPower::shared().value(), peer.power.value_or(CombatPower::initial));
 }
 
 // MARK: - Arena: Challenger
@@ -76,9 +75,8 @@ void VisitCompanionT<P>::handleChallengeReply(const VisitMessage& message) {
             const bool challengerWins = message.challengerWins;
             const CatProfile& profile = message.profile;
             const int theirBefore = CombatPower::of(profile);
-            // 和对方掷骰子时用的是同一个胜率（两边名片上的战斗力、体力），涨跌才对得上
-            const double chance = CombatPower::winChance(CombatPower::of(card), theirBefore, false, Stamina::of(card),
-                                                         Stamina::of(profile));
+            // 和对方掷骰子时用的是同一个胜率（两边名片上的战斗力），涨跌才对得上
+            const double chance = CombatPower::winChance(CombatPower::of(card), theirBefore);
             const PowerChange myPower =
                 MyCombatPower::shared().record(CombatPower::Bout::challenger, challengerWins, chance);
             const PowerChange stamina =
@@ -88,6 +86,7 @@ void VisitCompanionT<P>::handleChallengeReply(const VisitMessage& message) {
                 CombatPower::applying(CombatPower::Bout::challenged, !challengerWins, theirBefore, 1 - chance);
             ArenaMatch match;
             match.script = ArenaScript(message.seed, challengerWins, message.prep.value_or(0));
+            match.skills=message.skills;
             match.mySide = ArenaScript::Side::challenger;
             match.localCard = card;
             match.myName = card.displayName();
@@ -180,7 +179,7 @@ template <class P>
 VisitBubbleContent VisitCompanionT<P>::challengeBubbleContent(const CatProfile& profile) {
     const int theirs = CombatPower::of(profile), stamina = Stamina::of(profile);
     const int mine = MyCombatPower::shared().value(), myStamina = MyStamina::shared().value();
-    const double chance = CombatPower::winChance(mine, theirs, false, myStamina, stamina);
+    const double chance = CombatPower::winChance(mine, theirs);
     return bubbleContent("🥊 「" + profile.displayName() + "」（⚔️ " + std::to_string(theirs) + " ⚡ " +
                              std::to_string(stamina) + "）向你家猫下战书！",
                          "八角笼里见：你家猫 ⚔️ " + std::to_string(mine) + " ⚡ " + std::to_string(myStamina) +
@@ -215,8 +214,7 @@ void VisitCompanionT<P>::answerChallenge(bool accept, VisitBusyReason reason) {
     }
     const CatProfile card = CatProfileMine();
     const int theirBefore = CombatPower::of(invite.profile);
-    const double chance = CombatPower::winChance(MyCombatPower::shared().value(), theirBefore, false,
-                                                 MyStamina::shared().value(), Stamina::of(invite.profile));
+    const double chance = CombatPower::winChance(MyCombatPower::shared().value(), theirBefore);
     const bool iWin = randomDouble(0, 1) < chance;
     const int64_t seed = static_cast<int64_t>(randomDouble(0, 1) * 2147483647.0);
     const std::vector<FightInjury> injuries = VisitFight::pickInjuries([] { return randomDouble(0, 1); });
@@ -224,8 +222,6 @@ void VisitCompanionT<P>::answerChallenge(bool accept, VisitBusyReason reason) {
     for (FightInjury injury : injuries) raw.emplace_back(rawValue(injury));
     // 发起方认得围观才开准备时间（旧版本收到 prep 也不认，会马上开打，两边就对不上了）
     const double prep = invite.ring ? VisitService::ringPrep : 0;
-    invite.link->send(VisitMessage::duel(card, seed, !iWin, raw, prep > 0 ? std::optional<double>(prep) : std::nullopt),
-                      true);
     const PowerChange myPower = MyCombatPower::shared().record(CombatPower::Bout::challenged, iWin, chance);
     const PowerChange stamina = MyStamina::shared().spend(CombatPower::Bout::challenged, iWin, now());
     if (!iWin) MyInjuries::shared().state.add(injuries, now());
@@ -238,10 +234,17 @@ void VisitCompanionT<P>::answerChallenge(bool accept, VisitBusyReason reason) {
     match.opponent = invite.profile;
     match.myPower = myPower;
     match.theirPower = {theirBefore, theirAfter};
+    animation::ArenaPlayback playback;
+    playback.prepare(match);
+    match.skills=playback.skillPlan();
+    auto duel=VisitMessage::duel(card,seed,!iWin,raw,prep>0?std::optional<double>(prep):std::nullopt);
+    duel.skills=match.skills;
+    invite.link->send(duel,true);
     std::optional<RingsideBroadcast> broadcast;
     if (prep > 0) {
-        broadcast = inviteRingside(VisitMessage::ringside(invite.profile, card, 1 - chance, prep), invite.from, seed,
-                                   !iWin);
+        auto invitation=VisitMessage::ringside(invite.profile,card,1-chance,prep);
+        invitation.skills=Json::object().set("resources",*match.skills.find("resources")).set("casts",Json::array());
+        broadcast=inviteRingside(invitation,invite.from,seed,!iWin);
     }
     if (broadcast) match.prepCaption = "请了 " + std::to_string(broadcast->links.size()) + " 位同事围观押注";
     startArena(match, stamina, invite.profile.displayName(), broadcast);

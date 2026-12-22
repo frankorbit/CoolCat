@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>鱼干彩票</title>
+<style>/*STYLE*/</style>
+<main hidden>
+<header><button id="back" aria-label="返回"><i></i></button><h1>鱼干彩票</h1><button id="link"><span>票根</span><i></i></button></header>
+<img id="cat" src="KITTEN" alt=""><img id="won" src="HAPPY" alt="" hidden>
+<article>
+  <div id="stub"><span></span><span></span></div>
+  <section id="ticket">
+    <div class="row"><b id="prompt"></b><small>次日 00:00 开奖 · 北京时间</small></div>
+    <div id="choose"><input aria-label="选择三位号码" inputmode="numeric" autocomplete="off" placeholder="请输入号码" spellcheck="false">
+      <button id="shuffle"><svg width="17" height="14" viewBox="0 0 18 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M1 3H4C8 3 9 11 13 11H16M1 11H4C8 11 9 3 13 3H16M14 1L16 3L14 5M14 9L16 11L14 13"/></svg>机选</button>
+    </div>
+    <div id="receipt" hidden></div>
+    <small id="rule">同一位置数字相同即命中，按最高档发奖</small>
+    <div class="tear"></div>
+    <div id="tiers"><div><small>中 1 位</small>2 条</div><div><small>中 2 位</small>5 条</div><div><small>中 3 位</small>20 条</div></div>
+    <button id="buy"></button>
+  </section>
+  <section id="history" hidden></section>
+  <section id="draw" hidden>
+    <div id="caption"></div>
+    <div id="slots"></div>
+    <div id="mine"></div>
+    <strong id="result" role="status"></strong>
+    <button id="control">
+      <svg id="skip" width="19" height="14" viewBox="0 0 19 14" fill="currentColor"><path d="M0 3Q0 1 2 2L9 6V3Q9 1 11 2L18 6Q20 7 18 8L11 12Q9 13 9 11V8L2 12Q0 13 0 11Z"/></svg>
+      <svg id="again" width="14" height="16" viewBox="0 0 14 16" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" fill="none"><path d="M13 9a5.5 5.5 0 1 1-5-6M6 1l2.5 2.5L6 6"/></svg>
+      <span></span>
+    </button>
+    <div id="confetti"></div>
+  </section>
+</article>
+<button id="detail"></button>
+</main>
+<main id="collection" hidden>
+<header><button id="returnBoard" aria-label="返回排行榜"><i></i></button><h1>周冠军奖章</h1><strong id="medalCount"></strong></header>
+<svg id="laurel" width="356" height="138" viewBox="0 0 356 138" aria-hidden="true">
+<defs>
+<linearGradient id="gold" x2="1" y2="1"><stop stop-color="#fff0a0"/><stop offset=".35" stop-color="#f59e2e"/><stop offset=".7" stop-color="#ffe070"/><stop offset="1" stop-color="#cf6412"/></linearGradient>
+<path id="seal" d="M-19-46H19L46-19V19L19 46H-19L-46 19V-19Z"/>
+<g id="ribbon"><path fill="#db3e2b" d="M-15 9H15V62L0 52L-15 62Z"/><path stroke="url(#gold)" stroke-width="4" d="M0 9V52"/></g>
+<g id="medal">
+<use href="#ribbon" transform="translate(-9 0) rotate(19)"/><use href="#ribbon" transform="translate(9 0) rotate(-19)"/>
+<use href="#seal" fill="#81380b" y="5"/><use href="#seal" fill="url(#gold)"/>
+<use href="#seal" fill="none" stroke="#9f571e" stroke-width="2.5" transform="scale(.84)"/>
+<use href="#seal" fill="none" stroke="#fff9da" stroke-width="2" transform="scale(.79)"/>
+<g fill="#82380b" stroke="#fff3bd" stroke-width="1.3"><ellipse cx="-18" cy="-4" rx="6" ry="9"/><ellipse cx="18" cy="-4" rx="6" ry="9"/><ellipse cx="-7" cy="-16" rx="6" ry="9"/><ellipse cx="7" cy="-16" rx="6" ry="9"/><path d="M-9-1Q0-14 9-1C11 8 22 9 16 19Q12 25 0 21Q-12 25-16 19C-22 9-11 8-9-1Z"/></g>
+</g></defs>
+<g id="leaves"></g><use href="#medal" x="178" y="57"/>
+</svg>
+<div id="case"><div id="week"><b>本周</b><span></span><b></b></div>
+<div id="medals"></div>
+<div id="waiting"><svg width="38" height="32" viewBox="0 0 38 32" stroke="#ff8500" fill="none" stroke-width="2"><path d="M4 9L9 27H29L34 9L25 15L19 4L13 15Z M8 22H30"/><circle cx="4" cy="9" r="2.6"/><circle cx="19" cy="4" r="2.6"/><circle cx="34" cy="9" r="2.6"/></svg>
+<b>等待首枚冠军奖章</b><small>按胜场排名，同胜场时负场少的猫优先。</small></div></div>
+<footer>北京时间每周一 00:00 结算，第一名获一枚奖章</footer>
+</main>
+<script>/*SCRIPT*/</script>
+</html>

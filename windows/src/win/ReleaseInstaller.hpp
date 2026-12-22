@@ -28,7 +28,7 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 [IO.Compression.ZipFile]::ExtractToDirectory($zip, $unpack)
 $newExe = [IO.Path]::Combine($src, 'CoolCat.exe')
 if ([Diagnostics.FileVersionInfo]::GetVersionInfo($newExe).ProductVersion -ne $version) { exit 1 }
-foreach ($file in @('WebView2Loader.dll','Breaker\index.html','Resources\ArenaPacks\index.json','Resources\VisitPacks\index.json')) {
+foreach ($file in @('WebView2Loader.dll','Breaker\index.html','Lottery\index.html','Resources\ArenaPacks\index.json','Resources\VisitPacks\index.json')) {
     if (![IO.File]::Exists([IO.Path]::Combine($src, $file))) { exit 1 }
 }
 [void][IO.Directory]::CreateDirectory($backup)

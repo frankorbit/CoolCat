@@ -46,6 +46,7 @@
 #include "win/NotebookWindow.hpp"
 #include "win/ShellSettings.hpp"
 #include "win/WinInputEngine.hpp"
+#include "win/MeetingMonitor.hpp"
 // 第四期：编程助手的 hook 中继和 `ctl` 命令行、番茄钟、会议模式（手动开关）、踢飞文件；第五期：音乐（SMTC + 系统声音频谱）
 #include "win/ClaudeRelayWin.hpp"
 #include "win/AgentControlWin.hpp"
@@ -104,7 +105,7 @@ inline double nowSeconds() { return mediaTime(); }
 
 namespace {
 
-constexpr const wchar_t* APP_VERSION = L"1.2.7";
+constexpr const wchar_t* APP_VERSION = L"1.2.8";
 constexpr const wchar_t* VERSION_PROP = L"CoolCatVersion"; // set on the tray owner window so newer builds can take over older ones
 constexpr const wchar_t* TRAY_OWNER_CLASS = L"CoolCatTrayOwnerClass";
 constexpr const wchar_t* OVERLAY_CLASS = L"CoolCatOverlayWindowClass";
@@ -196,6 +197,7 @@ struct AppState {
     double nextFocusTick = 0.0;
     /// 会议模式（Windows 不自动检测麦克风了，你手动开关；不存盘，重启后是关的）
     bool meetingOn = false;
+    MeetingMonitor meeting;
     /// 最近一次在前台的别人的窗口（点托盘时前台会变成任务栏）：菜单里「踢选中的文件」要回到它那儿去拿选中项
     HWND lastUserForeground = nullptr;
 
@@ -1118,7 +1120,7 @@ void setupVisits(AppState& app) {
             auto spec=p.petSpec->encode();
             if (auto json=spec.dump(); json && json->size()<=4096) card.set("petSpec",spec);
         }
-        body.set("battleVersion",2).set("pawVersion",1).set("breakerVersion",1).set("roaming",!app.roamShell.roam.isHome).set("card",card);
+        body.set("battleVersion",2).set("pawVersion",1).set("breakerVersion",1).set("lotteryVersion",1).set("roaming",!app.roamShell.roam.isHome).set("card",card);
     };
     app.physics->onBondEvent = [&app](BondSource source) {
         if (source!=BondSource::visit && app.desktopHome) app.desktopHome->care();
@@ -1187,9 +1189,8 @@ bool commandModifierHeld() {
                        [&](PhysicalKey key) { return active.count(key) > 0; });
 }
 
-/// 会议模式交给小猫：当成「开着麦」（戴耳麦、打字太猛提醒嘘、同事来串门说你在开会）；不当成开摄像头（不洗脸）
 void applyMeetingState(AppState& app) {
-    app.physics->setMeeting(app.meetingOn, std::nullopt, false);
+    if (!app.meeting.demo) app.physics->setMeeting(app.meetingOn || app.meeting.mic.active,app.meeting.app,app.meeting.camera.active);
 }
 
 /// 菜单、设置里开关会议模式：冒个气泡说清楚
@@ -1199,7 +1200,7 @@ void setMeetingOn(AppState& app, bool on) {
     applyMeetingState(app);
     // setMeeting 开麦时自己会冒「🎙 麦克风开着」：换成说清楚会议模式的那句
     app.physics->showNotice(on ? "🎧 会议模式：小猫戴上耳麦安静陪你，同事的猫来了会知道你在开会"
-                               : "🎧 会议模式关了");
+                               : "🎧 已恢复自动检测");
 }
 
 /// 出了 NaN 换了一个新的 CatPhysics：握着旧引用的门面重新接上，开会 / 听歌这些「状态」重新灌一次
@@ -1831,6 +1832,8 @@ void runLifeDemo(AppState& app) {
 
 /// 会议模式演示（macOS 的 runMeetingDemo）：不碰真实设备，直接驱动小猫：开摄像头 → 开麦 → 打字太吵
 void runMeetingDemo(AppState& app) {
+    if (app.meeting.demo) return;
+    app.meeting.demo=true;
     app.physics->setMeeting(false, std::nullopt, false);
     app.physics->setMeeting(false, std::nullopt, true);
     runAfter(app, 5.5, [&app] { app.physics->setMeeting(true, std::string("腾讯会议"), true); });
@@ -1840,7 +1843,7 @@ void runMeetingDemo(AppState& app) {
         runAfter(app, 9 + i * 0.08, [&app, key] { app.physics->triggerKeyDown(key); });
     }
     // 恢复成会议模式现在的开关：演示期间你可能手动开了
-    runAfter(app, 15, [&app] { applyMeetingState(app); });
+    runAfter(app, 15, [&app] { app.meeting.demo=false; applyMeetingState(app); });
 }
 
 /// 设置里的各个「演示 / 预览」按钮（macOS 的 runDemo）
@@ -1944,7 +1947,7 @@ public:
     }
     void relaunchAsAdmin() override { relaunchElevated(app_, true); }
     bool rawInputActive() const override { return app_.input && app_.input->isRawInputRegistered; }
-    int keystrokesToday() const override { return app_.input ? app_.input->totalKeystrokesToday : 0; }
+    int keystrokesToday() const override { return app_.input ? app_.input->totalKeystrokesToday() : 0; }
     int currentKPM() const override { return app_.input ? app_.input->currentKPM() : 0; }
     std::string appVersion() const override { return wideToUtf8(APP_VERSION); }
     std::wstring releasesPageURL() const override { return UPDATE_PAGE_URL; }
@@ -1959,8 +1962,13 @@ public:
     void visitSettingsChanged() override { applyVisitSettings(app_); }
     void setVisitDoor(VisitDoorMode door) override { ::setVisitDoor(app_, door); }
     void setFocusMode(bool on) override { ::setFocusMode(app_, on); }
-    bool meetingOn() const override { return app_.meetingOn; }
-    void setMeetingOn(bool on) override { ::setMeetingOn(app_, on); }
+    std::string meetingStatus() const override {
+        auto& m=app_.meeting;
+        std::string status;
+        if (app_.meetingOn || m.mic.active) status=m.app.value_or("麦克风")+" 在用";
+        if (m.camera.active) status+=(status.empty()?"":" · ")+std::string("摄像头开着");
+        return status.empty()?"未检测到会议":status;
+    }
     std::vector<VisitPeerSummary> visitPeers() const override {
         std::vector<VisitPeerSummary> out;
         if (!app_.visits) return out;
@@ -1985,6 +1993,17 @@ public:
                                                                                        : "🏠 小猫正在外面串门，回来再去吧");
             }
         }
+    }
+    void launchShortcut(const std::string& key) override {
+        setPetVisible(true);
+        runAfter(app_,.08,[this,key]{
+            if(!app_.arcadeDock) return;
+            if(app_.settingsWindow) app_.settingsWindow->close();
+            if(key=="visit") app_.arcadeDock->openGuests();
+            else if(key=="shop" && app_.desktopHome) app_.desktopHome->showShop();
+            else if(key=="nest" && app_.desktopHome) app_.desktopHome->show();
+            else if(key=="breaker" && app_.breaker) app_.breaker->show();
+        });
     }
     void sendNote(const std::string& peerID) override {
         if (const VisitCompanion::Peer* peer = findPeer(peerID)) presentVisitCompose(app_, *peer);
@@ -2058,7 +2077,7 @@ void showContextMenu(AppState& app, POINT screenPt,bool themed=false) {
     const bool keysBlocked = !app.isElevated && app.lastBlockedForegroundTime > 0.0 &&
                              nowSeconds() - app.lastBlockedForegroundTime < 600.0;
     if (keysBlocked) AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"⚠️ 刚才的游戏以管理员权限运行，键盘被 Windows 拦截了");
-    const std::wstring stats = L"⌨️ 今日击键 " + std::to_wstring(app.input->totalKeystrokesToday) + L"  ·  KPM " +
+    const std::wstring stats = L"⌨️ 今日击键 " + std::to_wstring(app.input->totalKeystrokesToday()) + L"  ·  KPM " +
                                std::to_wstring(app.input->currentKPM()) + L"  ·  摸猫 " +
                                std::to_wstring(app.physics->totalPetSessions) + L" 次";
     AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, stats.c_str());
@@ -2074,9 +2093,10 @@ void showContextMenu(AppState& app, POINT screenPt,bool themed=false) {
         AppendMenuW(menu, MF_STRING, CMD_FEED, feedTitle.c_str());
     }
     AppendMenuW(menu, MF_STRING | (CatSettings::shared().focusMode ? MF_CHECKED : 0), CMD_FOCUS_MODE, L"🎯 专注模式");
-    AppendMenuW(menu, MF_STRING | (app.meetingOn ? MF_CHECKED : 0), CMD_MEETING_MODE, L"🎧 会议模式");
+    AppendMenuW(menu, MF_STRING | (app.meetingOn ? MF_CHECKED : 0), CMD_MEETING_MODE, L"🎧 手动会议模式");
     appendFocusMenu(app, menu, workMenu);
     workMenu.add(menu,"我的小窝…",app.isVisible && app.desktopHome!=nullptr,[&app]{app.desktopHome->show();});
+    workMenu.add(menu,"鱼干彩票…",app.isVisible && app.arcadeDock!=nullptr,[&app]{if(app.arcadeDock) app.arcadeDock->openLottery();});
     workMenu.add(menu,"桌面破坏赛…",app.breaker!=nullptr,[&app]{app.breaker->show();});
     workMenu.add(menu,"商店…",app.desktopHome!=nullptr,[&app]{app.desktopHome->showShop();});
     // macOS 的「小猫踢飞文件（移到废纸篓）…」；「发送到」里的快捷方式在「设置 → 通用 → Windows」
@@ -2194,6 +2214,7 @@ void tickAndRender(AppState& app) {
     }
 
     double now = nowSeconds();
+    if (app.meeting.poll(now)) applyMeetingState(app);
     app.lastRenderTime = now;
     float dt = (float)(now - app.lastTickTime);
     app.lastTickTime = now;
@@ -2252,6 +2273,12 @@ void tickAndRender(AppState& app) {
             app.arcadeDock->showNest=[&app]{if(app.desktopHome) app.desktopHome->toggleNest();};
             app.arcadeDock->showBreaker=[&app]{if(app.breaker) app.breaker->toggle();};
             app.arcadeDock->showShop=[&app]{if(app.desktopHome) app.desktopHome->toggleShop();};
+            app.arcadeDock->sendNote=[&app](const std::string& id){
+                for(const auto& peer:app.visits->peers()) if(peer.id==id && peer.canVisit() && peer.acceptsLetters()) {
+                    presentVisitCompose(app,peer); return;
+                }
+                if(app.visits->onNotice) app.visits->onNotice("好友已离线或暂时不能收信");
+            };
             app.arcadeDock->showTools=[&app]{ showContextMenu(app,{},true); };
         }
         app.arcadeDock->update(wr,dpiScale(app.hwnd),now,app.settings,pixelsPerPoint(app)*RoamShell::desktopScale(),
@@ -2543,6 +2570,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
         case WM_DESTROY:
             if (hwnd == (app ? app->hwnd : nullptr)) {
+                if(app->input) app->input->keysToday.save();
                 KillTimer(hwnd, TIMER_RENDER);
                 if (app) {
                     if (app->sessionNotifyRegistered) {
@@ -2849,9 +2877,6 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     app.roamShell.connectCompanions(*app.focus, *app.fileKick);
     setupFocus(app);
     setupFileKick(app, relay.pendingKickFiles);
-    // 会议模式在 Windows 上是手动开关（菜单、设置里），不再看麦克风 / 摄像头有没有人在用。
-    // 「开会时戴耳麦」的总开关不再露出来：手动开了会议模式就是要这些反应，旧偏好关着的也打开
-    if (!CatSettings::shared().meetingMode) CatSettings::shared().setMeetingMode(true);
     // 第五期：听歌检测 → 戴耳机 / 歌名气泡 / 频谱 / 跟着鼓点跳（探测、采集都在后台线程，结果每帧在 UI 线程上取）
     MusicWin::shared().start();
     rebindPhysics(app);

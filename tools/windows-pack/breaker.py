@@ -1,4 +1,4 @@
-"""Prepare pinned Microsoft WebView2 SDK, x64 loader and the offline garage."""
+"""Prepare pinned WebView2 SDK, loader and both offline views."""
 import hashlib
 import io
 import os
@@ -30,3 +30,4 @@ with zipfile.ZipFile(io.BytesIO(data)) as z:
     for name in ['LICENSE.txt','NOTICE.txt']:
         (out/('WebView2-'+name)).write_bytes(z.read(name))
 subprocess.run([sys.executable,str(root/'tools/bundle-breaker.py'),str(out/'Breaker/index.html')],check=True)
+subprocess.run([sys.executable,str(root/'tools/windows-pack/lottery.py'),str(out)],check=True)

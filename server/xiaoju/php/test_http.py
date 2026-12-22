@@ -290,6 +290,9 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(response.status_code, code, response.json)
         return response.json.get('match', response.json)
 
+    def start_bout(self, key, a=0, b=1):
+        return self.command(b,'accept',id=key)
+
     def test_lottery(self):
         import concurrent.futures
         from pathlib import Path
@@ -482,7 +485,7 @@ class HTTPTests(unittest.TestCase):
         # The very same pair may still duel in the octagon, but it cannot
         # grant this spectator a second daily reward for the same opponents.
         bout=self.command(0,'challenge',peer=2)['id']
-        self.command(1,'accept',id=bout)
+        self.start_bout(bout)
         self.command(2,'bet',409,id=bout,side=0,stake=1,paw=True)
         self.assertEqual(state(2)['fish'],8)
         self.command(2,'bet',id=bout,side=0,stake=1,paw=False)
@@ -495,7 +498,7 @@ class HTTPTests(unittest.TestCase):
         self.ready(0, card=dict(petID='apricot', petSpec=dict(spec, power=99), accessory='bow'))
         self.ready(1, card=dict(petID='cat-b', petSpec=dict(spec, id='cat-b', shape=dict(headSize=999))))
         key = self.command(0, 'challenge', peer=2)['id']
-        self.command(1, 'accept', id=key)
+        self.start_bout(key)
         self.ready(0, card=dict(petID='another'))
         a,b = self.command(0, 'read', id=key)['fighters']
         self.assertEqual(a['petSpec'],spec)
@@ -554,7 +557,7 @@ class HTTPTests(unittest.TestCase):
         hit()
         self.assertEqual(self.ready(1)['punchesToday'],5)
         self.assertEqual(self.ready(1)['conductPenalty'],24)
-        sealed = self.command(0,'accept',id=invite['id'])
+        sealed = self.start_bout(invite['id'],1,0)
         self.assertLess(sealed['odds'],invite['odds'])
         self.assertNotIn('conductPenalty',sealed['fighters'][0])
         self.assertEqual(self.ready(2)['matches'][0]['odds'],sealed['odds'])
@@ -631,25 +634,53 @@ class HTTPTests(unittest.TestCase):
         self.accept()
         for i in range(3):
             self.ready(i)
-        self.command(0,'style',style=2)
-        self.command(1,'style',style=3)
+        sql("UPDATE battle_accounts SET style=3")
+        self.command(0,'style',400,style=2)
+        self.command(0,'challenge',400,peer=2,style=2)
         sql("UPDATE battle_accounts SET stamina=15 WHERE uid=2")
         invite = self.command(0,'challenge',peer=2)
         key = invite['id']
-        def check(m, expected):
+        def check(m, expected, own=None):
             self.assertEqual(m['odds'],5000)
             self.assertEqual([p['style'] for p in m['fighters']],expected)
-            for p in m['fighters']:
-                if p['style']==-1:
+            for side,p in enumerate(m['fighters']):
+                if side!=own:
                     self.assertFalse(set(p) & {'atk200','def200','speed','crit','evade'})
-        check(invite,[2,-1])
-        check(self.ready(1)['matches'][0],[-1,3])
-        check(self.command(1,'accept',id=key),[-1,3])
+        check(invite,[-1,-1],0)
+        check(self.ready(1)['matches'][0],[-1,-1],1)
+        self.command(1,'accept',400,id=key,style=1)
+        self.command(0,'pick',400,id=key,style=3)
+        sealed = self.start_bout(key)
+        self.assertEqual(sealed['phase'],'sealed')
+        self.assertTrue(sealed['randomStyles'])
+        self.assertTrue(self.ready(1)['randomStyles'])
+        def saved():
+            return sql("SELECT CONCAT(header,report) FROM battle_matches")
+        immutable = saved()
+        styles = json.loads(sql("SELECT JSON_EXTRACT(header,'$.fighters[*].style') FROM battle_matches"))
+        self.assertTrue(all(v in range(4) for v in styles))
+        check(sealed,[-1,styles[1]],1)
         check(self.ready(2)['matches'][0],[-1,-1])
-        self.assertEqual(sql("SELECT JSON_EXTRACT(header,'$.fighters[*].style') FROM battle_matches"),'[2, 3]')
+        self.assertEqual(self.command(1,'accept',id=key),sealed)
+        self.command(1,'pick',400,id=key,style=1)
+        self.command(0,'decline',id=key)
+        self.assertEqual(saved(),immutable)
         sql('UPDATE battle_matches SET deadline=UNIX_TIMESTAMP()-1')
-        check(self.command(0,'read',id=key),[2,-1])
+        check(self.command(0,'read',id=key),[styles[0],-1],0)
         check(self.command(2,'read',id=key),[-1,-1])
+        self.assertEqual(saved(),immutable)
+
+    def test_preupgrade_picks_are_resealed_once(self):
+        self.accept()
+        for i in range(3): self.ready(i)
+        key = self.command(0,'challenge',peer=2)['id']
+        sql("UPDATE battle_matches SET accepted=UNIX_TIMESTAMP()-2,phase='picking',"
+            "header=JSON_SET(header,'$.fighters[0].style',2,'$.fighters[1].style',-1,'$.odds',7500)")
+        m = self.ready(1)['matches'][0]
+        self.assertEqual((m['phase'],m['odds'],m['randomStyles']),('sealed',5000,True))
+        original = sql("SELECT CONCAT(header,report) FROM battle_matches")
+        self.command(1,'accept',id=key)
+        self.assertEqual(original,sql("SELECT CONCAT(header,report) FROM battle_matches"))
 
     def test_monday_medal_and_migration(self):
         state = self.ready(0)
@@ -691,7 +722,7 @@ class HTTPTests(unittest.TestCase):
         for i in range(3):
             self.assertEqual(self.ready(i)['leaders'], [])
         key = self.command(0, 'challenge', peer=2)['id']
-        self.command(1, 'accept', id=key)
+        self.start_bout(key)
         sql("UPDATE battle_matches SET deadline=UNIX_TIMESTAMP()-1")
         result = self.command(0, 'read', id=key)
         winner = result['report']['winner']
@@ -704,6 +735,7 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(sql('SELECT COUNT(*) FROM battle_bulletins'), '1')
         sql('UPDATE battle_bulletins SET reveal_at=UNIX_TIMESTAMP()-1')
         stranger = self.ready(2)
+        self.assertEqual(sql("SELECT COUNT(*) FROM battle_ledger WHERE kind='watchFish'"),'0')
         self.assertEqual(stranger['myRank'], 0)
         self.assertEqual([r['wins'] for r in stranger['leaders']], [1,0])
         self.assertEqual(len(stranger['bulletins']),1)
@@ -858,7 +890,7 @@ class HTTPTests(unittest.TestCase):
         self.paw(2,'activity','open')
         def start():
             key=self.command(0,'challenge',peer=2)['id']
-            self.command(1,'accept',id=key)
+            self.start_bout(key)
             return key
         key=start()
         for _ in range(2): self.command(2,'bet',id=key,side=0,stake=1,paw=True)
@@ -901,7 +933,7 @@ class HTTPTests(unittest.TestCase):
         for i in range(4): self.ready(i,pawVersion=1)
         def match(a,b,want,legacy=False):
             key=self.command(a,'challenge',peer=b+1)['id']
-            self.command(b,'accept',id=key)
+            self.start_bout(key,a,b)
             ticket=next(m for m in self.ready(3,pawVersion=1)['matches'] if m['id']==key)
             self.assertEqual(ticket['pawEligible'],want)
             if not want:
@@ -929,7 +961,7 @@ class HTTPTests(unittest.TestCase):
         key = self.command(0,'challenge',peer=2)['id']
         self.assertEqual(self.ready(2,enabled=False)['matches'],[])
         self.command(2,'read',404,id=key)
-        sealed = self.command(1,'accept',id=key)
+        sealed = self.start_bout(key)
         self.assertEqual(sealed['phase'],'sealed')
         state = self.ready(2,enabled=False)
         ticket = state['matches'][0]
@@ -954,11 +986,47 @@ class HTTPTests(unittest.TestCase):
         self.ready(0)
         self.ready(1)
         key = self.command(0,'challenge',peer=2)['id']
-        self.assertEqual(self.command(1,'accept',id=key)['phase'],'done')
+        self.assertEqual(self.start_bout(key)['phase'],'done')
         self.assertEqual(self.ready(2)['matches'][0]['id'],key)
         self.command(2,'bet',409,id=key,side=0,stake=1)
         self.assertIn('report',self.command(2,'read',id=key))
         self.assertEqual(self.ready(2)['matches'][0]['stake'],0)
+
+    def test_watch_bonus(self):
+        import concurrent.futures
+        self.accept()
+        for i in range(3): self.ready(i)
+        key=self.command(0,'challenge',peer=2)['id']
+        self.start_bout(key)
+        m=self.ready(2)['matches'][0]
+        self.assertTrue(m['watchDraw'])
+        self.assertFalse(m['watchJoined'])
+        self.command(2,'read',400,id=key,watchFish=2)
+        self.assertEqual(sql('SELECT COUNT(*) FROM battle_seats'),'2')
+        sql("UPDATE battle_accounts SET fish=0 WHERE uid=3")
+        for _ in range(2):
+            m=self.command(2,'read',id=key)
+            self.assertTrue(m['watchJoined'])
+            self.assertNotIn('watchFish',m)
+        sql("UPDATE battle_matches SET deadline=UNIX_TIMESTAMP()-1")
+        self.assertNotIn('watchFish',self.command(2,'read',id=key))
+        self.assertEqual(self.ready(2)['fish'],0)
+        sql("UPDATE battle_bulletins SET reveal_at=UNIX_TIMESTAMP()-1")
+        with concurrent.futures.ThreadPoolExecutor(3) as pool:
+            states=list(pool.map(self.ready,range(3)))
+        bonus=states[2]['matches'][0]['watchFish']
+        self.assertIn(bonus,range(3))
+        for state in states[:2]:
+            self.assertNotIn('watchFish',state['matches'][0])
+        for _ in range(3):
+            self.assertEqual(self.command(2,'read',id=key)['watchFish'],bonus)
+            self.assertEqual(self.ready(2)['fish'],bonus)
+        self.assertEqual(sql("SELECT COUNT(*) FROM battle_ledger WHERE kind='watchFish'"),'1')
+        self.assertEqual(sql("SELECT fish FROM battle_ledger WHERE kind='watchFish' AND uid=3"),str(bonus))
+        # Explicit zero must survive serialization, including a replay.
+        sql("UPDATE battle_ledger SET fish=0 WHERE kind='watchFish'")
+        self.assertEqual(self.ready(2)['matches'][0]['watchFish'],0)
+        self.assertEqual(self.command(2,'read',id=key)['watchFish'],0)
 
     def test_arena_live_support_and_reveal(self):
         self.accept()
@@ -972,7 +1040,7 @@ class HTTPTests(unittest.TestCase):
         for i in range(5):
             self.ready(i)
         key = self.command(0,'challenge',peer=2)['id']
-        self.command(1,'accept',id=key)
+        self.start_bout(key)
         def ticket(i):
             return next(m for m in self.ready(i)['matches'] if m['id']==key)
         empty = dict(redFans=0,blueFans=0,redFish=0,blueFish=0)
@@ -999,7 +1067,16 @@ class HTTPTests(unittest.TestCase):
             self.assertEqual(m['winnerSide'],report['winner'])
             self.assertEqual(m['support'],totals)
             self.assertEqual(m['payout'],m['stake']*2 if m['side']==report['winner'] else 0)
-            self.assertEqual(self.ready(i)['fish'],5-m['stake']+m['payout'])
+            if i<2:
+                self.assertNotIn('watchFish',m)
+            else:
+                self.assertIn(m['watchFish'],range(3))
+                self.assertTrue(m['watchJoined'])
+                self.assertEqual(self.command(i,'read',id=key)['watchFish'],m['watchFish'])
+            self.assertEqual(self.ready(i)['fish'],5-m['stake']+m['payout']+m.get('watchFish',0))
+        self.assertEqual(sql("SELECT COUNT(*) FROM battle_ledger WHERE kind='watchFish'"),'3')
+        self.ready(5)
+        self.command(5,'read',404,id=key)
         board = self.ready(4)['betBoard']
         self.assertEqual((board['total'],board['myRank']),(2,0))
         self.assertEqual([r['profit'] for r in board['rows']], [2,-4] if report['winner']==0 else [4,-2])
@@ -1040,11 +1117,11 @@ class HTTPTests(unittest.TestCase):
         key = m['id']
         self.command(0, 'accept', 403, id=key)
         self.command(2, 'read', 404, id=key)
-        self.command(1, 'style', 409, style=2)
+        self.command(1, 'style', 400, style=2)
         self.command(1, 'accept', 400, id=key, winner=1)
-        sealed = self.command(1, 'accept', id=key)
+        sealed = self.start_bout(key)
         self.assertEqual(sealed['phase'], 'sealed')
-        self.assertEqual(self.command(1, 'accept', id=key), sealed)
+        self.assertEqual(self.command(1,'accept',id=key), sealed)
         for r in (sealed, self.ready(2)['matches'][0], self.command(2, 'read', id=key)):
             self.assertFalse(set(r) & {'report','winner','awards','playAt','events','rolls'})
         self.command(0, 'bet', 403, id=key, side=0, stake=1)
@@ -1082,7 +1159,7 @@ class HTTPTests(unittest.TestCase):
         sql('UPDATE battle_matches SET deadline=0')
         self.assertEqual(self.command(1,'accept',id=key)['phase'],'expired')
         key = self.command(0,'challenge',peer=2)['id']
-        self.command(1,'accept',id=key)
+        self.start_bout(key)
         self.command(2,'bet',id=key,side=1,stake=3)
         self.command(0,'grow',source='feed',event='feedAmid')
         self.assertEqual(self.ready(0)['xp'],5)
@@ -1095,7 +1172,7 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(self.ready(2)['fish'],5)
         self.assertEqual(sql("SELECT COUNT(*) FROM battle_ledger WHERE kind='refund'"),'1')
         key = self.command(0,'challenge',peer=2)['id']
-        self.command(1,'accept',id=key)
+        self.start_bout(key)
         self.command(0,'grow',source='feed',event='secondFeed')
         sql("UPDATE battle_matches SET deadline=UNIX_TIMESTAMP() WHERE phase='sealed'")
         self.command(2,'bet',409,id=key,side=0,stake=1)
@@ -1106,16 +1183,16 @@ class HTTPTests(unittest.TestCase):
     def test_battle_casual_legacy_growth(self):
         self.accept()
         p = self.ready(0,card={'petID':'siamese-v2'}, power=100)
-        self.assertEqual((p['power'],p['style'],p['xp']), (10,1,5))
+        self.assertEqual((p['power'],p['style'],p['xp']), (10,-1,5))
         self.command(0,'challenge',409,peer=2)
         self.ready(1)
-        self.command(0,'style',style=3)
+        self.command(0,'style',400,style=3)
         sql('UPDATE battle_accounts SET stamina=10 WHERE uid=1')
         self.command(0,'challenge',409,peer=2)
         for _ in range(2):
             self.command(0,'grow',source='feed',event='firstFeed')
         p = self.ready(0)
-        self.assertEqual((p['stamina'],p['style'],p['xp']), (25,3,10))
+        self.assertEqual((p['stamina'],p['style'],p['xp']), (25,-1,10))
         self.command(0,'grow',400,source='fight',event='fakeEvent')
         invitation = self.command(0,'challenge',peer=2)
         self.command(1,'decline',id=invitation['id'])
@@ -1124,7 +1201,7 @@ class HTTPTests(unittest.TestCase):
             sql("UPDATE battle_matches SET accepted=accepted-601")
             m = self.command(0,'challenge',peer=2)
             self.assertEqual(m['fighters'][0]['winXP'],15 if n<2 else 0)
-            done = self.command(1,'accept',id=m['id'])
+            done = self.start_bout(m['id'])
             self.assertEqual(done['phase'],'done')
             sql('UPDATE battle_accounts SET stamina=100')
         self.assertEqual(sql("SELECT MAX(xp) FROM battle_ledger WHERE ref='"+m['id']+"'"),'0')

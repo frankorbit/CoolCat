@@ -34,7 +34,6 @@ final class RankedArena: NSObject {
         card.showMedals(state, returning:returning)
         cloud.refresh()
     }
-    private let styles = ["均衡", "迅捷", "强攻", "坚韧"]
 
     init(visits: VisitCompanion) { self.visits = visits }
 
@@ -83,6 +82,7 @@ final class RankedArena: NSObject {
         var seen = Set<String>()
         for m in state.matches where m.supported {
             let mine = m.fighters.firstIndex { $0.uid == me }
+            if m.watchJoined == true { watching.insert(m.id) }
             if mine != nil { observeGlove(m, me: me, serverTime: state.now) }
             let key = m.id + m.phase
             seen.insert(key)
@@ -189,7 +189,7 @@ final class RankedArena: NSObject {
             add("周冠军奖章 · \(medals.count) 枚…",["op":"medals"])
             add("体力满 15 可参赛，体力不影响胜负")
             if let notice = state.conductNotice { add(notice) }
-            add("流派保密 · 预计胜率按本场战力计算")
+            if state.randomStyles == true { add("对手流派保密 · 胜率已计入随机克制") }
         }
         if let wallet = state.wallet {
             add("爪币 \(wallet.balance) · 今日奖励 \(wallet.bets)/2 场 · 购买小鱼干…",["op":"pawStore"])
@@ -227,10 +227,7 @@ final class RankedArena: NSObject {
             }
         }
         if !busy {
-            for (i,title) in styles.enumerated() {
-                let detail = state.weekStart == nil ? "" : "   克制" + styles[(i+1)%4] + " · 被" + styles[(i+3)%4] + "克制"
-                add((i == state.style ? "✓ " : "　") + title + detail,["op":"style","style":i])
-            }
+            add(state.randomStyles == true ? "应战后双方独立随机流派 · 每场重抽" : "等待小聚升级随机流派规则")
             menu.addItem(.separator())
             let peers = cloud.friends.filter { $0.online && $0.ranked == true }
             if peers.isEmpty { add("暂无支持正式赛的在线好友") }

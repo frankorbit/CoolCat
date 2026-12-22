@@ -37,6 +37,7 @@ add_custom_target(BreakerResources
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../tools/windows-pack/breaker.py" "${GARAGE_DIR}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:CoolCat>/Breaker"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${GARAGE_DIR}/Breaker/index.html" "$<TARGET_FILE_DIR:CoolCat>/Breaker/"
+    COMMAND "${CMAKE_COMMAND}" -E copy_directory "${GARAGE_DIR}/Lottery" "$<TARGET_FILE_DIR:CoolCat>/Lottery"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${GARAGE_DIR}/WebView2Loader.dll"
         "${GARAGE_DIR}/WebView2-LICENSE.txt" "${GARAGE_DIR}/WebView2-NOTICE.txt" "$<TARGET_FILE_DIR:CoolCat>/"
     VERBATIM)

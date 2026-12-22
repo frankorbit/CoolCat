@@ -143,8 +143,10 @@ int main(int argc,char**) {
         ccStandingTabs(skin,0);
         ccStandingTabs(skin,1);
         bounds[2]=CCWatchWidth;bounds[3]=CCWatchHeight;
-        for(int side=-1;side<2;side++) for(int winner=0;winner<=2;winner++) for(int frame=0;frame<=90;frame++) {
+        for(int reward=-2;reward<=2;reward++) for(int side=-1;side<2;side++) for(int winner=0;winner<=2;winner++) for(int frame=0;frame<=90;frame++) {
             auto sample=card;
+            sample.watchDraw=reward!=-2;
+            sample.watchFish=reward;
             sample.stake=side<0?0:2;
             sample.side=side;
             sample.frame=frame%32;

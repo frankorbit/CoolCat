@@ -40,7 +40,9 @@ make_zip() {
     ditto "$APP" "$stage/CoolCat.app"
     cp "$ROOT/scripts/colleague-install.txt" "$stage/安装说明.txt"
     rm -f "$ZIP"
-    ditto -c -k --keepParent "$stage" "$ZIP"
+    # 兼容已发布的更新器，解压后直接从根目录载入 CoolCat.app。
+    ditto -c -k "$stage" "$ZIP"
+    unzip -tq "$ZIP" CoolCat.app/Contents/Info.plist CoolCat.app/Contents/MacOS/CoolCat
     rm -rf "$(dirname "$stage")"
 }
 

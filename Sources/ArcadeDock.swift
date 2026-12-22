@@ -695,7 +695,8 @@ final class ArcadeDock {
             participant:m.fighters.contains(where: { $0.uid == me }) ? 1 : 0,
             winner:winner, payout:winner == 0 ? 0 : Int32(clamping:m.payout),
             resultFrame:winner == 0 ? 0 : ccWatchResultFrame(now-resultStart,animate),
-            paw:m.pawEligible.map { $0 ? 2 : 1 } ?? 0, reward:Int32(m.pawReward ?? 0))
+            paw:m.pawEligible.map { $0 ? 2 : 1 } ?? 0, reward:Int32(m.pawReward ?? 0),
+            watchDraw:m.watchDraw == true ? 1 : 0, watchFish:Int32(clamping:m.watchFish ?? -1))
         spectator.watch = (m.id,m.fighters[0].card.displayName,m.fighters[1].card.displayName,card)
         let theme = Int32(CatSettings.shared.shortcutTheme)
         let size = NSSize(width:Int(CCWatchWidth),height:Int(CCWatchHeight))
@@ -1041,7 +1042,10 @@ final class ArcadeDock {
                         rows.insert(ArcadeRow(name,mine == 1 ? "婉拒这次挑战" : "等待应战 · "+time,1,
                                              mine == 1 ? "拒绝" : "撤回",action: command("decline",m.id)),at: mine)
                     } else {
-                        rows.insert(ArcadeRow(name,"即将开赛 · "+time,1,"查看",2) { [weak self] in
+                        let styles = ["均衡","迅捷","强攻","坚韧"]
+                        let own = m.fighters[mine].style
+                        let status = state.randomStyles == true && styles.indices.contains(own) ? "抽到"+styles[own] : "即将开赛"
+                        rows.insert(ArcadeRow(name,status+" · "+time,1,"查看",2) { [weak self] in
                             self?.skipped.remove(m.id)
                             self?.preferred = m.id
                         },at:0)

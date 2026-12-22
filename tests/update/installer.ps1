@@ -2,7 +2,7 @@ $ErrorActionPreference = 'Stop'
 $dir = Join-Path $env:RUNNER_TEMP 'CoolCat update test'
 New-Item -Type Directory -Path $dir | Out-Null
 $source = Join-Path $dir 'CoolCat-1.2.8'
-$assets = @('Resources\ArenaPacks\index.json','Resources\VisitPacks\index.json','Breaker\index.html','WebView2Loader.dll')
+$assets = @('Resources\ArenaPacks\index.json','Resources\VisitPacks\index.json','Breaker\index.html','Lottery\index.html','WebView2Loader.dll')
 foreach ($name in $assets) {
     $file = Join-Path $source $name
     [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($file))

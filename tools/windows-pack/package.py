@@ -14,8 +14,9 @@ assert data[pe:pe+6]==b'PE\0\0\x64\x86' and struct.unpack_from('<H',data,pe+24+6
 assert version.encode('utf-16le') in data and b'siamese-v2' in data and b'calico-v2' in data
 for key in (b'/static/arena-packs/v1/',b'/static/pet-packs/v1/'):
     assert key in data, 'Missing WebP pack support. Compile with COOLCAT_WEBP.'
+assert b'lotteryVersion' in data, 'Missing fish lottery support'
 files={'CoolCat.exe':exe}
-for name in ('WebView2Loader.dll','WebView2-LICENSE.txt','WebView2-NOTICE.txt','Breaker/index.html'):
+for name in ('WebView2Loader.dll','WebView2-LICENSE.txt','WebView2-NOTICE.txt','Breaker/index.html','Lottery/index.html'):
     files[name]=exe.parent/name
 for name in ('Rise.ccr', 'Rise.wav'):
     files['Resources/'+name] = resources/name

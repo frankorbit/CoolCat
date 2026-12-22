@@ -9,11 +9,16 @@ final class BreakerWindow: NSWindow, WKNavigationDelegate, WKUIDelegate, WKScrip
     private let cloud: CloudVisitClient
     private let shop: () -> Void
     private var ready = false
+    private var loadTimeout: DispatchWorkItem?
+    private var loadError: NSStackView?
 
     init(cloud: CloudVisitClient, shop: @escaping () -> Void) {
         self.cloud = cloud
         self.shop = shop
-        page = (Bundle.main.resourceURL ?? Bundle.main.bundleURL).appendingPathComponent("Breaker/index.html")
+        // Bundle.resourceURL may be relative to the .app, whereas WebKit
+        // reports an absolute file URL for the same page.
+        page = (Bundle.main.resourceURL ?? Bundle.main.bundleURL)
+            .appendingPathComponent("Breaker/index.html").absoluteURL
         let screen = NSScreen.screens.first { $0.visibleFrame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
         let area = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
         let width = min(1360, area.width * 0.94), height = min(900, area.height * 0.88)
@@ -31,9 +36,37 @@ final class BreakerWindow: NSWindow, WKNavigationDelegate, WKUIDelegate, WKScrip
         loadGarage()
     }
 
-    private func loadGarage() {
+    @objc private func loadGarage() {
         ready = false
+        loadError?.removeFromSuperview()
+        loadError = nil
+        loadTimeout?.cancel()
+        guard FileManager.default.isReadableFile(atPath: page.path) else {
+            showLoadError("缺少车库文件，请重新安装完整的 CoolCat。")
+            return
+        }
+        let timeout = DispatchWorkItem { [weak self] in
+            self?.showLoadError("车库加载超时，请重试。")
+        }
+        loadTimeout = timeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15, execute: timeout)
         web.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
+    }
+
+    private func showLoadError(_ text: String) {
+        guard !ready, loadError == nil else { return }
+        loadTimeout?.cancel()
+        let message = NSTextField(labelWithString: text)
+        let retry = NSButton(title: "重新加载", target: self, action: #selector(loadGarage))
+        let stack = NSStackView(views: [message, retry])
+        stack.orientation = .vertical
+        stack.alignment = .centerX
+        stack.spacing = 12
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        web.addSubview(stack)
+        NSLayoutConstraint.activate([stack.centerXAnchor.constraint(equalTo: web.centerXAnchor),
+                                     stack.centerYAnchor.constraint(equalTo: web.centerYAnchor)])
+        loadError = stack
     }
 
     func present() {
@@ -48,7 +81,7 @@ final class BreakerWindow: NSWindow, WKNavigationDelegate, WKUIDelegate, WKScrip
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        decisionHandler(action.targetFrame?.isMainFrame == true && action.request.url == page ? .allow : .cancel)
+        decisionHandler(action.targetFrame?.isMainFrame == true && action.request.url?.absoluteURL == page ? .allow : .cancel)
     }
 
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
@@ -65,11 +98,16 @@ final class BreakerWindow: NSWindow, WKNavigationDelegate, WKUIDelegate, WKScrip
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard message.frameInfo.isMainFrame, web.url == page, let text = message.body as? String,
+        guard message.frameInfo.isMainFrame, web.url?.absoluteURL == page, let text = message.body as? String,
               text.utf8.count < 16384, let request = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
               let action = request["action"] as? String else { return }
         switch action {
-        case "ready": ready = true; sync()
+        case "ready":
+            loadTimeout?.cancel()
+            loadError?.removeFromSuperview()
+            loadError = nil
+            ready = true
+            sync()
         case "shop": shop()
         case "export":
             guard let blueprint = request["blueprint"] as? [String: Any],

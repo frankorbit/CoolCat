@@ -527,7 +527,8 @@ final class ArenaView: NSView {
         if let cue = skill?.cue, phase == .rounds || phase == .faceOff {
             ArenaRise.drawTitle(cue.title, age: time - cue.start, remaining: min(cue.end, script.fightEnd) - time,
                                 left: cue.side == mine, unit: unit,
-                                tigerFinale: art?.skin == .tiger && cue.move == .finale, in: ctx)
+                                tigerFinale: art?.skin == .tiger && cue.move == .finale,
+                                icon: cue.clip.flatMap { match.playback?.pack(for: cue.side, match: match)?.icons[$0.id] }, in: ctx)
         }
         ctx.restoreGState()
     }

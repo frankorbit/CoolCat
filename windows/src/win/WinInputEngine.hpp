@@ -11,6 +11,7 @@
 #include <unordered_set>
 #include <vector>
 #include "../core/CatPhysics.hpp"
+#include "../core/DesktopState.hpp"
 
 namespace coolcat {
 
@@ -155,7 +156,9 @@ inline std::optional<PhysicalKey> mapRawInputKey(USHORT makeCode, USHORT flags, 
 /// Captures true N-key rollover make/break scancodes across typing (any IME) and games!
 class WinInputEngine final : public InputEngine {
 public:
-    int totalKeystrokesToday = 0;
+    DailyKeys keysToday{Defaults::standard(), LifeCompanion::dayKey(now())};
+    int totalKeystrokesToday() { return keysToday.total(LifeCompanion::dayKey(now())); }
+    ~WinInputEngine() { keysToday.save(); }
     bool isRawInputRegistered = false;
 
     std::function<void(PhysicalKey)> onKeyDown;
@@ -402,7 +405,7 @@ private:
             double now = mediaTime();
             lastKeyActivityTime_ = now;
             recentKeyTimes_.push_back(now);
-            totalKeystrokesToday++;
+            keysToday.pressed(LifeCompanion::dayKey(coolcat::now()));
             if (onKeyDown) onKeyDown(key);
         } else if (!isNowActive && wasActive) {
             activeKeys_.erase(key);

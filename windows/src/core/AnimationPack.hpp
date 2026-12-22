@@ -28,9 +28,29 @@ inline int num(const Json& j,const std::string& k,int missing=0) {
 inline bool token(const std::string& s) {
     return !s.empty() && s.size()<=64 && s.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")==std::string::npos;
 }
+// Swift Codable represents optional PCM samples and WebP icons as Base64.
+inline bool skillData(const Json& j,const char* key,size_t limit,Bytes& out) {
+    auto field=j.find(key);
+    if(!field || field->isNull()) return true;
+    auto text=field->asString();
+    if(!text || text->empty() || text->size()%4 || text->size()>4*((limit+2)/3)) return false;
+    constexpr std::string_view alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    uint32_t bits=0;
+    unsigned used=0,pad=0;
+    for(char c:*text) {
+        if(c=='=') { if(++pad>2) return false; continue; }
+        auto digit=alphabet.find(c);
+        if(pad || digit==alphabet.npos) return false;
+        bits=(bits<<6)|uint32_t(digit);
+        used+=6;
+        if(used>=8) {used-=8;out.push_back(uint8_t(bits>>used));}
+    }
+    return used==2*pad && out.size()<=limit && (bits&((1u<<used)-1))==0;
+}
 struct Skill {
     std::string id,slot,front,back,title;
-    int contact=0, chance=100;
+    int contact=0, chance=100,damageWeight=100;
+    Bytes icon,pcm;
     bool closeUp=false;
     std::vector<std::array<int,10>> anchors;
 };
@@ -41,13 +61,14 @@ struct Frame {
 struct Pack {
     using Ptr=std::shared_ptr<const Pack>;
     Bytes bytes;
+    std::string sha256;
     int width=0,height=0,revision=0,format=0;
     double walkStride=59.28,runStride=163.8;
     std::string id;
     std::map<std::string,std::vector<Frame>> clips;
     std::vector<Skill> skills;
     using Probe=bool (*)(const unsigned char*,size_t,int,int,bool);
-    static Ptr parse(Bytes data,int expected,const std::string& identity,Probe probe,bool full=false) {
+    static Ptr parse(Bytes data,int expected,const std::string& identity,Probe probe,bool full=false,std::string digest={}) {
         bool desktop=expected==3;
         if(data.size()<12 || data.size()>(desktop?160u:16u)*1024*1024 || !probe) return {};
         size_t n=0;
@@ -57,6 +78,7 @@ struct Pack {
         if(!header) return {};
         const auto& h=*header;
         auto p=std::make_shared<Pack>();
+        p->sha256=std::move(digest);
         p->format=num(h,"format"); p->id=str(h,"id"); p->revision=num(h,"revision");
         p->width=num(h,"size"); p->height=num(h,"height",p->width);
         if(p->format!=expected || !token(identity) || identity!=p->id || p->revision<=0) return {};
@@ -138,7 +160,10 @@ struct Pack {
                 s.id=str(j,"id"); s.title=str(j,"title"); s.front=str(j,"front"); s.back=str(j,"back");
                 s.closeUp=field(j,"closeUp").asBool().value_or(false);
                 s.slot=str(j,"slot"); s.contact=num(j,"contact"); s.chance=num(j,"chance",100);
-                if(num(j,"damageWeight",100)<25||num(j,"damageWeight",100)>400) return {};
+                s.damageWeight=num(j,"damageWeight",100);
+                if(s.damageWeight<25||s.damageWeight>400 || !skillData(j,"icon",8192,s.icon) ||
+                   !skillData(j,"pcm",16000,s.pcm) || s.pcm.size()%2) return {};
+                if(!s.icon.empty() && (s.icon.size()<16 || !probe(s.icon.data(),s.icon.size(),64,64,true))) return {};
                 if(!token(s.id)||s.title.empty()||s.title.size()>30||!p->clips.count(s.front)||
                    (s.slot!="attack"&&s.slot!="finish"&&s.slot!="opening")||s.chance<0||s.chance>100) return {};
                 for(const auto& prev:p->skills) if(prev.id==s.id) return {};

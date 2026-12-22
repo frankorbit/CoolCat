@@ -1,5 +1,6 @@
 #pragma once
 #include "ArenaMatch.hpp"
+#include <set>
 #include "ArenaRise.hpp"
 #include "VectorCat.hpp"
 #include "FightBrawlFX.hpp"
@@ -28,6 +29,55 @@ struct ArenaPlayback {
     };
     std::vector<Cue> plan;
     std::array<Pack::Ptr,2> packs;
+    Json skillPlan() const {
+        Json resources=Json::array(),casts=Json::array();
+        std::map<std::string,Pack::Ptr> ordered;
+        for(auto& pack:packs) if(pack && !pack->sha256.empty()) ordered[pack->id]=pack;
+        for(auto& kv:ordered) resources.append(Json::object().set("pet",kv.first)
+            .set("revision",kv.second->revision).set("sha256",kv.second->sha256));
+        for(auto& q:plan) if(q.skill && q.pack && ordered.count(q.pack->id))
+            casts.append(Json::object().set("id",q.skill->id).set("hitMS",int(std::round(q.hit*1000)))
+                .set("challenger",q.side==Side::challenger).set("damageWeight",q.skill->damageWeight));
+        return Json::object().set("resources",resources).set("casts",casts);
+    }
+
+    // Only the animation of the local health bars is weighted. Contacts in
+    // a ranked report are authoritative. Never modify the original script.
+    static ArenaScript healthScript(const ArenaScript& script,const Json& skills) {
+        const auto* resources=field(skills,"resources").asArray();
+        const auto* casts=field(skills,"casts").asArray();
+        if(script.ranked() || !resources || resources->size()>2 || !casts || casts->size()>7) return script;
+        auto out=script;
+        std::vector<int> weights(script.strikes.size(),100);
+        std::set<int> seen;
+        for(auto& cast:*casts) {
+            int at=num(cast,"hitMS",-1),weight=num(cast,"damageWeight");
+            auto red=field(cast,"challenger").asBool();
+            if(!red || !seen.insert(at).second || weight<25 || weight>400) return script;
+            if(at==int(std::round(1000*(ArenaScript::introEnd+.5)))) continue;
+            auto hit=std::find_if(script.strikes.begin(),script.strikes.end(),[&](const auto& s){
+                return !s.inCloud && (s.attacker==Side::challenger)==*red && std::round(1000*s.time)==at;
+            });
+            if(hit==script.strikes.end()) return script;
+            weights[hit-script.strikes.begin()]=weight;
+        }
+        for(auto side:{Side::challenger,Side::challenged}) {
+            int64_t budget=0,total=0,acc=0,given=0;
+            for(size_t i=0;i<out.strikes.size();++i) {
+                const auto& hit=script.strikes[i];
+                if(hit.attacker==side) {budget+=hit.damage;total+=hit.damage*weights[i];}
+            }
+            if(!total) continue;
+            for(size_t i=0;i<out.strikes.size();++i) {
+                auto& hit=out.strikes[i];
+                if(hit.attacker!=side) continue;
+                acc+=hit.damage*weights[i];
+                hit.damage=int(budget*acc/total-given);
+                given+=hit.damage;
+            }
+        }
+        return out;
+    }
     void prepare(const ArenaMatch& m) {
         plan.clear();
         auto identify=[](const CatProfile& p){return p.petSpec?p.petSpec->id:p.petID.value_or("");};
@@ -36,6 +86,15 @@ struct ArenaPlayback {
         pets[1-int(m.mySide)]=identify(m.opponent);
         for(int i=0;i<2;++i) packs[i]=library.get(2,pets[i]);
         const auto& script=m.script;
+        if(!script.ranked() && m.skills.isObject()) {
+            const auto* refs=field(m.skills,"resources").asArray();
+            for(auto& pack:packs) if(pack) {
+                if(!refs || refs->size()>2 || std::none_of(refs->begin(),refs->end(),[&](const Json& ref){
+                    return str(ref,"pet")==pack->id && num(ref,"revision")==pack->revision &&
+                        str(ref,"sha256")==pack->sha256;
+                })) pack.reset();
+            }
+        }
         auto cue=[&](Side side,double a,double hit,double b,const std::string& slot,size_t index,const std::string& id="") {
             auto pack=packs[int(side)];
             if(a>=hit||b<=hit) return;

@@ -54,6 +54,16 @@ class RankedArena {
             observed.clear();
             requested.clear();
         }
+        const auto& medals=array(state,"medals");
+        if (notify && accountID>0 && !medals.empty()) {
+            auto& prefs=Defaults::standard();
+            auto key="arena.medalNotice."+std::to_string(accountID);
+            auto week=integer(medals.front(),"weekStart");
+            if (week>prefs.number(key).value_or(0)) {
+                prefs.setNumber(key,double(week));
+                notify("周冠军奖章已到账！在八角笼排行榜查看");
+            }
+        }
         auto penalty=integer(state,"conductPenalty");
         if (notify && penalty>lastPenalty) notify(conductReason(state)+" · 正式赛战力 −"+std::to_string(penalty)+" · 北京时间零点恢复");
         lastPenalty=penalty;
@@ -63,13 +73,14 @@ class RankedArena {
             if (integer(m,"rulesVersion")!=2 || array(m,"fighters").size()!=2) continue;
             const auto id=text(m,"id"), phase=text(m,"phase"), key=id+phase;
             const int mine = ranked::participant(m,cloud.user.id);
+            if (boolean(m,"watchJoined")) watching.insert(id);
             if (mine>=0) observeGlove(m,ranked::number(state,"now"));
             ids.insert(id);
             if (phase!="sealed" || integer(m,"stake")>0) betting.erase(id);
             seen.insert(key);
             if (!observed.count(key)) {
                 if (phase=="invite" && mine==1 && !shortcutVisible) notify("收到正式赛战书，打开串门 → 八角笼应战");
-                if (phase=="sealed" && mine>=0) notify("应战成功，封盘后自动开播");
+                if (phase=="sealed" && mine>=0) notify("已应战，封盘后自动开播");
             }
             if (phase=="done" && (mine>=0 || watching.count(id) || integer(m,"stake")>0) &&
                 requested.insert(id).second) read(id,true);
@@ -109,10 +120,11 @@ public:
              ranked::number(m,"endsAt")+10>serverNow());
     }
 
-    std::function<void()> openFish;
+    std::function<void()> openFish,openMedals;
     void performAction(Json body) {
         const auto op=cloudjson::text(body,"op");
         const auto id=cloudjson::text(body,"id");
+        if (op=="medals") { if(openMedals) openMedals(); return; }
         if (op=="pawStore") { if(openFish) openFish(); return; }
         if (op=="watch" || op=="bet") {
             if (!cloud.connected) return;
@@ -174,17 +186,19 @@ public:
         auto value = [&](const char* key){ return std::to_string(integer(state,key)); };
         info("战力 "+value("power")+" · 经验 "+value("xp")+"/"+value("need")+" · 体力 "+value("stamina"));
         info(value("wins")+" 胜 "+value("losses")+" 负 · 正式鱼干罐 "+value("fish")+" 条");
+        if (state.find("medals")) action(root,"周冠军奖章 · "+std::to_string(array(state,"medals").size())+" 枚…",Json::object().set("op","medals"));
         if (state.find("weekStart")) {
             info("体力满 15 可参赛，体力不影响胜负");
             if (integer(state,"conductPenalty")>0) {
                 info(conductReason(state)+" · 正式赛战力 −"+value("conductPenalty")+" · 北京时间零点恢复");
             } else if (integer(state,"punchesToday")==1) info("今日已揍 1 拳，再揍会降低今天的正式赛胜率");
-            info("流派保密 · 预计胜率按本场战力计算");
+            if(boolean(state,"randomStyles")) info("对手流派保密 · 胜率已计入随机克制");
         }
         if (auto w=state.find("wallet"); w && w->isObject())
-            action(root,"爪币 "+std::to_string(integer(*w,"balance"))+" · 购买小鱼干…",Json::object().set("op","pawStore"));
-        info("攻 "+std::to_string(integer(state,"atk200")/200)+" · 防 "+std::to_string(integer(state,"def200")/200)+
-             " · 速度 "+value("speed")+" · 暴击 "+value("crit")+"% · 闪避 "+value("evade")+"%");
+            action(root,"爪币 "+std::to_string(integer(*w,"balance"))+" · 今日奖励 "+std::to_string(integer(*w,"bets"))+"/2 场 · 购买小鱼干…",Json::object().set("op","pawStore"));
+        char stats[96];
+        std::snprintf(stats,sizeof stats,"攻 %.1f · 防 %.1f",integer(state,"atk200")/200.,integer(state,"def200")/200.);
+        info(std::string(stats)+" · 速度 "+value("speed")+" · 暴击 "+value("crit")+"% · 闪避 "+value("evade")+"%");
         bool busy=false;
         for (const auto& m:array(state,"matches")) {
             const auto& cards = array(m,"fighters");
@@ -206,7 +220,7 @@ public:
                     action(root,mine==0?"撤回战书":"拒绝",command("decline"));
                 }
             } else if (phase=="sealed") {
-                builder.add(root,"围观",true,[this,id]{ performAction(Json::object().set("op","watch").set("id",id)); },watching.count(id)>0);
+                action(root,watching.count(id)?"已加入围观":"围观",command("watch"));
                 if (integer(m,"stake")>0) info("已押 "+std::to_string(integer(m,"stake"))+" 条");
                 else if (integer(state,"fish")>0) for (int i=0;i<2;i++) {
                     const auto sub=builder.submenu(root,"押 "+text(cards[i],"name"));
@@ -216,13 +230,7 @@ public:
             }
         }
         if (!busy) {
-            const char* titles[]={"均衡","迅捷","强攻","坚韧"};
-            for (int i=0;i<4;i++) {
-                std::string label=titles[i];
-                if (state.find("weekStart"))
-                    label+="   克制"+std::string(titles[(i+1)%4])+" · 被"+titles[(i+3)%4]+"克制";
-                action(root,label,Json::object().set("op","style").set("style",i),integer(state,"style")==i);
-            }
+            info(boolean(state,"randomStyles")?"应战后双方独立随机流派 · 每场重抽":"等待小聚升级随机流派规则");
             bool any=false;
             for (const auto& f:cloud.friends) if (f.online && f.ranked) {
                 action(root,"挑战 "+f.name+" · @"+f.username,Json::object().set("op","challenge").set("peer",f.id));

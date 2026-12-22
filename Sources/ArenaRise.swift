@@ -25,7 +25,7 @@ final class ArenaRise {
         return image
     }
 
-    static func drawTitle(_ name: String, age: Double, remaining: Double, left: Bool, unit: CGFloat, tigerFinale: Bool = false, in g: CGContext) {
+    static func drawTitle(_ name: String, age: Double, remaining: Double, left: Bool, unit: CGFloat, tigerFinale: Bool = false, icon: CGImage? = nil, in g: CGContext) {
         guard age > 0, remaining > 0 else { return }
         let title = riseTitle(name, age, remaining, shared == nil ? 0 : 1, left ? 1 : 0)
         let p = tigerFinale && shared != nil ? riseTigerFinaleTitle(title) : title
@@ -34,6 +34,12 @@ final class ArenaRise {
         g.scaleBy(x: unit, y: unit)
         g.translateBy(x: p.x, y: p.y)
         g.setAlpha(p.alpha)
+        if let icon {
+            g.saveGState()
+            g.scaleBy(x: 1, y: -1)
+            g.draw(icon, in: CGRect(x: -p.width/2-38, y: -17, width: 34, height: 34))
+            g.restoreGState()
+        }
         if p.index >= 0, let image = titles[Int(p.index)] {
             g.scaleBy(x: 1, y: -1)
             g.interpolationQuality = .high

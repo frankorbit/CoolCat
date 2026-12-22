@@ -38,6 +38,7 @@ struct ArenaMatch {
     std::string prepCaption = "同事们正在押注";
 
     std::optional<CatProfile> localCard;
+    Json skills;
     const std::optional<CatProfile>& homeCard() const { return leftCat ? leftCat : localCard; }
 
     bool iWon() const { return script.winner() == mySide; }

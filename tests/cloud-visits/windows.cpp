@@ -3,6 +3,7 @@
 #include "CloudVisitClient.hpp"
 #include "RankedArena.hpp"
 #include "Home.hpp"
+#include "Lottery.hpp"
 #include "VisitProtocol.hpp"
 #include <curl/curl.h>
 #include <atomic>
@@ -81,9 +82,12 @@ static void rankedMenuTests(const std::string& base) {
     client.battle = Json::object().set("power", 10);
     check(menu().size() > 1, "ranked ready");
     client.battle.set("weekStart",1797782400);
-    auto styles=menu();
-    check(std::find(styles.begin(),styles.end(),"迅捷   克制强攻 · 被均衡克制")!=styles.end(),"style cycle");
-    client.battle.set("punchesToday",1).set("conductPenalty",0);
+    client.battle.set("randomStyles",true).set("punchesToday",1).set("conductPenalty",0);
+    client.battle.set("wallet",Json::object().set("balance",15).set("bets",1));
+    auto current=menu();
+    check(std::find(current.begin(),current.end(),"爪币 15 · 今日奖励 1/2 场 · 购买小鱼干…")!=current.end(),"wallet rewards");
+    check(std::find(current.begin(),current.end(),"应战后双方独立随机流派 · 每场重抽")!=current.end() &&
+        std::none_of(current.begin(),current.end(),[](const auto& label){return label.find("被均衡克制")!=std::string::npos;}),"no style controls");
     auto warning=menu();
     check(std::find(warning.begin(),warning.end(),"今日已揍 1 拳，再揍会降低今天的正式赛胜率")!=warning.end(),"first punch warning");
     client.battle.set("abusiveToday",1).set("conductPenalty",12);
@@ -99,6 +103,70 @@ static void rankedMenuTests(const std::string& base) {
     client.connected = false;
     check(menu() == Titles{"暂未连上小聚，正在自动重试…"}, "stale battle while offline");
     std::cout << "PASS: ranked menu states and stale battle" << std::endl;
+}
+// Use a separate disposable server: dropping the ACK still spends one fish.
+static void lotteryTests(const std::string& base) {
+    using namespace cloudjson;
+    check(base.find("http://127.0.0.1:")==0,"local test server");
+    MemoryDefaults store;
+    Lottery model(store);
+    auto http=transport(base);
+    std::atomic<int> orders{0};
+    CloudVisitClient client([&](const auto& path,const auto& body,const auto& token) {
+        auto reply=http(path,body,token);
+        if(path=="battle" && body.find("buy")!=std::string::npos && ++orders==1) {
+            check(reply.code==200,"server accepted the order");
+            return CloudVisitClient::Response{0,"","lost receipt"};
+        }
+        return reply;
+    });
+    client.battleCard=[](Json& body){body.set("battleVersion",2).set("lotteryVersion",1);};
+    client.onBattle=[&](const Json& state){
+        if(model.owner!=client.user.id) model.reset(client.user.id);
+        model.apply(state);
+    };
+    client.configure(true,"device-cpp-lotto","小白","open",7);
+    client.login("alice","local-test-password");
+    waitFor("lottery state",{&client},[&]{return model.day()>0;});
+    const auto day=model.day();
+    const auto original=client.battle;
+    check(model.fish==5 && boolean(model.state,"sales"),"server balance");
+    for(auto s:{"","1","12","1234"," 12","１２３","2a0"}) check(!Lottery::valid(s),"reject invalid number");
+    auto req=Json::object().set("action","buy").set("day",day).set("number","007");
+    auto body=model.command(req);
+    check(body && !model.command(req) && text(*body,"event").size()==32,"single pending order");
+    Lottery restored(store);
+    restored.reset(model.owner);restored.apply(original);
+    check(text(*restored.command(req),"event")==text(*body,"event"),"order id survives restart");
+    bool lost=false;
+    client.battleCommand(*body,[&](const Json& result){
+        model.completed("buy",result,client.status);
+        lost=model.checking && !model.command(req);
+    });
+    waitFor("poll recovers lost purchase",{&client},[&]{return lost && text(model.state,"ticket")=="007";});
+    check(!model.checking && model.fish==4 && !model.command(req) && !model.order().isObject() && orders==1,"single charge");
+    check(!model.apply(original) && model.fish==4,"ignore stale poll");
+    std::cout<<"ROLLOVER "<<day<<std::endl;
+    client.refresh();
+    waitFor("rollover",{&client},[&]{if(!integer(model.state,"unread")) client.refresh();return integer(model.state,"unread")==1;});
+    check(model.fish==7 && model.shouldNotify() && !model.shouldNotify(),"one award and one alert");
+    auto letter=array(model.state,"letters").at(0);
+    check(text(letter,"number")=="007" && text(letter,"draw")=="070" && integer(letter,"prize")==2,"hit and prize");
+    auto read=model.command(Json::object().set("action","read").set("day",day-1));
+    check(bool(read),"read command");
+    client.battleCommand(*read,[&](const Json& result){ model.completed("read",result,client.status); });
+    waitFor("receipt",{&client},[&]{return !model.busy && integer(model.state,"unread")==0;});
+    check(model.fish==7,"read does not credit a second time");
+    auto history=model.command(Json::object().set("action","history").set("before",day-1));
+    check(bool(history),"request older tickets");
+    client.battleCommand(*history,[&](const Json& result){
+        check(result.find("letters") && array(result,"letters").empty(),"history pagination");
+        model.completed("history",result,client.status);
+    });
+    waitFor("history",{&client},[&]{return !model.busy;});
+    model.reset(2);
+    check(!model.state.isObject() && !model.order().isObject(),"switch account");
+    std::cout<<"PASS: Windows lottery + PHP, lost ACK, receipt, draw, notification, read and history"<<std::endl;
 }
 static void accountTests(const std::string& base) {
     rankedMenuTests(base);
@@ -325,7 +393,14 @@ static void interoperability(const std::string& base) {
     auto id = cloudjson::text(cloudjson::array(c.battle,"matches").front(),"id");
     bool replayed=false;
     c.battleCommand(Json::object().set("op","accept").set("id",id),[&](const Json& reply){
-        check(reply.find("match")!=nullptr,"server accepted");
+        check(reply.find("match")!=nullptr,"accepted random bout");
+        const auto& fighters=cloudjson::array(*reply.find("match"),"fighters");
+        auto own=cloudjson::integer(fighters[1],"style");
+        check(cloudjson::integer(fighters[0],"style")==-1 && own>=0 && own<4,"Swift style concealed");
+    });
+    waitFor("both locked",{&c},[&]{return cloudjson::text(c.battle,"last")==id;});
+    c.battleCommand(Json::object().set("op","read").set("id",id),[&](const Json& reply){
+        check(reply.find("match")!=nullptr,"server returned report");
         auto result=ranked::parse(*reply.find("match"),c.user.id);
         check(result && result->match.mySide==ArenaScript::Side::challenged,"C++ mirrored report");
         const auto& opponent=result->match.opponent;
@@ -388,14 +463,15 @@ static void interoperability(const std::string& base) {
               << std::endl;
 }
 int main(int argc, char** argv) {
-    check(argc == 3, "usage: check URL accounts|interop");
+    check(argc == 3, "usage: check URL accounts|interop|lottery");
     check(CloudVisitClient::cooldown({429,"busy","",17},3600)==17,"edge retry delay");
     check(CloudVisitClient::cooldown({429,"busy",""},3600)==60,"fallback retry delay");
     check(CloudVisitClient::cooldown({429,"error code: 1027",""},3600)==82800,"UTC day limit");
     check(CloudVisitClient::cooldown({429,"<title>Error 1027</title>","",5},3600)==82800,"edge HTML");
     check(CloudVisitClient::cooldown({429,"error code: 10270","",33},3600)==33,"unrelated status");
     curl_global_init(CURL_GLOBAL_DEFAULT);
-    if (std::string(argv[2]) == "accounts")
+    if (std::string(argv[2])=="lottery") lotteryTests(argv[1]);
+    else if (std::string(argv[2]) == "accounts")
         accountTests(argv[1]);
     else
         interoperability(argv[1]);

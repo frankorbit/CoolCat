@@ -21,4 +21,4 @@ build.sh 从 freestanding x64 Swift 模块生成 LLVM IR，再由 clang 按 Wind
 - 串门的普通访客和擂台技能保留与 Mac 共用的 VisitPacks、ArenaPacks。启用串门后仍检查小聚站点的两只猫索引，校验版本、长度、摘要和帧数据。实时交互和转身优先走骨骼绘制。擂台的装扮和受伤跟随帧锚点。
 - 本机测试以 CoreGraphics 承接 Windows 绘图指令。还需 Windows 真机检查 GDI+ 的裁剪、文字、按键光晕、帧率、输入监听和 WinHTTP。光晕用多层描边近似，键帽使用 Windows 字体。
 - 小老虎（tiger-v2）不依赖下载的擂台包。无包时，ArenaPlayback 按对战事件调度五招，VectorFrame 模式 4 使用 Mac 的动作骨架、命中时钟和前后景特效。开场闪避使用升台镜头。测试覆盖双方换位和排位事件，需启用 COOLCAT_VECTOR。
-- 排位战报决定技能时点和结果。Windows 播放器暂未启用自定义技能音频、图标和本地伤害权重分配。
+- 排位战报决定技能时点和结果。两端可播放技能包音效并显示招名和图标。伤害权重只调整本地演出的分段血条，不改写正式赛扣血与胜负。

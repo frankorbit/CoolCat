@@ -4,7 +4,7 @@ declare(strict_types=1);
 /** All probabilities are integer percentages. Attack and defence use units of 1/200. */
 final class BattleRules {
     const VERSION = 2; // wire format (including replays)
-    const ODDS_VERSION = 3;
+    const ODDS_VERSION = 4;
     // Each style beats the next one. No stat bonuses stack with the matchup.
     const STYLES = ['均衡','迅捷','强攻','坚韧'];
     const EDGE = 8;
@@ -132,6 +132,28 @@ final class BattleRules {
         }
         $winner = $hp[0]>$hp[1] ? 0 : 1;
         return compact('winner','endReason','events','rolls');
+    }
+
+    static function drawStyles(array $fighters): array {
+        foreach ([0,1] as $side) {
+            $fighters[$side]['style'] = random_int(0,count(self::STYLES)-1);
+        }
+        return $fighters;
+    }
+
+    // Four of the sixteen pairs favour each side, eight are neutral.
+    // Round only on the stronger side to preserve complementary payouts.
+    static function publicOdds(array $a,array $b): int {
+        $gap = self::publicGap($a,$b);
+        if (!$gap) return 5000;
+        if ($gap<0) return 10000-self::publicOdds($b,$a);
+        $a['style'] = 0;
+        $sum = 0;
+        foreach (array_keys(self::STYLES) as $style) {
+            $b['style'] = $style;
+            $sum += self::odds([$a,$b]);
+        }
+        return (int)round($sum/count(self::STYLES));
     }
 
     static function odds(array $fighters): int {

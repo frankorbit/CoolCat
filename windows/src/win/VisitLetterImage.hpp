@@ -771,6 +771,7 @@ public:
     std::function<void(Pt)> onMouseMoved;
     std::function<void()> onMouseExited;
     std::function<void(Pt)> onMouseDown;
+    std::function<void(HWND)> onButton;
     std::function<void(Pt)> onMouseUp;
     std::function<void(Pt)> onRightMouseDown;
     /// setNeedsDisplay 之后回到消息循环时调
@@ -910,6 +911,7 @@ public:
         surface->onMouseEntered = nullptr;
         surface->onMouseMoved = nullptr;
         surface->onMouseExited = nullptr;
+        surface->onButton = nullptr;
         surface->onMouseDown = nullptr;
         surface->onMouseUp = nullptr;
         surface->onRightMouseDown = nullptr;
@@ -924,6 +926,16 @@ public:
 
     LRESULT windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         switch (msg) {
+            case WM_DRAWITEM:
+                // UI Automation buttons have an existing layered drawing.
+                if (onButton) return TRUE;
+                break;
+            case WM_COMMAND:
+                if (onButton && lp && HIWORD(wp)==BN_CLICKED) {
+                    visit_win::fire(onButton,reinterpret_cast<HWND>(lp));
+                    return 0;
+                }
+                break;
             case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
             case WM_SETCURSOR:
                 if (LOWORD(lp) == HTCLIENT) {

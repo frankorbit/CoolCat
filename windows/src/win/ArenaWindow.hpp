@@ -15,6 +15,7 @@
 #include "../core/ArenaScene.hpp"
 #include "../core/CatPhysics.hpp"
 #include "VisitLetterImage.hpp"
+#include "ArenaSound.hpp"
 
 namespace coolcat {
 
@@ -42,6 +43,7 @@ public:
         }
         soundtrack(match.script,time);
         surface_->render(visit_win::toWindowsRect(frame_), unit_, [&](Canvas& ctx) { scene_.draw(ctx, match, time); });
+        effect_.advance(scene_,match,time);
         if (!surface_->isVisible()) {
             surface_->orderFront();
         } else if (CatSettings::shared().fullScreenOverlay) {
@@ -49,7 +51,7 @@ public:
         }
     }
 
-    void orderOut() { stopAudio(); surface_->hide(); }
+    void orderOut() { effect_.stopSkill(); stopAudio(); surface_->hide(); }
 
     /// 自家猫这一刻站在哪（Mac 屏幕坐标）：散场时从这儿跳出笼子、自己走回座位。time 含准备时间
     Pt myFeetOnScreen(const ArenaMatch& match, double time) const {
@@ -58,6 +60,7 @@ public:
     }
 
 private:
+    ArenaSound effect_;
     // Use a per-window device so hiding the match never stops another sound.
     MCIDEVICEID audio_=0;
     double previousPosition_=-1;

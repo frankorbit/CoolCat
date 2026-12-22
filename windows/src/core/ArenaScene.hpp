@@ -25,9 +25,16 @@ namespace coolcat {
 /// 画一场八角笼的一帧。坐标是画布单位（ArenaArt::canvas，y 朝下）；外面先按侧身小猫的画布单位缩放好
 class ArenaScene {
     animation::ArenaPlayback playback_;
+    ArenaScript health_;
     double lastTime_=-1;
     const ArenaMatch* activeMatch_=nullptr;
 public:
+    const animation::Skill* soundAt(const ArenaMatch& match,double from,double to) const {
+        for(const auto& cue:playback_.plan)
+            if(cue.skill && !cue.skill->pcm.empty() && from<cue.hit && to>=cue.hit && to-cue.hit<.12 &&
+               activeMatch_==&match) return cue.skill;
+        return nullptr;
+    }
     /// 烟尘回合的节奏（种子跟着这一场走，两边一样）和两只猫的毛色：换了一场才重算
     void prepare(const ArenaMatch& match) {
         const std::optional<std::string> left =
@@ -43,6 +50,7 @@ public:
     void draw(Canvas& ctx, const ArenaMatch& match, double rawTime) {
         if (activeMatch_!=&match || rawTime<lastTime_ || !brawl_ || brawlSeed_!=match.script.seed) {
             playback_.prepare(match);
+            health_=animation::ArenaPlayback::healthScript(match.script,match.skills);
             activeMatch_=&match;
         }
         lastTime_=rawTime;
@@ -231,8 +239,8 @@ public:
                 ArenaArt::Plate result;
                 result.name = name;
                 result.power = power;
-                result.health = script.health(side, time);
-                result.trailing = script.health(side, time - 0.5);
+                result.health = health_.health(side, time);
+                result.trailing = health_.health(side, time - 0.5);
                 result.red = side == ArenaScript::Side::challenger;
                 const auto n = static_cast<size_t>(script.strikeCount(time));
                 if (n>0 && n<=script.rageAfter.size()) result.rage = script.rageAfter[n-1][result.red ? 0 : 1];
@@ -285,7 +293,8 @@ public:
         if(live && phase<ArenaScript::Phase::lift) ArenaRise::live(ctx,match,time,title,&plates);
         if(cue && (phase==ArenaScript::Phase::rounds || phase==ArenaScript::Phase::faceOff))
             ArenaRise::drawTitle(ctx,title,time-cue->start,std::min(cue->end,script.fightEnd())-time,
-                                 cue->side==mine, cue->tiger==animation::ArenaPlayback::TigerMove::finale);
+                                 cue->side==mine, cue->tiger==animation::ArenaPlayback::TigerMove::finale,
+                                 cue->skill?&cue->skill->icon:nullptr);
         ctx.restoreGState();
     }
 

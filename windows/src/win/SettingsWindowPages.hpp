@@ -97,23 +97,22 @@ public:
     virtual void visitSettingsChanged() = 0;
     virtual void setVisitDoor(VisitDoorMode door) = 0;
     virtual void setFocusMode(bool on) = 0;
-    /// 会议模式（Windows 手动开关，不自动检测麦克风）
-    virtual bool meetingOn() const = 0;
-    virtual void setMeetingOn(bool on) = 0;
+    virtual std::string meetingStatus() const { return "未检测到会议"; }
     virtual std::vector<VisitPeerSummary> visitPeers() const = 0;
     /// 局域网出了什么问题；nullopt = 正常
     virtual std::optional<std::string> visitProblem() const = 0;
     virtual void visit(const std::string& peerID) = 0;
+    virtual void launchShortcut(const std::string& key) = 0;
     virtual void sendNote(const std::string& peerID) = 0;
 };
 
 // MARK: - 分页
 
-enum class SettingsPane { general, appearance, interaction, social, bond, music, life, meeting, claude, codex, agy, about };
+enum class SettingsPane { shortcuts, general, appearance, interaction, social, bond, music, life, meeting, claude, codex, agy, about };
 
 inline const std::vector<SettingsPane>& SettingsPaneAllCases() {
     static const std::vector<SettingsPane> all = {
-        SettingsPane::general, SettingsPane::appearance, SettingsPane::interaction, SettingsPane::social, SettingsPane::bond,
+        SettingsPane::shortcuts, SettingsPane::appearance, SettingsPane::general, SettingsPane::interaction, SettingsPane::social, SettingsPane::bond,
         SettingsPane::music,   SettingsPane::life,       SettingsPane::meeting,     SettingsPane::claude,
         SettingsPane::codex,   SettingsPane::agy,        SettingsPane::about};
     return all;
@@ -121,6 +120,7 @@ inline const std::vector<SettingsPane>& SettingsPaneAllCases() {
 
 inline const char* paneTitle(SettingsPane pane) {
     switch (pane) {
+        case SettingsPane::shortcuts: return "快捷入口";
         case SettingsPane::general: return "通用";
         case SettingsPane::appearance: return "外观";
         case SettingsPane::interaction: return "互动";
@@ -143,6 +143,7 @@ inline COLORREF paneTint(SettingsPane pane) {
         return RGB(static_cast<int>(r * 255), static_cast<int>(g * 255), static_cast<int>(b * 255));
     };
     switch (pane) {
+        case SettingsPane::shortcuts: return rgb(1.0,0.56,0.14);
         case SettingsPane::general: return rgb(0.55, 0.56, 0.60);
         case SettingsPane::appearance: return rgb(0.98, 0.58, 0.20);
         case SettingsPane::interaction: return rgb(0.26, 0.62, 0.98);
@@ -162,6 +163,7 @@ inline COLORREF paneTint(SettingsPane pane) {
 /// 侧栏图标里的白色小字（SF Symbols 没有：用单色 emoji / 符号）
 inline const wchar_t* paneGlyph(SettingsPane pane) {
     switch (pane) {
+        case SettingsPane::shortcuts: return L"▦";
         case SettingsPane::general: return L"⚙";      // ⚙
         case SettingsPane::appearance: return L"\U0001F3A8";  // 🎨
         case SettingsPane::interaction: return L"\U0001F446";  // 👆
@@ -692,7 +694,27 @@ inline PageSpec appearancePage(SettingsContext& ctx) {
         ctx.host.shellSettingsChanged();
     }));
     page.sections.push_back(std::move(keyboard));
-    Section shortcuts = section("键盘旁的快捷键", "点图标展开，再点一次、点空白处或按 Esc 收起。");
+    return page;
+}
+
+inline PageSpec shortcutsPage(SettingsContext& ctx) {
+    const auto& settings=CatSettings::shared();
+    PageSpec page;
+    page.title=paneTitle(SettingsPane::shortcuts);
+    auto menu=section("快捷菜单","关闭入口后，仍可在这里打开。右键小猫也能展开快捷菜单。");
+    menu.rows.push_back(infoRow("fixed","桌面固定显示","邮件    八角笼    设置"));
+    auto option=[&](std::string key,std::string label,bool value,void(CatSettings::*setter)(bool)) {
+        auto row=toggleRow(key,label,"",value,[setter](bool on){(CatSettings::shared().*setter)(on);});
+        row.buttons={"打开"};
+        row.onOpen=[&ctx,key](int){ctx.host.launchShortcut(key);};
+        menu.rows.push_back(std::move(row));
+    };
+    option("visit","串门",settings.showVisitShortcut,&CatSettings::setShowVisitShortcut);
+    option("nest","小窝",settings.showNestShortcut,&CatSettings::setShowNestShortcut);
+    option("shop","商店",settings.showShopShortcut,&CatSettings::setShowShopShortcut);
+    option("breaker","桌面破坏赛",settings.showBreakerShortcut,&CatSettings::setShowBreakerShortcut);
+    page.sections.push_back(std::move(menu));
+    Section shortcuts=section("快捷键布局");
     shortcuts.rows.push_back(segmentedRow("shortcutTheme","菜单风格","",{"像素街机","美式漫画贴纸","奶油风"},
         settings.shortcutTheme,[](int i){ CatSettings::shared().setShortcutTheme(i); }));
     shortcuts.rows.push_back(segmentedRow("shortcutSide","靠近键盘哪一侧","",{"自动","左侧","右侧"},
@@ -716,26 +738,6 @@ inline PageSpec appearancePage(SettingsContext& ctx) {
     shortcuts.rows.push_back(actionRow("shortcutReset","快捷键布局","数值越大，离键盘越远或位置越高",{"恢复默认"},[](int){
         auto& s=CatSettings::shared();
         s.setShortcutSide(0); s.setShortcutSize(100); s.setShortcutGap(0); s.setShortcutLift(0);
-    }));
-    shortcuts.rows.push_back(toggleRow("showNestShortcut","小窝","",settings.showNestShortcut,
-        [](bool on){ CatSettings::shared().setShowNestShortcut(on); }));
-    shortcuts.rows.push_back(toggleRow("showBreakerShortcut","桌面破坏赛","",settings.showBreakerShortcut,
-        [](bool on){ CatSettings::shared().setShowBreakerShortcut(on); }));
-    shortcuts.rows.push_back(toggleRow("showShopShortcut","商店","",settings.showShopShortcut,
-        [](bool on){ CatSettings::shared().setShowShopShortcut(on); }));
-    shortcuts.rows.push_back(toggleRow("showToolsShortcut","常用操作（也可右键小猫）","",settings.showToolsShortcut,
-        [](bool on){ CatSettings::shared().setShowToolsShortcut(on); }));
-    shortcuts.rows.push_back(toggleRow("showMailShortcut", "信箱", "", settings.showMailShortcut, [&ctx](bool on) {
-        CatSettings::shared().setShowMailShortcut(on);
-        ctx.host.shellSettingsChanged();
-    }));
-    shortcuts.rows.push_back(toggleRow("showArenaShortcut", "擂台", "", settings.showArenaShortcut, [&ctx](bool on) {
-        CatSettings::shared().setShowArenaShortcut(on);
-        ctx.host.shellSettingsChanged();
-    }));
-    shortcuts.rows.push_back(toggleRow("showVisitShortcut", "串门", "", settings.showVisitShortcut, [&ctx](bool on) {
-        CatSettings::shared().setShowVisitShortcut(on);
-        ctx.host.shellSettingsChanged();
     }));
     page.sections.push_back(std::move(shortcuts));
     return page;
@@ -1276,17 +1278,16 @@ inline PageSpec lifePage(SettingsContext& ctx) {
     return page;
 }
 
-/// macOS 是看麦克风 / 摄像头有没有人在用自动进会议模式；Windows 改成你手动开关（菜单里也有「🎧 会议模式」）
 inline PageSpec meetingPage(SettingsContext& ctx) {
     const CatSettings& settings = CatSettings::shared();
     SettingsHost& host = ctx.host;
     PageSpec page;
     page.title = paneTitle(SettingsPane::meeting);
     Section meeting = section("开会时");
-    meeting.rows.push_back(toggleRow("meetingOn", "会议模式",
-                                     "开着时小猫戴上耳麦安静陪你，打字太猛提醒「嘘」，同事的猫来串门会知道你在开会；开完会记得关掉",
-                                     host.meetingOn(), [&host](bool on) { host.setMeetingOn(on); }));
-    meeting.rows.push_back(toggleRow("shush", "会议模式下打字太猛提醒「嘘」🤫", "", settings.keyboardNoiseReminder,
+    meeting.rows.push_back(infoRow("meetingStatus","当前",host.meetingStatus()));
+    meeting.rows.push_back(toggleRow("meetingMode","开麦戴耳麦、开摄像头先洗脸","",
+        settings.meetingMode,[](bool on){ CatSettings::shared().setMeetingMode(on); }));
+    meeting.rows.push_back(toggleRow("shush", "开麦时打字太猛提醒「嘘」🤫", "", settings.keyboardNoiseReminder,
                                      [](bool on) { CatSettings::shared().setKeyboardNoiseReminder(on); }));
     page.sections.push_back(std::move(meeting));
     Section demo;
@@ -1473,6 +1474,11 @@ inline PageSpec socialPage(SettingsContext& ctx) {
     }
     account.rows.push_back(infoRow("cloudStatus","连接状态",cloud.status,cloud.connected?Tone::green:Tone::secondary));
     page.sections.push_back(std::move(account));
+    auto mail=section("邮件");
+    mail.rows.push_back(toggleRow("lotteryAlert","开奖提醒","关闭后仍会收到开奖信，奖金自动入账。",
+        Defaults::standard().boolean("CoolCat.Lottery.alert").value_or(true),
+        [](bool on){ Defaults::standard().setBool("CoolCat.Lottery.alert",on); }));
+    page.sections.push_back(std::move(mail));
     if(!cloud.loggedIn)return page;
     auto privacy=section("可见范围","私密：仅好友可见。公开：在用户广场发现其他公开用户；仍需双方成为好友，才能串门。此设置不改变局域网发现。");
     auto mode=segmentedRow("cloudVisibility","账号可见性","默认私密",{"私密 · 仅好友","公开"},cloud.visibility=="public"?1:0,
@@ -1526,6 +1532,7 @@ inline PageSpec socialPage(SettingsContext& ctx) {
 
 inline PageSpec buildPage(SettingsPane pane, SettingsContext& ctx) {
     switch (pane) {
+        case SettingsPane::shortcuts: return shortcutsPage(ctx);
         case SettingsPane::general: return generalPage(ctx);
         case SettingsPane::appearance: return appearancePage(ctx);
         case SettingsPane::interaction: return interactionPage(ctx);

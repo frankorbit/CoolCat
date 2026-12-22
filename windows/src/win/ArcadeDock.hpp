@@ -10,6 +10,8 @@
 #include "WinInputEngine.hpp"
 #include "PaperIcons.hpp"
 #include "ArcadeSkin.hpp"
+#include "LotteryWindow.hpp"
+#include "../core/QuickMenu.hpp"
 
 namespace coolcat {
 class ArcadeDock {
@@ -28,6 +30,24 @@ class ArcadeDock {
     CloudVisitClient& cloud;
     std::function<void(SettingsPane)> settings;
     Action enable;
+    std::shared_ptr<LotteryWindow> lottery;
+    static constexpr int ticketHit=QuickLayout::ticket;
+    std::string selectedPeer;
+    bool challenges=false,arenaActions=false;
+    int beforeChallenges=0,beforeStandings=0;
+    QuickLayout quick() const {
+        const auto& s=CatSettings::shared();
+        return {!cloud.loggedIn || lottery->model.state.isObject(),s.showVisitShortcut,s.showNestShortcut,s.showShopShortcut,s.showBreakerShortcut};
+    }
+    std::string ticketSubtitle() const {
+        auto& model=lottery->model;
+        auto number=cloudjson::text(model.state,"ticket");
+        if(!cloud.loggedIn) return "登录小聚后选号";
+        if(!model.state.isObject()) return "等待小聚同步";
+        if(!number.empty()) return number+" · 明日 00:00 开奖";
+        if(!cloud.connected) return "离线中 · 查看票根";
+        return cloudjson::boolean(model.state,"sales")?"每天一张 · 1 条小鱼干":"暂停购买 · 查看票根";
+    }
     VisitLayeredSurface rail, popup, announcement{true};
     VisitLayeredSurface flight{true}, ringside;
     CCWatchCard watch{};
@@ -39,7 +59,7 @@ class ArcadeDock {
 
     std::unique_ptr<VisitBubbleWindow> reader;
     double openedAt=0;
-    bool podium=false, showingMedals=false, showingBets=false, arenaFromMenu=false;
+    bool podium=false, showingBets=false, arenaFromMenu=false;
     int64_t viewer=0;
     double stamp=0, started=0, elapsed=0;
     std::set<std::string> seen;
@@ -125,6 +145,8 @@ class ArcadeDock {
                          int(integer(m,"side")),rankedArena.joined(id),rankedArena.pending(id),available.size()>1,0};
         if (m.find("pawEligible")) next.paw=boolean(m,"pawEligible")?2:1;
         next.reward=int(integer(m,"pawReward"));
+        next.watchDraw=boolean(m,"watchDraw");
+        next.watchFish=m.find("watchFish")?int(integer(m,"watchFish")):-1;
         next.participant=ranked::participant(m,cloud.user.id)>=0;
         if (auto stats=m.find("support"); stats && stats->isObject()) {
             next.hasSupport=1;
@@ -245,8 +267,24 @@ class ArcadeDock {
         }
         return result;
     }
+    int toolsHeight() const { return grid()?quick().height:ccToolsHeight(0,toolCount()); }
+    int toolAt(Pt p) const {
+        return grid()?quick().hit(p.x,p.y):ccHitTool(0,toolCount(),int(p.x),int(p.y));
+    }
     void tapTool(Pt p) {
-        int i=ccHitTool(grid(),toolCount(),int(p.x),int(p.y));
+        int i=toolAt(p);
+        if(grid()) {
+            if(i==ticketHit) { openLottery(); return; }
+            if(i==QuickLayout::go) { select(visit);return; }
+            if(i==QuickLayout::room || i==QuickLayout::store || i==QuickLayout::garage) {
+                auto open=i==QuickLayout::room?showNest:i==QuickLayout::store?showShop:showBreaker;
+                select(none); if(open) open();return;
+            }
+            if(i==QuickLayout::settings) { select(none);settings(SettingsPane::shortcuts);return; }
+            if(i==QuickLayout::focus && dispatch && tool(i).id) {
+                dispatch(tool(i).id);popupDirty=true;return;
+            }
+        }
         if(!grid() && (p.y<44 || (p.y>=ccToolsHeight(0,toolCount())-32 && p.x<176))) {
             stack.pop_back();
         } else if(i>=0) {
@@ -266,14 +304,19 @@ class ArcadeDock {
         }
         popupDirty=true;
     }
+    int panelHeight() const {return ccHeight(count())+(arenaActions?8:0);}
     int pages() const { return std::max(1,(int(rows.size())+2)/3); }
     int count() const { return std::min(3,int(rows.size())-page*3); }
     void select(Key key) {
-        if(key==visit || key==arena) cloud.refreshSocial();
+        if(lottery->visible()) lottery->hide();
+        if(key==visit || key==arena || key==mail) cloud.refreshSocial();
         rankedArena.glove.offer=0;
         autoInvite.clear();
         closeLetter();
-        podium=showingMedals=showingBets=false;
+        selectedPeer.clear();
+        challenges=arenaActions=false;
+        beforeChallenges=beforeStandings=0;
+        podium=showingBets=false;
         arenaFromMenu=false;
         stack.clear();
         dispatch={};
@@ -303,11 +346,20 @@ class ArcadeDock {
     }
     void inbox() {
         visits.mailbox.markRead();
-        footer="最近的带话与回信";
-        if (visits.mailbox.letters().empty()) {
+        footer="好友来信与开奖通知";
+        auto& data=lottery->model.state;
+        auto letters=[&](bool unread) {
+            for(const auto& letter:cloudjson::array(data,"letters")) {
+                if((cloudjson::integer(letter,"seen")==0)!=unread) continue;
+                int day=int(cloudjson::integer(letter,"day"));
+                add("鱼干彩票开奖",Lottery::date(day)+" 期",0,unread?"拆信":"查看",unread?1:2,
+                    [this,day,fromPage=page]{ openLottery(day,fromPage); });
+            }
+        };
+        letters(true);
+        if (visits.mailbox.letters().empty() && cloudjson::array(data,"letters").empty()) {
             add("还没有来信","去好友家串门吧",0,"串门",2,[this]{
-                if (CatSettings::shared().showVisitShortcut) select(visit);
-                else settings(SettingsPane::interaction);
+                openGuests();
             });
         }
         for (const auto& letter:visits.mailbox.letters()) {
@@ -315,6 +367,9 @@ class ArcadeDock {
             const auto from=letter.from;
             add(from,letter.text,avatar(from),"拆信",2,[this,date,from]{ readLetter(date,from); });
         }
+        letters(false);
+        if(cloudjson::boolean(data,"more"))
+            add("往期开奖","查看更早的开奖信",0,"往期",2,[this,fromPage=page]{openLottery(-1,fromPage);});
     }
     void guests() {
         footer="附近的小猫和小聚好友";
@@ -331,12 +386,22 @@ class ArcadeDock {
         else if (visits.isOut()) add("小猫出门了","叫它回家吧",3,"召回",2,[this]{ visits.recall(true); });
         else if (staysHome(s.visitDoorMode)) add("不合群模式","暂时不能出门",2,"设置",2,[this]{ settings(SettingsPane::interaction); });
         else for (const auto& p:visits.peers()) if (p.canVisit()) {
-            add(p.name,p.canKnock()?"需先敲门":"欢迎串门",avatar(p.id),p.canKnock()?"敲门":"串门",1,[this,id=p.id]{
+            if(selectedPeer.empty()) {
+                add(p.name,p.canKnock()?"需先敲门":"欢迎串门",avatar(p.id),"选择",2,[this,id=p.id]{
+                    select(visit);selectedPeer=id;down=true;
+                });
+                continue;
+            }
+            if(selectedPeer!=p.id) continue;
+            add(p.name,p.canKnock()?"需先敲门":"去好友家玩",avatar(p.id),p.canKnock()?"敲门":"串门",1,[this,id=p.id]{
                 for (const auto& target:visits.peers()) if (target.id==id && target.canVisit()) {
                     if (visits.visit(target)) return;
                     break;
                 }
                 if (visits.onNotice) visits.onNotice("暂时不能出门");
+            });
+            if(p.acceptsLetters()) add("给好友带话","写信或附上一张图",0,"写信",2,[this,id=p.id]{
+                if(sendNote) sendNote(id);
             });
         }
         if (rows.empty()) add("暂无可拜访的小猫","管理小聚好友",2,"好友",2,[this]{ settings(SettingsPane::social); });
@@ -358,24 +423,9 @@ class ArcadeDock {
         }
         if (rows.empty()) add("赌神虚位以待","押注后，赛果揭晓即可上榜",1);
     }
-    void medalRows(const Json& state) {
-        using namespace cloudjson;
-        const auto& medals=array(state,"medals");
-        footer="每周一 00:00 北京时间结算";
-        add("周冠军奖章 · "+std::to_string(medals.size()),"每周第一名获一枚",8,"返回周榜",2,[this]{ openStandings(); });
-        if (medals.empty()) add("等待首枚奖章","同胜场时负场少的猫排名更高",1);
-        for (const auto& medal:medals) {
-            std::time_t date=integer(medal,"weekStart")+28800;
-            std::tm monday{};
-            gmtime_s(&monday,&date);
-            char stamp[32]{};
-            std::strftime(stamp,sizeof stamp,"%Y.%m.%d",&monday);
-            auto record=std::to_string(integer(medal,"wins"))+" 胜  "+std::to_string(integer(medal,"losses"))+" 负";
-            rows.push_back({std::string(stamp)+" 周",record,8,"八角笼之王",1,{}});
-        }
-    }
     void battles() {
         using namespace cloudjson;
+        arenaActions=false;
         footer="小聚正式赛";
         const auto& state=cloud.battle;
         const auto social=[this]{ settings(SettingsPane::social); };
@@ -386,12 +436,11 @@ class ArcadeDock {
         const auto mineRank=integer(state,"myRank");
         if (podium) {
             if (showingBets) return betRows(state.find("betBoard"));
-            if (showingMedals && state.find("medals")) return medalRows(state);
             if (!state.find("leaders")) return add("排行榜暂不可用","等待小聚服务更新",1);
             footer=mineRank>0?"我的排名  第 "+std::to_string(mineRank)+" 名":"我还未上榜";
             if (state.find("medals")) {
                 add("周冠军奖章 · "+std::to_string(array(state,"medals").size()),"周一零点结算",8,"查看",1,
-                    [this]{ openStandings(); showingMedals=true; });
+                    [this]{ openMedals(); });
             }
             int place=0;
             for (const auto& player:array(state,"leaders")) {
@@ -409,8 +458,8 @@ class ArcadeDock {
             return [this,op,id]{ rankedArena.performAction(Json::object().set("op",op).set("id",id)); };
         };
         if(auto w=state.find("wallet"); autoInvite.empty() && w && w->isObject())
-            add("正式鱼干罐 · "+std::to_string(integer(state,"fish"))+" 条","爪币 "+std::to_string(integer(*w,"balance"))+
-                " · 今日奖励 "+std::to_string(integer(*w,"bets"))+"/2 场",5,"买鱼干",1,rankedArena.openFish);
+            add("鱼干 "+std::to_string(integer(state,"fish"))+" · 爪币 "+std::to_string(integer(*w,"balance")),
+                "战力 "+std::to_string(integer(state,"power"))+" · 体力 "+std::to_string(integer(state,"stamina")),5,"买鱼干",1,rankedArena.openFish);
         if (autoInvite.empty() && integer(state,"conductPenalty")>0) {
             add("正式赛战力 −"+std::to_string(integer(state,"conductPenalty")),conductReason(state)+" · 零点恢复",1);
         } else if (autoInvite.empty() && integer(state,"punchesToday")==1) {
@@ -442,7 +491,12 @@ class ArcadeDock {
                 if (phase=="invite") {
                     if (mine==1) add(name,"发来战书 · "+time,1,"应战",1,command("accept",id));
                     add(name,mine==1?"婉拒这次挑战":"等待应战 · "+time,1,mine==1?"拒绝":"撤回",2,command("decline",id));
-                } else add(name,"即将开赛 · "+time,1,"查看",2,[this,id]{ skipped.erase(id); preferred=id; });
+                } else {
+                    const char* styles[]={"均衡","迅捷","强攻","坚韧"};
+                    auto own=integer(cards[mine],"style");
+                    std::string status=boolean(state,"randomStyles") && own>=0 && own<4?std::string("抽到")+styles[own]:"即将开赛";
+                    add(name,status+" · "+time,1,"查看",2,[this,id]{ skipped.erase(id); preferred=id; });
+                }
                 std::rotate(rows.begin(),rows.begin()+index,rows.end());
             } else if (phase=="sealed") {
                 const auto stake=integer(m,"stake");
@@ -454,6 +508,10 @@ class ArcadeDock {
         const auto& s=CatSettings::shared();
         if (!autoInvite.empty()) return;
         const bool busy=occupied.count(cloud.user.id)>0;
+        arenaActions=!busy;
+        if(busy) challenges=false;
+        if(challenges) rows.clear();
+        auto beforeFriends=rows.size();
         if (!busy && !s.visits) {
             add("串门未开启","正式赛需开启串门",2,"开启",1,enable);
         } else if (!busy && staysHome(s.visitDoorMode)) {
@@ -465,9 +523,7 @@ class ArcadeDock {
                 rankedArena.performAction(Json::object().set("op","challenge").set("peer",id));
             });
         }
-        if (rows.empty()) add("暂无可挑战好友","邀请好友上线",3,"好友",2,social);
-        const auto last=text(state,"last");
-        if (!last.empty()) add("最近一场","正式赛战报",6,"回放",2,command("read",last));
+        if (!busy && rows.size()==beforeFriends) add("暂无可挑战好友","邀请好友上线",3,"好友",2,social);
     }
 
     static void stadiumArt(void* ctx,int x,int y,int w,int h) {
@@ -535,10 +591,10 @@ class ArcadeDock {
         };
         if (spectator) {
             using Caption=decltype(label);
-            ccDrawWatch(skin,watch,watchHover,red.c_str(),blue.c_str(),stadiumArt,gloveArt,&label,
-                [](void* ctx,const char* title,int x,int y,int w,int size,uint32_t color) {
-                    (*static_cast<Caption*>(ctx))(title,float(x),float(y),float(w),float(size),color,true);
-                });
+            CCWatchLabel caption=[](void* ctx,const char* title,int x,int y,int w,int size,uint32_t color) {
+                (*static_cast<Caption*>(ctx))(title,float(x),float(y),float(w),float(size),color,true);
+            };
+            ccDrawWatch(skin,watch,watchHover,red.c_str(),blue.c_str(),stadiumArt,gloveArt,&label,caption);
             return;
         }
         if (panel && !autoInvite.empty()) {
@@ -582,48 +638,83 @@ class ArcadeDock {
         if (!panel) {
             for (int i=0;i<int(keys.size());++i) {
                 const auto k=keys[i];
-                ccDrawKey(skin,i*44,k,k==selected || k==homeKey,railHover==i,badges[k]);
-                if (railHover==i && (k==nest || k==shop || k==breaker || k==visit)) {
-                    auto colors=ccMarketColors(theme);
-                    ccRound(skin,3,i*44+6,33,26,7,colors.button,colors.ink,1);
-                    label(k==homeKey?"收起":k==nest?"小窝":k==shop?"商店":k==breaker?"战车":"串门",3,i*44+19,33,13,colors.buttonInk,true);
+                if(k==tools) {
+                    const bool active=selected==tools || selected==visit;
+                    const int y=i*44;
+                    const auto fill=theme==0?(active?0xff68c1:railHover==i?0x99eaff:0x9a8fff):
+                        theme==1?(active?0x36edc7:railHover==i?0xffef77:0xffffff):(active?0xffca78:railHover==i?0xffefd4:0xffe6c1);
+                    ccRound(skin,2,y+3,38,37,10,theme==2?0xad673c:primary,0,0);
+                    ccRound(skin,1,y+1,37,35,9,fill,theme==2?0xfff7de:primary,2);
+                    label("⚙",1,y+18,37,25,primary,true);
+                    continue;
                 }
+                ccDrawKey(skin,i*44,k,k==selected,railHover==i,badges[k]);
                 if (badges[k]) label(k==mail?std::to_string(badges[k]):"!",24,i*44+8,19,10,CCWhite,true);
             }
             return;
         }
         if(selected==tools) {
-            const int h=ccToolsHeight(grid(),toolCount());
+            const int h=toolsHeight();
             ccBackdrop(skin,h,3);
             label(grid()?"常用操作":"‹ 返回 · "+stack.back().title,52,22,theme==1?122:193,grid()?21:16,theme?primary:CCWhite);
-            const char* labels[]={"喂小鱼干","专注模式","番茄钟","串门","设置","重置位置","隐藏小猫","更多"};
+            if(grid()) {
+                auto edge=theme==2?0xb36a39u:primary;
+                ccRound(skin,192,10,76,25,11,0xffedaf,0x653517,1);
+                ccToolIcon(skin,196,10,0);
+                std::string balance="—";
+                if(lottery->model.state.isObject()) balance=std::to_string(lottery->model.fish)+" 条";
+                else if(cloud.loggedIn && cloud.battle.find("fish")) balance=std::to_string(cloudjson::integer(cloud.battle,"fish"))+" 条";
+                label(balance,220,22,45,12,0x563119,true);
+                const char* names[]={"喂食","专注","","串门","全部设置","小窝","商店","桌面破坏赛"};
+                const auto layout=quick();
+                for(auto t:layout.tiles) {
+                    int x=t.x,y=t.y,w=t.w,i=t.slot;
+                    if(i==ticketHit) {
+                        ccRound(skin,x+1,y+3,w,55,12,edge,0,0);
+                        ccRound(skin,x,y,w,55,12,rowHover==i?0xffdb74:0xffe5a3,edge,2);
+                        ccRound(skin,x+9,y+10,37,35,10,0xffb94b,0x88471a,1);
+                        ccToolIcon(skin,x+16,y+15,0);
+                        label("鱼干彩票",70,y+18,140,17,0x49270e);
+                        label(ticketSubtitle(),70,y+39,151,12,0x75411b);
+                        for(int j=0;j<6;j++) ccRound(skin,228,y+6+j*8,2,4,1,0xbf8245,0,0);
+                        label("›",234,y+25,28,24,0x643012,true);
+                        continue;
+                    }
+                    bool focus=i==1 && CatSettings::shared().focusMode;
+                    ccToolTile(skin,x,y,w,rowHover==i,focus || (i>=5 && i-1==homeKey),tool(i).enabled);
+                    if(i==3) ccIcon(skin,x+5,y+2,3);
+                    else if(i==5 || i==6) ccMarketKey(skin,x+5,y+2,i==6);
+                    else if(i==7) {
+                        ccRound(skin,x+12,y+9,16,11,4,0x99eee2,primary,2);
+                        ccRound(skin,x+7,y+16,26,9,4,0xffaa3d,primary,2);
+                        for(int j=0;j<2;j++)ccRound(skin,x+9+j*14,y+21,8,8,4,primary,0,0);
+                    } else ccToolIcon(skin,x+9,y+6,i);
+                    if(i==2) continue;
+                    int inset=i==1?36:40;
+                    label(focus?"取消专注":names[i],x+inset,y+18,w-inset-4,15,primary);
+                    if(i==4) label("›",235,y+17,24,20,primary,true);
+                }
+                return;
+            }
             for(int i=0;i<toolCount();i++) {
                 const auto& item=tool(i);
-                int x=12+(grid()?i%2*132:0),y=48+(grid()?i/2:i)*44,w=grid()?126:258;
-                ccToolTile(skin,x,y,w,rowHover==i,item.checked,item.enabled);
-                std::string title=item.title;
-                if(grid()) {
-                    ccToolIcon(skin,x+8,y+6,i);
-                    title=i==1 && item.checked?"取消专注":labels[i];
-                } else if(item.checked) title="✓ "+title;
-                const bool arrow=!item.children.empty();
-                int inset=grid()?37:10;
-                label(title,x+inset,y+18,w-inset-(arrow?16:6),grid()?15:13,item.enabled?primary:muted);
-                if(arrow) label("›",x+w-15,y+17,14,18,primary);
+                int y=48+i*44;
+                ccToolTile(skin,12,y,258,rowHover==i,item.checked,item.enabled);
+                label((item.checked?"✓ ":"")+item.title,22,y+18,233,13,item.enabled?primary:muted);
             }
-            label(grid()?tool(0).title:"‹ 返回上一级",16,h-20,grid()?248:152,12,muted);
+            label("‹ 返回上一级",16,h-20,152,12,muted);
             if(toolPages()>1) label("◀   "+std::to_string(stack.back().page+1)+"/"+std::to_string(toolPages())+"   ▶",176,h-20,94,13,primary,true);
             return;
         }
-        ccBackdrop(skin,ccHeight(count()),selected);
+        ccBackdrop(skin,panelHeight(),selected);
         if (podium) {
             ccStandingTabs(skin,showingBets);
             label(cloud.battle.find("weekStart")?"正式周榜":"正式赛榜",47,22,67,14,primary,true);
             label("赌神榜",114,22,67,14,primary,true);
         } else label(selected==mail?"小猫信箱":selected==arena?"小猫擂台":"小猫串门",52,22,210,21,theme?primary:CCWhite);
-        if (selected==arena) {
+        if (selected==arena || selected==visit) {
             ccArenaTab(skin);
-            label(podium?"‹ 返回":"排行榜",190,22,78,14,0x4f2409,true);
+            label(podium || selected==visit?"‹ 返回":"排行榜",190,22,78,14,0x4f2409,true);
         }
         for (int i=0;i<count();i++) {
             const auto& r=rows[page*3+i];
@@ -634,8 +725,14 @@ class ArcadeDock {
             label(r.detail,60,y+39,r.tone?134:202,13,muted);
             label(r.button,198,y+26,66,podium?10:r.button=="押注围观"?13:15,r.tone==1||theme?CCWhite:primary,true);
         }
-        const int y=ccHeight(count())-20;
-        label(footer,16,y,pages()>1?159:248,12,muted);
+        const int y=panelHeight()-(arenaActions?24:20);
+        if(arenaActions) {
+            for(int i=0;i<2;i++) {
+                int x=14+i*84;
+                ccRound(skin,x,y-10,76,20,8,theme==2?0xffda9d:0xa6f3e7,primary,1);
+                label(i?"战报":challenges?"‹ 赛况":"发起挑战",x,y,76,12,primary,true);
+            }
+        } else label(footer,16,y,pages()>1?159:248,12,muted);
         if (pages()>1) label("◀   "+std::to_string(page+1)+"/"+std::to_string(pages())+"   ▶",176,y,94,13,primary,true);
     }
 public:
@@ -662,7 +759,23 @@ public:
         }
     }
     Action showTools,showNest,showShop,showBreaker;
-    bool socialVisible() const { return selected==visit || selected==arena; }
+    std::function<void(const std::string&)> sendNote;
+    void openMedals() {
+        if(!cloud.loggedIn || !cloud.battle.find("medals")) return;
+        select(none);
+        lottery->show(-2,[this]{openStandings();});
+    }
+    bool socialVisible() const { return selected==visit || selected==arena || selected==mail || lottery->visible(); }
+    void openLottery(int day=0,int fromPage=0) {
+        select(none);
+        lottery->sync();
+        if(!lottery->model.state.isObject()) { settings(SettingsPane::social);return; }
+        lottery->show(day,[this,day,fromPage] {
+            if(day) { select(mail);page=fromPage;down=true; }
+            else if(showTools) showTools();
+        });
+    }
+    void openGuests() {select(visit);down=true;}
     void openStandings() {
         select(arena);
         podium=arenaFromMenu=true;
@@ -670,21 +783,24 @@ public:
     }
     void openTools(HMENU menu,const std::array<UINT,7>& ids,std::function<void(UINT)> run) {
         select(tools);
+        cloud.refresh();
         dispatch=std::move(run);
         std::vector<Command> home(8);
-        home[7].title="更多";
-        home[7].enabled=true;
+        for(int i:{3,4,5,6,7}) home[i].enabled=true;
         for(auto& item:snapshot(menu)) {
-            int slot=7;
-            if(!item.children.empty()) slot=item.title=="串门"?3:2;
-            else if(item.id) for(int j=0;j<7;j++) if(item.id==ids[j]) slot=j;
-            if(slot==7) home[7].children.push_back(std::move(item));
-            else home[slot]=std::move(item);
+            if(!item.children.empty() && item.title!="串门") home[2]=std::move(item);
+            else if(item.id==ids[0]) home[0]=std::move(item);
+            else if(item.id==ids[1]) home[1]=std::move(item);
         }
         stack.push_back({"常用操作",std::move(home)});
     }
     ArcadeDock(VisitCompanion& v,RankedArena& r,CloudVisitClient& c,std::function<void(SettingsPane)> open,Action enableVisits)
         :visits(v),rankedArena(r),cloud(c),settings(std::move(open)),enable(std::move(enableVisits)) {
+        rankedArena.openMedals=[this]{openMedals();};
+        lottery=std::make_shared<LotteryWindow>(c,[this]{if(rankedArena.openFish) rankedArena.openFish();},
+            [this](const std::string& msg) {
+                if(visits.onNotice && !visits.arenaBout && !visits.rankedReplay && !rankedArena.glove.active) visits.onNotice(msg);
+            });
         rail.setTitle("小猫快捷键");
         rail.setPointingHand(true);
         rail.onMouseDown=[this](Pt p) {
@@ -710,9 +826,27 @@ public:
                 rankedArena.performAction(Json::object().set("op","bet").set("id",watchID).set("side",hit).set("stake",watch.amount));
         };
         popup.onMouseDown=[this](Pt p) {
+            if(selected==visit && p.y<43 && p.x>=185) {
+                if(!selectedPeer.empty()) select(visit);
+                else if(showTools) showTools();
+                return;
+            }
+            if(arenaActions && selected==arena && !podium && autoInvite.empty() && std::abs(p.y-(panelHeight()-24))<=11) {
+                if(p.x>=14 && p.x<=90) {
+                    if(!challenges) beforeChallenges=page;
+                    challenges=!challenges; page=challenges?0:beforeChallenges;refresh=0;return;
+                }
+                if(p.x>=98 && p.x<=174) {
+                    auto last=cloudjson::text(cloud.battle,"last");
+                    if(!last.empty()) {
+                        select(none);
+                        rankedArena.performAction(Json::object().set("op","read").set("id",last));
+                    } else if(visits.onNotice) visits.onNotice("完成一场正式赛后可查看战报");
+                    return;
+                }
+            }
             const int tab=ccStandingHit(p.x,p.y);
             if (podium && tab>=0) {
-                showingMedals=false;
                 showingBets=tab==1;
                 page=0;
                 refresh=0;
@@ -720,11 +854,11 @@ public:
             }
             if(autoInvite.empty() && selected==arena && p.x>=186 && p.x<=272 && p.y<43) {
                 autoInvite.clear();
-                showingMedals=false;
+                if(!podium) beforeStandings=page;
                 podium=!podium;
                 if(podium) cloud.refresh();
                 showingBets=false;
-                page=0;
+                page=podium?0:beforeStandings;
                 refresh=0;
                 return;
             }
@@ -733,13 +867,14 @@ public:
             if (i>=0) {
                 auto action=rows[page*3+i].action;
                 if (action) { select(none); action(); }
-            } else if (pages()>1 && p.x>=176 && p.y>=ccHeight(count())-32) {
+            } else if (pages()>1 && p.x>=176 && p.y>=panelHeight()-32) {
                 page=(page+pages()+(p.x<223?-1:1))%pages();
                 popupDirty=true;
             }
         };
     }
     void hide() {
+        lottery->hide();
         ringside.hide();
         rankedArena.glove.active=0;
         flight.hide();
@@ -753,20 +888,16 @@ public:
         auto open=breakerOpen?breaker:shopOpen?shop:roomOpen?nest:none;
         if(homeKey!=open) { homeKey=open; railDirty=true; }
         const auto& s=CatSettings::shared();
-        std::vector<Key> shown;
-        if (s.showMailShortcut) shown.push_back(mail);
-        if (s.showArenaShortcut) shown.push_back(arena);
-        if (s.showVisitShortcut) shown.push_back(visit);
-        if(s.showNestShortcut) shown.push_back(nest);
-        if(s.showShopShortcut) shown.push_back(shop);
-        if(s.showBreakerShortcut) shown.push_back(breaker);
-        if(s.showToolsShortcut) shown.push_back(tools);
+        std::vector<Key> shown{mail,arena,tools};
         MONITORINFO info{};
         info.cbSize=sizeof(info);
         if (!GetMonitorInfoW(MonitorFromRect(&home,MONITOR_DEFAULTTONEAREST),&info)) return hide();
         const RECT a=info.rcWork;
         broadcast(a,scale,now);
+        lottery->sync();
+        if(selected==tools && now>=refresh) { refresh=now+0.25;popupDirty=true; }
         const bool pass=shell.fullClickThrough && !(GetAsyncKeyState(VK_MENU)&0x8000);
+        if(pass && lottery->visible()) lottery->hide();
         std::string invite;
         for (const auto& m:cloudjson::array(cloud.battle,"matches"))
             if (cloud.loggedIn && cloud.connected && cloudjson::integer(m,"rulesVersion")==2 &&
@@ -792,12 +923,12 @@ public:
         const bool pressed=(GetAsyncKeyState(VK_LBUTTON)|GetAsyncKeyState(VK_RBUTTON))&0x8000;
         POINT mouse{};
         GetCursorPos(&mouse);
-        if (selected!=none && (pass || (selected!=tools && !arenaFromMenu && std::find(keys.begin(),keys.end(),selected)==keys.end()) ||
+        if (selected!=none && (pass || (selected!=visit && selected!=tools && !arenaFromMenu && std::find(keys.begin(),keys.end(),selected)==keys.end()) ||
             (GetAsyncKeyState(VK_ESCAPE)&0x8000) ||
             (pressed && !down && !PtInRect(&rail.frame(),mouse) && !PtInRect(&popup.frame(),mouse)))) select(none);
         down=pressed;
-        rankedArena.shortcutVisible=s.showArenaShortcut && !pass;
-        std::array<int,7> next{int(visits.mailbox.unread),invite.empty()?0:1,visits.knockRequest?1:0};
+        rankedArena.shortcutVisible=!pass;
+        std::array<int,7> next{int(visits.mailbox.unread+cloudjson::integer(lottery->model.state,"unread")),invite.empty()?0:1,visits.knockRequest?1:0};
         if(cloud.connected) if(auto state=cloud.battle.find("breaker"))
             for(const auto& m:cloudjson::array(*state,"matches"))
                 if(cloudjson::text(m,"phase")!="carDone") { next[breaker]=1; break; }
@@ -809,6 +940,7 @@ public:
             (a.right-a.left)/dpi,scale/dpi,s.shortcutSide,s.shortcutGap,!keys.empty());
         const float anchor=a.left+float(pos.rail)*dpi;
         const float bottom=home.bottom-(home.bottom-home.top)*0.09f-s.shortcutLift*dpi;
+        lottery->attach(a,a.left+float(pos.panel)*dpi,bottom,CCWidth*scale,pos.panel<pos.rail,dpi,shell.alwaysOnTop);
         auto show=[&](VisitLayeredSurface& surface,bool panel,float x,int width,int height,bool& dirty,int& hover) {
             const bool card=panel && !autoInvite.empty();
             const float factor=card ? float(ccFlightScale(a.right-a.left,a.bottom-a.top,dpi*s.shortcutSize/100.f)) : scale;
@@ -819,9 +951,9 @@ public:
             if (surface.clickThrough()!=pass) surface.setClickThrough(pass);
             const Pt p{(mouse.x-l)/factor,(mouse.y-t)/factor};
             const int focus=pass || !PtInRect(&frame,mouse)?-1:!panel?keyAt(p):
-                selected==tools?ccHitTool(grid(),toolCount(),int(p.x),int(p.y)):rowAt(p);
-            if(panel && selected==tools) surface.setPointingHand((focus>=0 && tool(focus).enabled) || (!grid() && (p.y<44 || p.y>=height-32)));
-            else if (panel) surface.setPointingHand((!card && selected==arena && p.x>=186 && p.y<43) || (focus>=0 && rows[page*3+focus].action) ||
+                selected==tools?toolAt(p):rowAt(p);
+            if(panel && selected==tools) surface.setPointingHand(focus==ticketHit || (focus>=0 && tool(focus).enabled) || (!grid() && (p.y<44 || p.y>=height-32)));
+            else if (panel) surface.setPointingHand((!card && (selected==arena || selected==visit) && p.x>=186 && p.y<43) || (arenaActions && p.x>=14 && p.x<=174 && std::abs(p.y-(height-24))<=11) || (focus>=0 && rows[page*3+focus].action) ||
                 (pages()>1 && p.x>=176 && p.y>=height-32));
             if (dirty || hover!=focus || !surface.isVisible() || !EqualRect(&frame,&surface.frame())) {
                 hover=focus;
@@ -837,7 +969,7 @@ public:
         else show(rail,false,anchor,42,int(keys.size())*44-4,railDirty,railHover);
         if (selected==none) return;
         if(selected==tools) {
-            show(popup,true,a.left+float(pos.panel)*dpi,CCWidth,ccToolsHeight(grid(),toolCount()),popupDirty,rowHover);
+            show(popup,true,a.left+float(pos.panel)*dpi,CCWidth,toolsHeight(),popupDirty,rowHover);
             return;
         }
         if (now>=refresh) {
@@ -853,7 +985,7 @@ public:
             if (rows.size()!=2) return select(none);
             return show(popup,true,0,CCInviteWidth,CCInviteHeight,popupDirty,rowHover);
         }
-        show(popup,true,a.left+float(pos.panel)*dpi,CCWidth,ccHeight(count()),popupDirty,rowHover);
+        show(popup,true,a.left+float(pos.panel)*dpi,CCWidth,panelHeight(),popupDirty,rowHover);
     }
 };
 } // namespace coolcat

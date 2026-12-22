@@ -159,7 +159,7 @@ public:
     };
 
     static inline std::array<std::vector<uint8_t>,riseTitleCount> titles;
-    static void drawTitle(Canvas& c,const std::string& name,double age,double remaining,bool left,bool tigerFinale=false) {
+    static void drawTitle(Canvas& c,const std::string& name,double age,double remaining,bool left,bool tigerFinale=false,const std::vector<uint8_t>* icon=nullptr) {
         if(age<=0 || remaining<=0) return;
         const auto title=riseTitle(name.c_str(),age,remaining,available(),left);
         const auto p=tigerFinale && available()?riseTigerFinaleTitle(title):title;
@@ -167,6 +167,8 @@ public:
         c.setAlpha(float(p.alpha));
         const Rect bounds{float(p.x-p.width/2),float(p.y-p.height/2),float(p.width),float(p.height)};
         bool drawn=false;
+        if(icon && !icon->empty()) c.drawWebP(icon->data(),icon->size(),64,64,
+            Rect{bounds.x-38,float(p.y-17),34,34});
         if(p.index>=0) {
             const auto& data=titles[p.index];
             drawn=!data.empty() && c.drawWebP(data.data(),data.size(),riseTitleWidth,riseTitleHeight,bounds);

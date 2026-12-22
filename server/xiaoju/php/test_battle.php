@@ -111,3 +111,30 @@ foreach (range(-131,131) as $diff) {
     verify($v>=$last && $v>500 && $v<9500);
     $last = $v;
 }
+
+// Exhaust all matchups when checking the public quote, then exercise the
+// actual independent draws. Broad bounds avoid a flaky exact frequency test.
+$last=0;
+for ($d=-123; $d<=123; ++$d) {
+    $a=BattleRules::stats(124+$d,15,3);
+    $b=BattleRules::stats(124,100,1);
+    $q=BattleRules::publicOdds($a,$b);
+    verify($q>=$last && $q+BattleRules::publicOdds($b,$a)===10000);
+    $last=$q;
+    $sum=0;
+    for ($i=0;$i<4;++$i) for ($j=0;$j<4;++$j) {
+        $a['style']=$i; $b['style']=$j;
+        verify(BattleRules::publicOdds($a,$b)===$q);
+        $sum+=BattleRules::odds([$a,$b]);
+    }
+    verify(abs($q-$sum/16)<=0.5);
+}
+$counts=array_fill(0,16,0);
+$wins=0;
+for ($i=0;$i<40000;++$i) {
+    [$a,$b]=BattleRules::drawStyles([BattleRules::stats(40,15,3),BattleRules::stats(40,100,0)]);
+    ++$counts[4*$a['style']+$b['style']];
+    $wins+=1-BattleRules::fight([$a,$b],null,false)['winner'];
+}
+verify(min($counts)>2100 && max($counts)<2900 && abs($wins-20000)<600);
+echo "Independent random styles / 40000: ".json_encode($counts).", left wins $wins\n";

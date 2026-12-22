@@ -24,6 +24,7 @@ struct FishLottery: Decodable, Equatable {
 }
 
 struct BattleState: Decodable {
+    var randomStyles: Bool?
     var lottery: FishLottery?
     var wallet: PawWallet?
     let power, xp, need, stamina, style, wins, losses, fish: Int
@@ -118,6 +119,8 @@ struct BattleTicket: Decodable {
     var winnerSide: Int?
     var pawEligible: Bool?
     var pawReward: Int?
+    var watchDraw, watchJoined: Bool?
+    var watchFish: Int?
     let fighters: [Fighter]
     let side: Int?
     let stake, payout: Int

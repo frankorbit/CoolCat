@@ -87,10 +87,9 @@ extension VisitCompanion {
         return nil
     }
 
-    /// 菜单里的胜率（旧版和纯局域网不知道对方体力时，按满的算）
+    /// 约架胜率只看战力，体力用于参赛门槛和消耗。
     func challengeOdds(for peer: VisitNetwork.Peer) -> Double {
-        CombatPower.winChance(mine: MyCombatPower.shared.value, theirs: peer.power ?? CombatPower.initial,
-                              myStamina: MyStamina.shared.value, theirStamina: peer.stamina ?? Stamina.maximum)
+        CombatPower.winChance(mine: MyCombatPower.shared.value, theirs: peer.power ?? CombatPower.initial)
     }
 
     // MARK: Challenger
@@ -119,9 +118,8 @@ extension VisitCompanion {
             ArenaLibrary.shared.prepare(current.card, profile, resources: skills?.resources)
             dropChallengeLink()
             let theirBefore = CombatPower.of(profile)
-            // 和对方掷骰子时用的是同一个胜率（两边名片上的战斗力、体力），涨跌才对得上
-            let chance = CombatPower.winChance(mine: CombatPower.of(current.card), theirs: theirBefore,
-                                               myStamina: Stamina.of(current.card), theirStamina: Stamina.of(profile))
+            // 和对方掷骰子时用的是同一个胜率（两边名片上的战斗力），涨跌才对得上
+            let chance = CombatPower.winChance(mine: CombatPower.of(current.card), theirs: theirBefore)
             let myPower = MyCombatPower.shared.record(.challenger, won: challengerWins, chance: chance)
             let stamina = MyStamina.shared.spend(.challenger, won: challengerWins)
             if !challengerWins {
@@ -201,8 +199,7 @@ extension VisitCompanion {
     /// 战书气泡：谁、多强、你家猫赢了涨多少、胜率
     private static func challengeBubbleContent(for profile: CatProfile) -> VisitBubbleContent {
         let theirs = CombatPower.of(profile), stamina = Stamina.of(profile)
-        let chance = CombatPower.winChance(mine: MyCombatPower.shared.value, theirs: theirs,
-                                           myStamina: MyStamina.shared.value, theirStamina: stamina)
+        let chance = CombatPower.winChance(mine: MyCombatPower.shared.value, theirs: theirs)
         return VisitBubbleContent(
             header: "🥊 「\(profile.displayName)」（⚔️ \(theirs) ⚡ \(stamina)）向你家猫下战书！",
             text: "八角笼里见：你家猫 ⚔️ \(MyCombatPower.shared.value) ⚡ \(MyStamina.shared.value)，"
@@ -229,8 +226,7 @@ extension VisitCompanion {
         }
         let card = CatProfile.mine
         let theirBefore = CombatPower.of(invite.profile)
-        let chance = CombatPower.winChance(mine: MyCombatPower.shared.value, theirs: theirBefore,
-                                           myStamina: MyStamina.shared.value, theirStamina: Stamina.of(invite.profile))
+        let chance = CombatPower.winChance(mine: MyCombatPower.shared.value, theirs: theirBefore)
         let iWin = Double.random(in: 0..<1) < chance
         let seed = Int.random(in: 0..<Int(Int32.max))
         let injuries = VisitFight.pickInjuries { Double.random(in: 0..<1) }

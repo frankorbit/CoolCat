@@ -14,6 +14,7 @@
 #include "../core/ArenaScene.hpp"
 #include "../core/RingsideArt.hpp"
 #include "VisitLetterImage.hpp"
+#include "ArenaSound.hpp"
 
 namespace coolcat {
 
@@ -45,6 +46,7 @@ public:
             RingsideArt::draw(ctx, bar, 1);
             ctx.restoreGState();
         });
+        effect_.advance(scene_,match,time);
         if (!surface_->isVisible()) {
             surface_->orderFront();
         } else if (CatSettings::shared().fullScreenOverlay) {
@@ -52,7 +54,7 @@ public:
         }
     }
 
-    void orderOut() { surface_->hide(); }
+    void orderOut() { effect_.stopSkill();surface_->hide(); }
     bool isVisible() const { return surface_->isVisible(); }
 
 private:
@@ -73,6 +75,7 @@ private:
 
     std::unique_ptr<VisitLayeredSurface> surface_;
     ArenaScene scene_;
+    ArenaSound effect_;
     RingsideBar bar_;
     Rect frame_{0, 0, 0, 0};
     float unit_ = 1;

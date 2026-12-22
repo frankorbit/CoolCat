@@ -320,6 +320,7 @@ struct Row {
     int selected = -1;
     /// toggle：新值（0/1）；action / edit / list / slider：第几个按钮；segmented：第几个；tiles：第几格
     std::function<void(int)> onPress;
+    std::function<void(int)> onOpen;
 
     // slider
     int minValue = 0;
@@ -751,6 +752,7 @@ private:
                 makeCtl(L"BUTTON", escapeMnemonic(wide(row.title)), WS_VISIBLE | WS_TABSTOP | BS_CHECKBOX | BS_MULTILINE,
                         0, slotIndex, Role::check, 0, f.body);
                 subtitleCtl();
+                buttonCtls();
                 break;
             case Row::Kind::info:
             case Row::Kind::action:
@@ -1410,7 +1412,7 @@ private:
                 }
                 break;
             case Role::button:
-                if (code == BN_CLICKED && buttonEnabled(row, static_cast<size_t>(c.index))) dispatch(row.onPress, c.index);
+                if (code == BN_CLICKED && buttonEnabled(row, static_cast<size_t>(c.index))) dispatch(row.onOpen ? row.onOpen : row.onPress, c.index);
                 break;
             case Role::segment:
                 if (code == BN_CLICKED && row.enabled && row.selected != c.index) {

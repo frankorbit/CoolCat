@@ -46,7 +46,9 @@ void VisitCompanionT<P>::revealRingside() {
     arenaBout->ringside->revealed = true;
     const RingsideBroadcast broadcast = *arenaBout->ringside;
     for (const LinkPtr& link : broadcast.links) {
-        link->send(VisitMessage::ringResult(broadcast.seed, broadcast.challengerWins), true);
+        auto result=VisitMessage::ringResult(broadcast.seed,broadcast.challengerWins);
+        result.skills=arenaBout->match.skills;
+        link->send(result,true);
     }
 }
 
@@ -70,12 +72,14 @@ void VisitCompanionT<P>::receivedRingside(const VisitMessage& invitation, const 
     watch.challenger = invitation.profile;
     watch.challenged = invitation.opponent;
     watch.chance = std::min(CombatPower::maxChance, std::max(CombatPower::minChance, invitation.chance));
+    watch.skills=invitation.skills;
     watch.prep = std::min(ArenaScript::maxPrep, invitation.prep.value_or(0));
     watch.start = P::mediaTime();
     watch.window = window;
     ringside = watch;
     keep->onMessage = [this, key](const VisitMessage& message) {
         if (!ringside || ringside->link.get() != key || message.kind != VisitMessage::Kind::ringResult) return;
+        if(!ringside->revealed) ringside->skills=message.skills;
         revealedRingside(message.seed, message.challengerWins);
     };
     keep->onClose = [this, key] {
@@ -207,6 +211,7 @@ ArenaMatch VisitCompanionT<P>::ringsideMatch(const RingsideWatch& watch) const {
     const int beforeRed = CombatPower::of(watch.challenger), beforeBlue = CombatPower::of(watch.challenged);
     ArenaMatch match;
     match.script = script;
+    match.skills=watch.skills;
     match.mySide = ArenaScript::Side::challenger;
     match.myName = watch.challenger.displayName();
     match.opponent = watch.challenged;
